@@ -23,4 +23,4 @@ Run `pnpm demo:seed` after migrations to create the local demo workspace and sig
 
 ## Start locally
 
-See [Local development](docs/DEVELOPMENT.md). Dependency installation and runtime validation have not yet completed in this workspace because the package registry is unavailable in the current environment.
+See [Local development](docs/DEVELOPMENT.md).

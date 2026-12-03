@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17.5-alpine
+        env:
+          POSTGRES_USER: zyva
+          POSTGRES_PASSWORD: zyva
+          POSTGRES_DB: zyva_connect
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U zyva -d zyva_connect"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://zyva:zyva@localhost:5432/zyva_connect
+      NEXT_PUBLIC_API_URL: http://localhost:4000/api/v1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # Replays every migration on an empty database, so a migration that only
+      # works against an already-migrated database fails here instead of in production.
+      - name: Apply migrations to a fresh database
+        run: pnpm --filter @zyva/database exec prisma migrate deploy --config prisma.config.ts
+      - name: Schema matches migrations
+        run: pnpm --filter @zyva/database exec prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code --config prisma.config.ts
+      - run: pnpm typecheck
+      - run: pnpm build

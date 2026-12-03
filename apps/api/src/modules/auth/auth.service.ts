@@ -1,8 +1,9 @@
 import { BadRequestException, ConflictException, Injectable, UnauthorizedException } from "@nestjs/common";
-import { randomBytes, createHash } from "node:crypto";
 import * as argon2 from "argon2";
 import { z } from "zod";
 import { DatabaseService } from "../core/database.service.js";
+import { hashToken, newToken } from "../core/tokens.js";
+import { parse } from "../core/validation.js";
 import { EmailService } from "./email.service.js";
 
 const Register = z.object({
@@ -13,11 +14,10 @@ const Register = z.object({
 });
 const Login = z.object({ email: z.email(), password: z.string().min(1).max(128) });
 
-function parse<T>(schema: z.ZodType<T>, input: unknown): T {
-  const result = schema.safeParse(input);
-  if (!result.success) throw new BadRequestException({ code: "VALIDATION_ERROR", issues: result.error.issues.map(({ path, code, message }) => ({ path, code, message })) });
-  return result.data;
-}
+// Verified against when the email is unknown, so failed logins take the same
+// time whether or not an account exists (prevents account enumeration by timing).
+let dummyPasswordHash: Promise<string> | undefined;
+const getDummyPasswordHash = () => (dummyPasswordHash ??= argon2.hash(newToken().token, { type: argon2.argon2id }));
 
 @Injectable()
 export class AuthService {
@@ -29,8 +29,7 @@ export class AuthService {
     const exists = await this.db.client.user.findUnique({ where: { emailNormalized: data.email } });
     if (exists) throw new ConflictException("An account with this email already exists");
     const passwordHash = await argon2.hash(data.password, { type: argon2.argon2id });
-    const rawToken = randomBytes(32).toString("base64url");
-    const tokenHash = createHash("sha256").update(rawToken).digest("hex");
+    const { token: rawToken, tokenHash } = newToken();
     const user = await this.db.client.$transaction(async (tx) => {
       const createdUser = await tx.user.create({ data: {
         email: data.email, emailNormalized: data.email, fullName: data.fullName, passwordHash,
@@ -40,9 +39,9 @@ export class AuthService {
       const organisation = await tx.organisation.create({ data: { name: data.organisationName } });
       await tx.membership.create({ data: { organisationId: organisation.id, userId: createdUser.id, role: "OWNER", status: "ACTIVE" } });
       await tx.branch.create({ data: { organisationId: organisation.id, name: "Main branch" } });
-      for (const [position, stage] of ["New Lead", "Contacted", "Interested", "Follow-up", "Converted", "Lost"].entries()) {
-        await tx.leadStage.create({ data: { organisationId: organisation.id, key: stage.toLowerCase().replaceAll(" ", "_"), name: stage, position, isTerminal: stage === "Converted" || stage === "Lost" } });
-      }
+      await tx.leadStage.createMany({ data: ["New Lead", "Contacted", "Interested", "Follow-up", "Converted", "Lost"].map((stage, position) => ({
+        organisationId: organisation.id, key: stage.toLowerCase().replaceAll(" ", "_"), name: stage, position, isTerminal: stage === "Converted" || stage === "Lost",
+      })) });
       return createdUser;
     });
     if (!developmentBypass) await this.email.sendVerification(user.email, rawToken);
@@ -52,7 +51,8 @@ export class AuthService {
   async login(input: unknown) {
     const data = parse(Login, input);
     const user = await this.db.client.user.findUnique({ where: { emailNormalized: data.email.trim().toLowerCase() } });
-    if (!user || user.disabledAt || !(await argon2.verify(user.passwordHash, data.password))) throw new UnauthorizedException("Invalid email or password");
+    const passwordValid = await argon2.verify(user?.passwordHash ?? await getDummyPasswordHash(), data.password);
+    if (!user || user.disabledAt || !passwordValid) throw new UnauthorizedException("Invalid email or password");
     if (!user.emailVerifiedAt) {
       if (process.env.NODE_ENV === "development" && !this.email.isConfigured()) {
         await this.db.client.user.update({ where: { id: user.id }, data: { emailVerifiedAt: new Date() } });
@@ -60,9 +60,11 @@ export class AuthService {
         throw new UnauthorizedException("Verify your email before signing in");
       }
     }
-    const token = randomBytes(32).toString("base64url");
-    const tokenHash = createHash("sha256").update(token).digest("hex");
-    await this.db.client.session.create({ data: { userId: user.id, tokenHash, expiresAt: new Date(Date.now() + 1000 * 60 * 60 * 24 * 14) } });
+    const { token, tokenHash } = newToken();
+    await this.db.client.$transaction([
+      this.db.client.session.deleteMany({ where: { userId: user.id, expiresAt: { lte: new Date() } } }),
+      this.db.client.session.create({ data: { userId: user.id, tokenHash, expiresAt: new Date(Date.now() + 1000 * 60 * 60 * 24 * 14) } }),
+    ]);
     const organisations = await this.db.client.membership.findMany({
       where: { userId: user.id, status: "ACTIVE", organisation: { status: "ACTIVE" } },
       select: { role: true, organisation: { select: { id: true, name: true } } },
@@ -72,7 +74,7 @@ export class AuthService {
 
   async logout(token?: string) {
     if (token) {
-      const tokenHash = createHash("sha256").update(token).digest("hex");
+      const tokenHash = hashToken(token);
       await this.db.client.session.deleteMany({ where: { tokenHash } });
     }
   }
@@ -88,7 +90,7 @@ export class AuthService {
     const parsed = z.object({ token: z.string().min(32).max(256) }).safeParse(tokenInput);
     if (!parsed.success) throw new UnauthorizedException("This verification link is invalid or expired");
     const rawToken = parsed.data.token;
-    const tokenHash = createHash("sha256").update(rawToken).digest("hex");
+    const tokenHash = hashToken(rawToken);
     const token = await this.db.client.verificationToken.findFirst({ where: { tokenHash, consumedAt: null, expiresAt: { gt: new Date() } }, select: { id: true, userId: true } });
     if (!token) throw new UnauthorizedException("This verification link is invalid or expired");
     await this.db.client.$transaction([
@@ -104,8 +106,7 @@ export class AuthService {
     const email = parsed.data.email.trim().toLowerCase();
     const user = await this.db.client.user.findUnique({ where: { emailNormalized: email } });
     if (user && !user.emailVerifiedAt && !user.disabledAt) {
-      const rawToken = randomBytes(32).toString("base64url");
-      const tokenHash = createHash("sha256").update(rawToken).digest("hex");
+      const { token: rawToken, tokenHash } = newToken();
       await this.db.client.$transaction(async (tx) => {
         await tx.verificationToken.deleteMany({ where: { userId: user.id, consumedAt: null } });
         await tx.verificationToken.create({ data: { userId: user.id, tokenHash, expiresAt: new Date(Date.now() + 1000 * 60 * 60 * 24) } });
@@ -121,8 +122,7 @@ export class AuthService {
     const email = parsed.data.email.trim().toLowerCase();
     const user = await this.db.client.user.findUnique({ where: { emailNormalized: email } });
     if (user && !user.disabledAt) {
-      const rawToken = randomBytes(32).toString("base64url");
-      const tokenHash = createHash("sha256").update(rawToken).digest("hex");
+      const { token: rawToken, tokenHash } = newToken();
       await this.db.client.$transaction(async (tx) => {
         await tx.passwordResetToken.deleteMany({ where: { userId: user.id, consumedAt: null } });
         await tx.passwordResetToken.create({ data: { userId: user.id, tokenHash, expiresAt: new Date(Date.now() + 1000 * 60 * 60) } });
@@ -134,7 +134,7 @@ export class AuthService {
 
   async resetPassword(input: unknown) {
     const data = parse(z.object({ token: z.string().min(32).max(256), password: z.string().min(12).max(128) }), input);
-    const tokenHash = createHash("sha256").update(data.token).digest("hex");
+    const tokenHash = hashToken(data.token);
     const token = await this.db.client.passwordResetToken.findFirst({ where: { tokenHash, consumedAt: null, expiresAt: { gt: new Date() } }, select: { id: true, userId: true } });
     if (!token) throw new UnauthorizedException("This password reset link is invalid or expired");
     const passwordHash = await argon2.hash(data.password, { type: argon2.argon2id });

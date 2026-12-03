@@ -1,6 +1,8 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from "@nestjs/common";
+import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
 import { z } from "zod";
+import type { LeadStatus, Prisma } from "@zyva/database";
 import { DatabaseService } from "../core/database.service.js";
+import { parse } from "../core/validation.js";
 
 const CustomerInput = z.object({
   fullName: z.string().trim().min(1).max(180),
@@ -24,15 +26,38 @@ const TaskInput = z.object({
   branchId: z.uuid().optional().nullable(), assignedUserId: z.uuid().optional().nullable(),
 });
 
-function parse<T>(schema: z.ZodType<T>, input: unknown): T {
-  const result = schema.safeParse(input);
-  if (!result.success) throw new BadRequestException({ code: "VALIDATION_ERROR", issues: result.error.issues.map(({ path, code, message }) => ({ path, code, message })) });
-  return result.data;
-}
+// Stable newest-first ordering: createdAt alone is not unique, so equal timestamps
+// could be skipped or repeated across cursor pages without the id tie-breaker.
+const NEWEST_FIRST = [{ createdAt: "desc" }, { id: "desc" }] as const;
 
 function requireUuid(value: string) {
   if (!z.uuid().safeParse(value).success) throw new NotFoundException();
   return value;
+}
+
+/**
+ * Canonical phone key for duplicate matching, defaulting to India (+91).
+ * "+91 98765 43210", "098765 43210", "0091-9876543210" and "9876543210" all map to "919876543210".
+ */
+export function normalizePhone(phone: string | null | undefined): string | null {
+  if (!phone) return null;
+  let digits = phone.replace(/\D/g, "");
+  if (digits.startsWith("00")) digits = digits.slice(2);
+  if (digits.length === 11 && digits.startsWith("0")) digits = digits.slice(1);
+  if (digits.length === 10 && /^[6-9]/.test(digits)) digits = `91${digits}`;
+  return digits || null;
+}
+
+/** The lead status implied by a stage; a stage is the single source of truth for status. */
+function statusForStage(stage: { key: string; isTerminal: boolean }): LeadStatus {
+  if (!stage.isTerminal) return "OPEN";
+  return stage.key.includes("lost") ? "LOST" : "CONVERTED";
+}
+
+type Page<T extends { id: string }> = { data: T[]; nextCursor: string | null };
+function toPage<T extends { id: string }>(rows: T[], limit: number): Page<T> {
+  const data = rows.slice(0, limit);
+  return { data, nextCursor: rows.length > limit ? data.at(-1)?.id ?? null : null };
 }
 
 @Injectable()
@@ -56,8 +81,8 @@ export class CrmService {
     return organisation;
   }
 
-  async updateOrganisationSettings(organisationId: string, role: string, input: unknown) {
-    if (!(["OWNER", "ADMIN"] as string[]).includes(role)) throw new ForbiddenException("Only organisation owners and admins can change settings");
+  /** Caller must be OWNER/ADMIN; enforced by @RequireRoles on the route. */
+  async updateOrganisationSettings(organisationId: string, input: unknown) {
     const data = parse(z.object({
       name: z.string().trim().min(2).max(180).optional(),
       timezone: z.string().trim().min(1).max(64).optional(),
@@ -84,18 +109,23 @@ export class CrmService {
     if (!organisation) throw new NotFoundException();
     const organisationId = organisation.id;
     const phone = data.phone ?? null;
-    const phoneNormalized = phone?.replace(/\D/g, "") || null;
+    const phoneNormalized = normalizePhone(phone);
     const email = data.email?.toLowerCase() ?? null;
     const now = new Date();
+    // Serialize concurrent submissions for the same contact so two simultaneous
+    // requests cannot both miss the duplicate check and create two customers.
+    // Keys are sorted so transactions always lock in the same order (no deadlocks).
+    const lockKeys = [phoneNormalized && `phone:${phoneNormalized}`, email && `email:${email}`]
+      .filter((key): key is string => Boolean(key)).map((key) => `${organisationId}:${key}`).sort();
     return this.db.client.$transaction(async (tx) => {
-      const duplicateWhere = phoneNormalized || email ? {
+      for (const key of lockKeys) await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`;
+      const customer = await tx.customer.findFirst({ where: {
         organisationId, deletedAt: null,
         OR: [
           ...(phoneNormalized ? [{ phoneNormalized }] : []),
           ...(email ? [{ emailNormalized: email }] : []),
         ],
-      } : null;
-      const customer = duplicateWhere ? await tx.customer.findFirst({ where: duplicateWhere }) : null;
+      } });
       if (customer) {
         const recent = await tx.lead.findFirst({
           where: { organisationId, customerId: customer.id, source: "Website", createdAt: { gte: new Date(now.getTime() - 2 * 60 * 1000) } },
@@ -104,7 +134,7 @@ export class CrmService {
         if (recent) return { accepted: true };
       }
       const [stage, branch, owner] = await Promise.all([
-        tx.leadStage.findFirst({ where: { organisationId }, orderBy: { position: "asc" } }),
+        tx.leadStage.findFirst({ where: { organisationId, isTerminal: false }, orderBy: { position: "asc" } }),
         tx.branch.findFirst({ where: { organisationId, active: true }, orderBy: { createdAt: "asc" } }),
         tx.membership.findFirst({ where: { organisationId, role: "OWNER", status: "ACTIVE" }, select: { userId: true } }),
       ]);
@@ -131,6 +161,7 @@ export class CrmService {
     return this.db.client.branch.findMany({ where: { organisationId, active: true }, orderBy: { name: "asc" } });
   }
 
+  /** Caller must be OWNER/ADMIN; enforced by @RequireRoles on the route. */
   async createBranch(organisationId: string, input: unknown) {
     const data = parse(z.object({ name: z.string().trim().min(1).max(120), city: z.string().trim().max(100).optional(), timezone: z.string().trim().max(64).optional() }), input);
     return this.db.client.branch.create({ data: { organisationId, ...data } });
@@ -138,8 +169,7 @@ export class CrmService {
 
   async listConsents(organisationId: string, customerId: string) {
     requireUuid(customerId);
-    const customer = await this.db.client.customer.findFirst({ where: { organisationId, id: customerId, deletedAt: null }, select: { id: true } });
-    if (!customer) throw new NotFoundException();
+    await this.assertCustomer(organisationId, customerId, NotFoundException);
     return this.db.client.consentRecord.findMany({ where: { organisationId, customerId }, orderBy: { occurredAt: "desc" } });
   }
 
@@ -150,8 +180,7 @@ export class CrmService {
       action: z.enum(["GRANTED", "WITHDRAWN"]), source: z.string().trim().min(1).max(120),
       evidenceRef: z.string().max(500).optional(), policyVersion: z.string().max(40).optional(), occurredAt: z.coerce.date(),
     }), input);
-    const customer = await this.db.client.customer.findFirst({ where: { organisationId, id: customerId, deletedAt: null }, select: { id: true } });
-    if (!customer) throw new NotFoundException();
+    await this.assertCustomer(organisationId, customerId, NotFoundException);
     return this.db.client.consentRecord.create({ data: { organisationId, customerId, ...data } });
   }
 
@@ -170,7 +199,7 @@ export class CrmService {
       q: z.string().max(100).optional(), status: z.enum(["PROSPECT", "ACTIVE", "INACTIVE"]).optional(),
       branchId: z.uuid().optional(), assignedUserId: z.uuid().optional(), cursor: z.uuid().optional(), limit: z.coerce.number().int().min(1).max(100).default(25),
     }), query);
-    const limit = filters.limit;
+    const qDigits = filters.q?.replace(/\D/g, "");
     const rows = await this.db.client.customer.findMany({
       where: {
         organisationId, deletedAt: null,
@@ -179,32 +208,33 @@ export class CrmService {
         ...(filters.assignedUserId ? { assignedUserId: filters.assignedUserId } : {}),
         ...(filters.q ? { OR: [
           { fullName: { contains: filters.q, mode: "insensitive" } },
-          ...(filters.q.replace(/\D/g, "") ? [{ phoneNormalized: { contains: filters.q.replace(/\D/g, "") } }] : []),
+          // Strip a leading 0 so local-format searches ("098765...") still match the stored +91 key.
+          ...(qDigits ? [{ phoneNormalized: { contains: qDigits.replace(/^0+/, "") } }] : []),
           { emailNormalized: { contains: filters.q.toLowerCase() } },
         ] } : {}),
-      }, orderBy: { createdAt: "desc" }, take: limit + 1,
+      }, orderBy: [...NEWEST_FIRST], take: filters.limit + 1,
       ...(filters.cursor ? { cursor: { id: filters.cursor }, skip: 1 } : {}),
     });
-    const hasMore = rows.length > limit;
-    const data = rows.slice(0, limit);
-    return { data, nextCursor: hasMore ? data.at(-1)?.id ?? null : null };
+    return toPage(rows, filters.limit);
   }
 
   async createCustomer(organisationId: string, input: unknown) {
     const data = parse(CustomerInput, input);
-    if (data.branchId) await this.assertBranch(organisationId, data.branchId);
-    if (data.assignedUserId) await this.assertMember(organisationId, data.assignedUserId);
+    await Promise.all([
+      data.branchId && this.assertBranch(organisationId, data.branchId),
+      data.assignedUserId && this.assertMember(organisationId, data.assignedUserId),
+    ]);
     const phone = data.phone ?? null;
     const email = data.email?.toLowerCase() ?? null;
     return this.db.client.customer.create({ data: {
-      organisationId, ...data, phone, phoneNormalized: phone?.replace(/\D/g, "") || null,
+      organisationId, ...data, phone, phoneNormalized: normalizePhone(phone),
       email, emailNormalized: email,
     } });
   }
 
   async getCustomer(organisationId: string, id: string) {
     requireUuid(id);
-    const customer = await this.db.client.customer.findFirst({ where: { organisationId, id, deletedAt: null }, include: { tagAssignments: { include: { tag: true } }, consents: { orderBy: { occurredAt: "desc" } }, leads: { where: { deletedAt: null }, orderBy: { createdAt: "desc" }, take: 20 }, tasks: { where: { status: "OPEN" }, orderBy: { dueAt: "asc" }, take: 20 } } });
+    const customer = await this.db.client.customer.findFirst({ where: { organisationId, id, deletedAt: null }, include: { tagAssignments: { include: { tag: true } }, consents: { orderBy: { occurredAt: "desc" } }, leads: { where: { deletedAt: null }, orderBy: [...NEWEST_FIRST], take: 20 }, tasks: { where: { status: "OPEN" }, orderBy: { dueAt: "asc" }, take: 20 } } });
     if (!customer) throw new NotFoundException();
     return customer;
   }
@@ -212,22 +242,36 @@ export class CrmService {
   async updateCustomer(organisationId: string, id: string, input: unknown) {
     requireUuid(id);
     const data = parse(CustomerInput.partial(), input);
-    if (data.branchId) await this.assertBranch(organisationId, data.branchId);
-    if (data.assignedUserId) await this.assertMember(organisationId, data.assignedUserId);
-    const existing = await this.db.client.customer.findFirst({ where: { organisationId, id, deletedAt: null }, select: { id: true } });
-    if (!existing) throw new NotFoundException();
+    await Promise.all([
+      this.assertCustomer(organisationId, id, NotFoundException),
+      data.branchId && this.assertBranch(organisationId, data.branchId),
+      data.assignedUserId && this.assertMember(organisationId, data.assignedUserId),
+    ]);
     const phone = data.phone;
     const email = data.email === undefined ? undefined : data.email?.toLowerCase() ?? null;
     return this.db.client.customer.update({ where: { id }, data: {
-      ...data, ...(phone !== undefined ? { phoneNormalized: phone?.replace(/\D/g, "") || null } : {}),
+      ...data, ...(phone !== undefined ? { phoneNormalized: normalizePhone(phone) } : {}),
       ...(email !== undefined ? { emailNormalized: email } : {}), email,
     } });
   }
 
+  /**
+   * Soft-deletes the customer together with their leads, and cancels their open
+   * follow-ups, so dashboards and task lists stop counting work for a removed contact.
+   * Caller must be OWNER/ADMIN; enforced by @RequireRoles on the route.
+   */
   async deleteCustomer(organisationId: string, id: string) {
     requireUuid(id);
-    const result = await this.db.client.customer.updateMany({ where: { organisationId, id, deletedAt: null }, data: { deletedAt: new Date() } });
-    if (!result.count) throw new NotFoundException();
+    const now = new Date();
+    await this.db.client.$transaction(async (tx) => {
+      const result = await tx.customer.updateMany({ where: { organisationId, id, deletedAt: null }, data: { deletedAt: now } });
+      if (!result.count) throw new NotFoundException();
+      await tx.lead.updateMany({ where: { organisationId, customerId: id, deletedAt: null }, data: { deletedAt: now } });
+      await tx.followUpTask.updateMany({
+        where: { organisationId, status: "OPEN", OR: [{ customerId: id }, { lead: { customerId: id } }] },
+        data: { status: "CANCELLED" },
+      });
+    });
   }
 
   async listLeads(organisationId: string, query: Record<string, string | undefined>) {
@@ -235,31 +279,34 @@ export class CrmService {
       stageId: z.uuid().optional(), status: z.enum(["OPEN", "CONVERTED", "LOST"]).optional(),
       assignedUserId: z.uuid().optional(), source: z.string().max(80).optional(), cursor: z.uuid().optional(), limit: z.coerce.number().int().min(1).max(100).default(25),
     }), query);
-    const limit = filters.limit;
-    const data = await this.db.client.lead.findMany({
+    const rows = await this.db.client.lead.findMany({
       where: { organisationId, deletedAt: null,
         ...(filters.stageId ? { stageId: filters.stageId } : {}),
         ...(filters.status ? { status: filters.status } : {}),
         ...(filters.assignedUserId ? { assignedUserId: filters.assignedUserId } : {}),
         ...(filters.source ? { source: filters.source } : {}),
       }, include: { customer: true, stage: true, assignedUser: { select: { id: true, fullName: true } } },
-      orderBy: { createdAt: "desc" }, take: limit + 1,
+      orderBy: [...NEWEST_FIRST], take: filters.limit + 1,
       ...(filters.cursor ? { cursor: { id: filters.cursor }, skip: 1 } : {}),
     });
-    const hasMore = data.length > limit;
-    const page = data.slice(0, limit);
-    return { data: page, nextCursor: hasMore ? page.at(-1)?.id ?? null : null };
+    return toPage(rows, filters.limit);
   }
 
   async createLead(organisationId: string, input: unknown) {
     const data = parse(LeadInput, input);
-    const customer = await this.db.client.customer.findFirst({ where: { organisationId, id: data.customerId, deletedAt: null }, select: { id: true } });
-    if (!customer) throw new BadRequestException("Customer not found in this organisation");
-    await this.assertStage(organisationId, data.stageId);
-    if (data.branchId) await this.assertBranch(organisationId, data.branchId);
-    if (data.assignedUserId) await this.assertMember(organisationId, data.assignedUserId);
+    // Independent ownership checks run concurrently instead of one round-trip after another.
+    const [stage] = await Promise.all([
+      this.getStage(organisationId, data.stageId),
+      this.assertCustomer(organisationId, data.customerId, BadRequestException),
+      data.branchId && this.assertBranch(organisationId, data.branchId),
+      data.assignedUserId && this.assertMember(organisationId, data.assignedUserId),
+    ]);
+    const status = statusForStage(stage);
     return this.db.client.$transaction(async (tx) => {
-      const lead = await tx.lead.create({ data: { organisationId, ...data } });
+      const lead = await tx.lead.create({ data: {
+        organisationId, ...data, status,
+        ...(status === "CONVERTED" ? { convertedAt: new Date() } : status === "LOST" ? { lostAt: new Date() } : {}),
+      } });
       await tx.leadEvent.create({ data: { organisationId, leadId: lead.id, eventType: "CREATED", toValue: data.stageId } });
       return lead;
     });
@@ -272,18 +319,36 @@ export class CrmService {
       priority: z.enum(["LOW", "NORMAL", "HIGH", "URGENT"]).optional(), followUpAt: z.coerce.date().nullable().optional(),
       status: z.enum(["OPEN", "CONVERTED", "LOST"]).optional(), lostReason: z.string().max(240).optional(),
     });
-    const data = parse(schema, input);
-    const current = await this.db.client.lead.findFirst({ where: { organisationId, id, deletedAt: null } });
+    const { status: requestedStatus, ...data } = parse(schema, input);
+    const [current] = await Promise.all([
+      this.db.client.lead.findFirst({ where: { organisationId, id, deletedAt: null }, include: { stage: true } }),
+      data.assignedUserId && this.assertMember(organisationId, data.assignedUserId),
+    ]);
     if (!current) throw new NotFoundException();
-    if (data.stageId) await this.assertStage(organisationId, data.stageId);
-    if (data.assignedUserId) await this.assertMember(organisationId, data.assignedUserId);
+
+    // Stage and status must agree: resolve whichever one was sent into the other.
+    let stage = current.stage;
+    if (data.stageId) stage = await this.getStage(organisationId, data.stageId);
+    else if (requestedStatus && requestedStatus !== statusForStage(stage)) stage = await this.stageForStatus(organisationId, requestedStatus);
+    const status = statusForStage(stage);
+    if (requestedStatus && requestedStatus !== status) throw new BadRequestException(`Stage "${stage.name}" does not match status ${requestedStatus}`);
+    if (data.lostReason !== undefined && status !== "LOST") throw new BadRequestException("A lost reason can only be set on a lost lead");
+
+    const now = new Date();
     return this.db.client.$transaction(async (tx) => {
       const updated = await tx.lead.update({ where: { id }, data: {
-        ...data, ...(data.status ? { convertedAt: data.status === "CONVERTED" ? new Date() : null, lostAt: data.status === "LOST" ? new Date() : null } : {}),
+        ...data, stageId: stage.id, status,
+        ...(status !== current.status ? {
+          convertedAt: status === "CONVERTED" ? now : null,
+          lostAt: status === "LOST" ? now : null,
+          ...(status !== "LOST" ? { lostReason: null } : {}),
+        } : {}),
       } });
-      if (data.stageId && data.stageId !== current.stageId) await tx.leadEvent.create({ data: { organisationId, leadId: id, eventType: "STAGE_CHANGED", fromValue: current.stageId, toValue: data.stageId } });
-      if (data.assignedUserId !== undefined && data.assignedUserId !== current.assignedUserId) await tx.leadEvent.create({ data: { organisationId, leadId: id, eventType: "ASSIGNED", fromValue: current.assignedUserId, toValue: data.assignedUserId } });
-      if (data.status && data.status !== current.status) await tx.leadEvent.create({ data: { organisationId, leadId: id, eventType: "STATUS_CHANGED", fromValue: current.status, toValue: data.status } });
+      const events: Prisma.LeadEventCreateManyInput[] = [];
+      if (stage.id !== current.stageId) events.push({ organisationId, leadId: id, eventType: "STAGE_CHANGED", fromValue: current.stageId, toValue: stage.id });
+      if (data.assignedUserId !== undefined && data.assignedUserId !== current.assignedUserId) events.push({ organisationId, leadId: id, eventType: "ASSIGNED", fromValue: current.assignedUserId, toValue: data.assignedUserId });
+      if (status !== current.status) events.push({ organisationId, leadId: id, eventType: "STATUS_CHANGED", fromValue: current.status, toValue: status });
+      if (events.length) await tx.leadEvent.createMany({ data: events });
       return updated;
     });
   }
@@ -304,44 +369,63 @@ export class CrmService {
       dueBefore: z.coerce.date().optional(), dueAfter: z.coerce.date().optional(), cursor: z.uuid().optional(),
       limit: z.coerce.number().int().min(1).max(100).default(25),
     }), query);
-    const limit = filters.limit;
-    const tasks = await this.db.client.followUpTask.findMany({ where: { organisationId,
+    const rows = await this.db.client.followUpTask.findMany({ where: { organisationId,
       ...(filters.status ? { status: filters.status } : {}),
       ...(filters.assignedUserId ? { assignedUserId: filters.assignedUserId } : {}),
       ...(filters.dueBefore || filters.dueAfter ? { dueAt: { ...(filters.dueAfter ? { gte: filters.dueAfter } : {}), ...(filters.dueBefore ? { lte: filters.dueBefore } : {}) } } : {}),
-    }, include: { customer: { select: { id: true, fullName: true, phone: true } }, lead: { select: { id: true, status: true } } }, orderBy: { dueAt: "asc" }, take: limit + 1,
+    }, include: { customer: { select: { id: true, fullName: true, phone: true } }, lead: { select: { id: true, status: true } } },
+      orderBy: [{ dueAt: "asc" }, { id: "asc" }], take: filters.limit + 1,
       ...(filters.cursor ? { cursor: { id: filters.cursor }, skip: 1 } : {}), });
-    const hasMore = tasks.length > limit;
-    const data = tasks.slice(0, limit);
-    return { data, nextCursor: hasMore ? data.at(-1)?.id ?? null : null };
+    return toPage(rows, filters.limit);
   }
 
   async createTask(organisationId: string, input: unknown) {
     const data = parse(TaskInput, input);
     if (!data.customerId && !data.leadId) throw new BadRequestException("A task must be linked to a customer or lead");
-    if (data.customerId && !await this.db.client.customer.findFirst({ where: { organisationId, id: data.customerId, deletedAt: null }, select: { id: true } })) throw new BadRequestException("Customer not found in this organisation");
-    if (data.leadId && !await this.db.client.lead.findFirst({ where: { organisationId, id: data.leadId, deletedAt: null }, select: { id: true } })) throw new BadRequestException("Lead not found in this organisation");
-    if (data.branchId) await this.assertBranch(organisationId, data.branchId);
-    if (data.assignedUserId) await this.assertMember(organisationId, data.assignedUserId);
+    await Promise.all([
+      data.customerId && this.assertCustomer(organisationId, data.customerId, BadRequestException),
+      data.leadId && this.assertLead(organisationId, data.leadId),
+      data.branchId && this.assertBranch(organisationId, data.branchId),
+      data.assignedUserId && this.assertMember(organisationId, data.assignedUserId),
+    ]);
     return this.db.client.followUpTask.create({ data: { organisationId, ...data } });
   }
 
   async updateTask(organisationId: string, id: string, input: unknown) {
     requireUuid(id);
     const data = parse(z.object({ title: z.string().trim().min(1).max(180).optional(), dueAt: z.coerce.date().optional(), assignedUserId: z.uuid().nullable().optional(), status: z.enum(["OPEN", "COMPLETED", "CANCELLED"]).optional() }), input);
-    const existing = await this.db.client.followUpTask.findFirst({ where: { organisationId, id }, select: { id: true } });
+    const [existing] = await Promise.all([
+      this.db.client.followUpTask.findFirst({ where: { organisationId, id }, select: { id: true } }),
+      data.assignedUserId && this.assertMember(organisationId, data.assignedUserId),
+    ]);
     if (!existing) throw new NotFoundException();
-    if (data.assignedUserId) await this.assertMember(organisationId, data.assignedUserId);
     return this.db.client.followUpTask.update({ where: { id }, data: { ...data, ...(data.status === "COMPLETED" ? { completedAt: new Date() } : data.status ? { completedAt: null } : {}) } });
   }
 
+  private async assertCustomer(organisationId: string, id: string, error: typeof NotFoundException | typeof BadRequestException) {
+    if (!await this.db.client.customer.findFirst({ where: { organisationId, id, deletedAt: null }, select: { id: true } })) {
+      throw error === NotFoundException ? new NotFoundException() : new BadRequestException("Customer not found in this organisation");
+    }
+  }
+  private async assertLead(organisationId: string, id: string) {
+    if (!await this.db.client.lead.findFirst({ where: { organisationId, id, deletedAt: null }, select: { id: true } })) throw new BadRequestException("Lead not found in this organisation");
+  }
   private async assertBranch(organisationId: string, branchId: string) {
     if (!await this.db.client.branch.findFirst({ where: { organisationId, id: branchId, active: true }, select: { id: true } })) throw new BadRequestException("Branch not found in this organisation");
   }
   private async assertMember(organisationId: string, userId: string) {
     if (!await this.db.client.membership.findFirst({ where: { organisationId, userId, status: "ACTIVE" }, select: { id: true } })) throw new BadRequestException("Assignee is not an active member of this organisation");
   }
-  private async assertStage(organisationId: string, stageId: string) {
-    if (!await this.db.client.leadStage.findFirst({ where: { organisationId, id: stageId }, select: { id: true } })) throw new BadRequestException("Stage not found in this organisation");
+  private async getStage(organisationId: string, stageId: string) {
+    const stage = await this.db.client.leadStage.findFirst({ where: { organisationId, id: stageId } });
+    if (!stage) throw new BadRequestException("Stage not found in this organisation");
+    return stage;
+  }
+  /** OPEN → first non-terminal stage; CONVERTED/LOST → first terminal stage implying that status. */
+  private async stageForStatus(organisationId: string, status: LeadStatus) {
+    const stages = await this.db.client.leadStage.findMany({ where: { organisationId }, orderBy: { position: "asc" } });
+    const stage = stages.find((candidate) => statusForStage(candidate) === status);
+    if (!stage) throw new BadRequestException(`No stage is configured for status ${status}`);
+    return stage;
   }
 }

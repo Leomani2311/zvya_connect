@@ -1,10 +1,12 @@
 import { CanActivate, ExecutionContext, ForbiddenException, Injectable, UnauthorizedException } from "@nestjs/common";
+import { Reflector } from "@nestjs/core";
 import { DatabaseService } from "./database.service.js";
 import type { AuthenticatedRequest } from "./request-context.js";
+import { RequireRoles } from "./roles.decorator.js";
 
 @Injectable()
 export class TenantGuard implements CanActivate {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(private readonly db: DatabaseService, private readonly reflector: Reflector) {}
 
   async canActivate(context: ExecutionContext) {
     const request = context.switchToHttp().getRequest<AuthenticatedRequest>();
@@ -17,6 +19,10 @@ export class TenantGuard implements CanActivate {
     if (!membership) throw new ForbiddenException("Active organisation membership required");
     if (membership.role === "ANALYST" && !["GET", "HEAD"].includes(request.method)) {
       throw new ForbiddenException("Analyst role is read-only");
+    }
+    const allowedRoles = this.reflector.getAllAndOverride(RequireRoles, [context.getHandler(), context.getClass()]);
+    if (allowedRoles?.length && !allowedRoles.includes(membership.role)) {
+      throw new ForbiddenException("Your role does not allow this action");
     }
     request.organisationId = organisationId;
     request.membershipRole = membership.role;

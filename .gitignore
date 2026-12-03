@@ -8,3 +8,4 @@ coverage/
 !.env.example
 packages/database/generated/
 *.log
+*.tsbuildinfo

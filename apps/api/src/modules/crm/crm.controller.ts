@@ -2,6 +2,7 @@ import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query, Req
 import { Throttle, ThrottlerGuard } from "@nestjs/throttler";
 import { SessionGuard } from "../core/session.guard.js";
 import { TenantGuard } from "../core/tenant.guard.js";
+import { ADMIN_ROLES, RequireRoles } from "../core/roles.decorator.js";
 import type { AuthenticatedRequest } from "../core/request-context.js";
 import { CrmService } from "./crm.service.js";
 
@@ -13,7 +14,7 @@ export class CustomerController {
   @Post() create(@Req() req: AuthenticatedRequest, @Body() body: unknown) { return this.crm.createCustomer(req.organisationId!, body); }
   @Get(":customerId") get(@Req() req: AuthenticatedRequest, @Param("customerId") id: string) { return this.crm.getCustomer(req.organisationId!, id); }
   @Patch(":customerId") update(@Req() req: AuthenticatedRequest, @Param("customerId") id: string, @Body() body: unknown) { return this.crm.updateCustomer(req.organisationId!, id, body); }
-  @Delete(":customerId") @HttpCode(204) async delete(@Req() req: AuthenticatedRequest, @Param("customerId") id: string) { await this.crm.deleteCustomer(req.organisationId!, id); }
+  @Delete(":customerId") @RequireRoles(ADMIN_ROLES) @HttpCode(204) async delete(@Req() req: AuthenticatedRequest, @Param("customerId") id: string) { await this.crm.deleteCustomer(req.organisationId!, id); }
 }
 
 @UseGuards(SessionGuard, TenantGuard)
@@ -33,10 +34,10 @@ export class CrmMetadataController {
   @Get("members") members(@Req() req: AuthenticatedRequest) { return this.crm.listMembers(req.organisationId!); }
   @Get("stages") stages(@Req() req: AuthenticatedRequest) { return this.crm.listStages(req.organisationId!); }
   @Get("branches") branches(@Req() req: AuthenticatedRequest) { return this.crm.listBranches(req.organisationId!); }
-  @Post("branches") createBranch(@Req() req: AuthenticatedRequest, @Body() body: unknown) { return this.crm.createBranch(req.organisationId!, body); }
+  @Post("branches") @RequireRoles(ADMIN_ROLES) createBranch(@Req() req: AuthenticatedRequest, @Body() body: unknown) { return this.crm.createBranch(req.organisationId!, body); }
   @Get("analytics/dashboard") dashboard(@Req() req: AuthenticatedRequest) { return this.crm.dashboard(req.organisationId!); }
   @Get("settings") settings(@Req() req: AuthenticatedRequest) { return this.crm.getOrganisationSettings(req.organisationId!); }
-  @Patch("settings") updateSettings(@Req() req: AuthenticatedRequest, @Body() body: unknown) { return this.crm.updateOrganisationSettings(req.organisationId!, req.membershipRole!, body); }
+  @Patch("settings") @RequireRoles(ADMIN_ROLES) updateSettings(@Req() req: AuthenticatedRequest, @Body() body: unknown) { return this.crm.updateOrganisationSettings(req.organisationId!, body); }
 }
 
 @UseGuards(ThrottlerGuard)

@@ -1,5 +1,3 @@
-ALTER TABLE "Organisation"
-ADD COLUMN "publicLeadKey" VARCHAR(64) NOT NULL DEFAULT gen_random_uuid()::text;
-
-CREATE UNIQUE INDEX "Organisation_publicLeadKey_key"
-ON "Organisation"("publicLeadKey");
+-- Intentionally empty: this change was folded into 20261202123134_public_key,
+-- which previously dropped the column default before the column existed and
+-- failed on a fresh database. Kept so existing databases' migration history matches.

@@ -49,9 +49,12 @@ Set `SHADOW_DATABASE_URL` in `.env` to the same server and credentials as `DATAB
 - [x] Lead create/list/stage update API and initial pipeline UI
 - [x] Follow-up create/list/update API and initial completion UI
 - [x] Live dashboard counts and recent customer/task panels
-- [ ] Invitations, branch/team screens, complete role permissions, audit coverage, RLS, imports/exports, reports, and provider integrations
+- [x] Branch, team (read-only), settings, reports, and website lead-capture screens
+- [x] Owner/admin-only routes via `@RequireRoles` (branch creation, customer deletion, organisation settings)
+- [x] CI: fresh-database migration replay, schema drift check, typecheck, and build
+- [ ] Invitations, the full role permission matrix, audit coverage, RLS, imports/exports, date-filtered reports, automated tests, and provider integrations
 
-This checklist describes code present in the repository. It has not been executed against installed dependencies or a database yet.
+Phone numbers are matched by a canonical key that defaults to India (+91): `+91 98765 43210`, `098765 43210`, and `9876543210` are the same contact. Leads take their status from their stage: moving to a terminal stage converts or loses the lead, and setting a status moves the lead to a matching stage.
 
 ## Environment notes
 
