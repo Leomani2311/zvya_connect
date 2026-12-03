@@ -2,11 +2,16 @@ import "reflect-metadata";
 import * as argon2 from "argon2";
 import { prisma } from "@zyva/database";
 
-const demoEmail = "demo@zyvacare.local";
+// Two sign-in accounts in the same demo clinic, sharing one password:
+// an owner (full access) and a staff member (sees the role restrictions).
 const demoPassword = "ZyvaDemo!2026";
+const accounts = [
+  { id: "00000000-0000-4000-8000-000000000002", email: "admin@zyvaconnect.com", fullName: "Zyva Demo Admin", role: "OWNER" },
+  { id: "00000000-0000-4000-8000-000000000007", email: "demo@zyvaconnect.com", fullName: "Zyva Demo Staff", role: "SALES_MANAGER" },
+] as const;
 const ids = {
   organisation: "00000000-0000-4000-8000-000000000001",
-  user: "00000000-0000-4000-8000-000000000002",
+  user: accounts[0].id,
   branch: "00000000-0000-4000-8000-000000000003",
   customer: "00000000-0000-4000-8000-000000000004",
   lead: "00000000-0000-4000-8000-000000000005",
@@ -25,17 +30,20 @@ async function seedDemo() {
       create: { id: ids.organisation, name: "Zyva Demo Clinic", timezone: "Asia/Kolkata", industry: "Dental clinic" },
       update: { name: "Zyva Demo Clinic", status: "ACTIVE", deletedAt: null },
     });
-    await tx.user.upsert({
-      where: { emailNormalized: demoEmail },
-      create: { id: ids.user, email: demoEmail, emailNormalized: demoEmail, fullName: "Zyva Demo Owner", passwordHash, emailVerifiedAt: now },
-      update: { fullName: "Zyva Demo Owner", passwordHash, emailVerifiedAt: now, disabledAt: null },
-    });
-    const user = await tx.user.findUniqueOrThrow({ where: { emailNormalized: demoEmail } });
-    await tx.membership.upsert({
-      where: { organisationId_userId: { organisationId: ids.organisation, userId: user.id } },
-      create: { organisationId: ids.organisation, userId: user.id, role: "OWNER", status: "ACTIVE" },
-      update: { role: "OWNER", status: "ACTIVE" },
-    });
+    for (const account of accounts) {
+      // Upsert by fixed id so re-seeding also renames an account whose email changed.
+      await tx.user.upsert({
+        where: { id: account.id },
+        create: { id: account.id, email: account.email, emailNormalized: account.email, fullName: account.fullName, passwordHash, emailVerifiedAt: now },
+        update: { email: account.email, emailNormalized: account.email, fullName: account.fullName, passwordHash, emailVerifiedAt: now, disabledAt: null },
+      });
+      await tx.membership.upsert({
+        where: { organisationId_userId: { organisationId: ids.organisation, userId: account.id } },
+        create: { organisationId: ids.organisation, userId: account.id, role: account.role, status: "ACTIVE" },
+        update: { role: account.role, status: "ACTIVE" },
+      });
+    }
+    const user = { id: ids.user };
     await tx.branch.upsert({
       where: { organisationId_id: { organisationId: ids.organisation, id: ids.branch } },
       create: { id: ids.branch, organisationId: ids.organisation, name: "Main branch", city: "Bengaluru" },
@@ -79,7 +87,7 @@ async function seedDemo() {
       update: { title: "Call back about website enquiry", status: "OPEN", completedAt: null, dueAt: new Date(now.getTime() + 60 * 60 * 1000) },
     });
   });
-  process.stdout.write(`Demo account ready\nEmail: ${demoEmail}\nPassword: ${demoPassword}\nOrganisation: Zyva Demo Clinic\n`);
+  process.stdout.write(`Demo accounts ready (organisation: Zyva Demo Clinic, password: ${demoPassword})\n${accounts.map((a) => `  ${a.email}  ${a.role}`).join("\n")}\n`);
 }
 
 seedDemo().finally(async () => { await prisma.$disconnect(); });

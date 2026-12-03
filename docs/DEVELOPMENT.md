@@ -20,7 +20,7 @@
 
 When `NODE_ENV=development` and SES is not configured, local registration auto-verifies the account. With SES configured, it sends the normal email verification link. Production always requires email verification. Never use production customer data in a local workspace.
 
-The local seed account is `demo@zyvacare.local` / `ZyvaDemo!2026`. A **Fill local demo account** button appears on the login screen when `NEXT_PUBLIC_DEMO_LOGIN_ENABLED=true`. The seed and login helper are development-only.
+The local seed creates two accounts with password `ZyvaDemo!2026`: `admin@zyvaconnect.com` (Owner) and `demo@zyvaconnect.com` (Sales Manager, which cannot delete customers, add branches, or change settings). **Fill demo admin** and **Fill demo staff** buttons appear on the login screen when `NEXT_PUBLIC_DEMO_LOGIN_ENABLED=true`. The seed and login helper are development-only.
 
 ### PostgreSQL shadow database permission
 

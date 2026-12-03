@@ -19,7 +19,7 @@ Zyva Connect is a healthcare marketing CRM for Indian clinics and healthcare org
 
 ## Demo login
 
-Run `pnpm demo:seed` after migrations to create the local demo workspace and sign-in account. Email: `demo@zyvacare.local`; password: `ZyvaDemo!2026`. The seed and visible login helper are restricted to local development and must never be enabled in production.
+Run `pnpm demo:seed` after migrations to create the local demo workspace and two sign-in accounts, both with password `ZyvaDemo!2026`: `admin@zyvaconnect.com` (Owner) and `demo@zyvaconnect.com` (Sales Manager). The seed and visible login helper are restricted to local development and must never be enabled in production.
 
 ## Start locally
 
