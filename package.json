@@ -1,0 +1,19 @@
+{
+  "name": "zyva-connect",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "pnpm@9.1.0",
+  "engines": { "node": ">=22.12" },
+  "scripts": {
+    "dev": "pnpm db:generate && pnpm --filter @zyva/database build && dotenv -e .env -- pnpm --parallel --filter @zyva/api --filter @zyva/web dev",
+    "build": "pnpm db:generate && pnpm --filter @zyva/database build && pnpm -r build",
+    "typecheck": "pnpm db:generate && pnpm --filter @zyva/database build && pnpm -r typecheck",
+    "db:generate": "dotenv -e .env -- pnpm --filter @zyva/database db:generate",
+    "db:migrate": "dotenv -e .env -- pnpm --filter @zyva/database db:migrate",
+    "demo:seed": "pnpm db:generate && pnpm --filter @zyva/database build && dotenv -e .env -- pnpm --filter @zyva/api demo:seed"
+  },
+  "devDependencies": {
+    "dotenv-cli": "8.0.0",
+    "typescript": "5.8.3"
+  }
+}

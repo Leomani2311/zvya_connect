@@ -1,0 +1,370 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../generated/client"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum OrganisationStatus {
+  ACTIVE
+  SUSPENDED
+  DELETED
+}
+enum MembershipRole {
+  OWNER
+  ADMIN
+  MARKETING_MANAGER
+  SALES_MANAGER
+  SUPPORT_EXECUTIVE
+  ANALYST
+}
+enum MembershipStatus {
+  INVITED
+  ACTIVE
+  SUSPENDED
+}
+enum CustomerStatus {
+  PROSPECT
+  ACTIVE
+  INACTIVE
+}
+enum ConsentAction {
+  GRANTED
+  WITHDRAWN
+}
+enum ConsentChannel {
+  WHATSAPP
+  EMAIL
+  SMS
+  PHONE
+}
+enum LeadPriority {
+  LOW
+  NORMAL
+  HIGH
+  URGENT
+}
+enum LeadStatus {
+  OPEN
+  CONVERTED
+  LOST
+}
+enum TaskStatus {
+  OPEN
+  COMPLETED
+  CANCELLED
+}
+enum IntegrationProvider {
+  META_WHATSAPP
+  META_INSTAGRAM
+  META_FACEBOOK
+}
+enum IntegrationEventStatus {
+  RECEIVED
+  PROCESSING
+  PROCESSED
+  FAILED
+}
+
+model Organisation {
+  id          String             @id @default(uuid()) @db.Uuid
+  name        String             @db.VarChar(180)
+  publicLeadKey String            @unique @default(uuid()) @db.VarChar(64)
+  status      OrganisationStatus @default(ACTIVE)
+  timezone    String             @default("Asia/Kolkata") @db.VarChar(64)
+  industry    String?            @db.VarChar(80)
+  gstin       String?            @db.VarChar(15)
+  createdAt   DateTime           @default(now())
+  updatedAt   DateTime           @updatedAt
+  deletedAt   DateTime?
+  branches    Branch[]
+  memberships Membership[]
+  customers   Customer[]
+  tags        Tag[]
+  stages      LeadStage[]
+  leads       Lead[]
+  tasks       FollowUpTask[]
+  consents    ConsentRecord[]
+  auditLogs   AuditLog[]
+  integrationEvents IntegrationEvent[]
+  @@index([status, createdAt])
+}
+
+model Branch {
+  id             String       @id @default(uuid()) @db.Uuid
+  organisationId String       @db.Uuid
+  name           String       @db.VarChar(120)
+  city           String?      @db.VarChar(100)
+  timezone       String?      @db.VarChar(64)
+  active         Boolean      @default(true)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  customers      Customer[]
+  leads          Lead[]
+  tasks          FollowUpTask[]
+  @@unique([organisationId, id])
+  @@unique([organisationId, name])
+  @@index([organisationId, active])
+}
+
+model User {
+  id             String       @id @default(uuid()) @db.Uuid
+  email          String       @unique @db.VarChar(320)
+  emailNormalized String      @unique @db.VarChar(320)
+  fullName       String       @db.VarChar(180)
+  passwordHash   String       @db.VarChar(255)
+  emailVerifiedAt DateTime?
+  disabledAt     DateTime?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  memberships    Membership[]
+  sessions       Session[]
+  verificationTokens VerificationToken[]
+  passwordResetTokens PasswordResetToken[]
+  assignedCustomers Customer[] @relation("CustomerAssignee")
+  assignedLeads  Lead[]       @relation("LeadAssignee")
+  assignedTasks  FollowUpTask[] @relation("TaskAssignee")
+  actedLeadEvents LeadEvent[] @relation("LeadEventActor")
+  auditLogs      AuditLog[]
+  @@index([disabledAt])
+}
+
+model Membership {
+  id             String           @id @default(uuid()) @db.Uuid
+  organisationId String           @db.Uuid
+  userId         String           @db.Uuid
+  role           MembershipRole
+  status         MembershipStatus @default(INVITED)
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+  organisation   Organisation    @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  user           User             @relation(fields: [userId], references: [id], onDelete: Restrict)
+  @@unique([organisationId, userId])
+  @@unique([organisationId, id])
+  @@index([userId, status])
+}
+
+model Session {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @db.Uuid
+  tokenHash String   @unique @db.VarChar(128)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([userId, expiresAt])
+  @@index([expiresAt])
+}
+
+model VerificationToken {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @db.Uuid
+  tokenHash String   @unique @db.VarChar(128)
+  expiresAt DateTime
+  consumedAt DateTime?
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([userId, expiresAt])
+}
+
+model PasswordResetToken {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @db.Uuid
+  tokenHash String   @unique @db.VarChar(128)
+  expiresAt DateTime
+  consumedAt DateTime?
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([userId, expiresAt])
+}
+
+model Customer {
+  id               String        @id @default(uuid()) @db.Uuid
+  organisationId   String        @db.Uuid
+  branchId         String?       @db.Uuid
+  assignedUserId   String?       @db.Uuid
+  fullName         String        @db.VarChar(180)
+  phone            String?       @db.VarChar(32)
+  phoneNormalized  String?       @db.VarChar(32)
+  email            String?       @db.VarChar(320)
+  emailNormalized  String?       @db.VarChar(320)
+  city             String?       @db.VarChar(100)
+  preferredChannel ConsentChannel?
+  source           String?       @db.VarChar(80)
+  status           CustomerStatus @default(PROSPECT)
+  lastInteractionAt DateTime?
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+  deletedAt        DateTime?
+  organisation     Organisation  @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  branch           Branch?       @relation(fields: [organisationId, branchId], references: [organisationId, id], onDelete: Restrict)
+  assignedUser     User?         @relation("CustomerAssignee", fields: [assignedUserId], references: [id], onDelete: SetNull)
+  tagAssignments   CustomerTag[]
+  consents         ConsentRecord[]
+  leads            Lead[]
+  tasks            FollowUpTask[]
+  @@unique([organisationId, id])
+  @@index([organisationId, createdAt])
+  @@index([organisationId, phoneNormalized])
+  @@index([organisationId, emailNormalized])
+  @@index([organisationId, assignedUserId, status])
+}
+
+model Tag {
+  id             String       @id @default(uuid()) @db.Uuid
+  organisationId String       @db.Uuid
+  name           String       @db.VarChar(60)
+  createdAt      DateTime     @default(now())
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  assignments    CustomerTag[]
+  @@unique([organisationId, id])
+  @@unique([organisationId, name])
+}
+
+model CustomerTag {
+  organisationId String   @db.Uuid
+  customerId     String   @db.Uuid
+  tagId          String   @db.Uuid
+  createdAt      DateTime @default(now())
+  customer       Customer @relation(fields: [organisationId, customerId], references: [organisationId, id], onDelete: Cascade)
+  tag            Tag      @relation(fields: [organisationId, tagId], references: [organisationId, id], onDelete: Cascade)
+  @@id([organisationId, customerId, tagId])
+  @@index([organisationId, tagId])
+}
+
+model ConsentRecord {
+  id             String         @id @default(uuid()) @db.Uuid
+  organisationId String         @db.Uuid
+  customerId     String         @db.Uuid
+  channel        ConsentChannel
+  purpose        String         @db.VarChar(120)
+  action         ConsentAction
+  source         String         @db.VarChar(120)
+  evidenceRef    String?        @db.VarChar(500)
+  policyVersion  String?        @db.VarChar(40)
+  occurredAt     DateTime
+  recordedAt     DateTime       @default(now())
+  organisation   Organisation  @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  customer       Customer      @relation(fields: [organisationId, customerId], references: [organisationId, id], onDelete: Restrict)
+  @@unique([organisationId, id])
+  @@index([organisationId, customerId, channel, purpose, occurredAt])
+}
+
+model LeadStage {
+  id             String       @id @default(uuid()) @db.Uuid
+  organisationId String       @db.Uuid
+  key            String       @db.VarChar(40)
+  name           String       @db.VarChar(80)
+  position       Int
+  isTerminal     Boolean      @default(false)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  leads          Lead[]
+  @@unique([organisationId, id])
+  @@unique([organisationId, key])
+  @@unique([organisationId, position])
+}
+
+model Lead {
+  id             String       @id @default(uuid()) @db.Uuid
+  organisationId String       @db.Uuid
+  branchId       String?      @db.Uuid
+  customerId     String       @db.Uuid
+  stageId        String       @db.Uuid
+  assignedUserId String?      @db.Uuid
+  source         String       @db.VarChar(80)
+  sourceDetail   Json?
+  priority       LeadPriority @default(NORMAL)
+  status         LeadStatus   @default(OPEN)
+  followUpAt    DateTime?
+  convertedAt   DateTime?
+  lostAt        DateTime?
+  lostReason    String?       @db.VarChar(240)
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+  deletedAt     DateTime?
+  organisation  Organisation  @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  branch        Branch?       @relation(fields: [organisationId, branchId], references: [organisationId, id], onDelete: Restrict)
+  customer      Customer      @relation(fields: [organisationId, customerId], references: [organisationId, id], onDelete: Restrict)
+  stage         LeadStage     @relation(fields: [organisationId, stageId], references: [organisationId, id], onDelete: Restrict)
+  assignedUser  User?         @relation("LeadAssignee", fields: [assignedUserId], references: [id], onDelete: SetNull)
+  events        LeadEvent[]
+  tasks         FollowUpTask[]
+  @@unique([organisationId, id])
+  @@index([organisationId, stageId, createdAt])
+  @@index([organisationId, assignedUserId, status])
+  @@index([organisationId, followUpAt])
+}
+
+model LeadEvent {
+  id             String   @id @default(uuid()) @db.Uuid
+  organisationId String   @db.Uuid
+  leadId         String   @db.Uuid
+  actorUserId    String?  @db.Uuid
+  eventType      String   @db.VarChar(40)
+  fromValue      String?  @db.VarChar(120)
+  toValue        String?  @db.VarChar(120)
+  note           String?  @db.VarChar(1000)
+  createdAt      DateTime @default(now())
+  lead           Lead     @relation(fields: [organisationId, leadId], references: [organisationId, id], onDelete: Cascade)
+  actor          User?    @relation("LeadEventActor", fields: [actorUserId], references: [id], onDelete: SetNull)
+  @@index([organisationId, leadId, createdAt])
+}
+
+model FollowUpTask {
+  id             String     @id @default(uuid()) @db.Uuid
+  organisationId String     @db.Uuid
+  branchId       String?    @db.Uuid
+  customerId     String?    @db.Uuid
+  leadId         String?    @db.Uuid
+  assignedUserId String?    @db.Uuid
+  title          String     @db.VarChar(180)
+  dueAt          DateTime
+  status         TaskStatus @default(OPEN)
+  completedAt    DateTime?
+  createdAt      DateTime   @default(now())
+  updatedAt      DateTime   @updatedAt
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  branch         Branch?    @relation(fields: [organisationId, branchId], references: [organisationId, id], onDelete: Restrict)
+  customer       Customer?  @relation(fields: [organisationId, customerId], references: [organisationId, id], onDelete: Restrict)
+  lead           Lead?      @relation(fields: [organisationId, leadId], references: [organisationId, id], onDelete: Restrict)
+  assignedUser   User?      @relation("TaskAssignee", fields: [assignedUserId], references: [id], onDelete: SetNull)
+  @@unique([organisationId, id])
+  @@index([organisationId, status, dueAt])
+  @@index([organisationId, assignedUserId, status, dueAt])
+}
+
+model AuditLog {
+  id             String   @id @default(uuid()) @db.Uuid
+  organisationId String   @db.Uuid
+  actorUserId    String?  @db.Uuid
+  action         String   @db.VarChar(100)
+  objectType     String   @db.VarChar(80)
+  objectId       String?  @db.Uuid
+  requestId      String?  @db.VarChar(80)
+  metadata       Json?
+  createdAt      DateTime @default(now())
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  actor          User?    @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
+  @@index([organisationId, createdAt])
+  @@index([organisationId, objectType, objectId])
+}
+
+model IntegrationEvent {
+  id             String   @id @default(uuid()) @db.Uuid
+  organisationId String?  @db.Uuid
+  provider       IntegrationProvider
+  providerEventId String  @db.VarChar(200)
+  payloadDigest  String   @db.VarChar(128)
+  status         IntegrationEventStatus @default(RECEIVED)
+  receivedAt     DateTime @default(now())
+  processedAt    DateTime?
+  failureCode    String?  @db.VarChar(80)
+  organisation   Organisation? @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  @@unique([provider, providerEventId])
+  @@index([status, receivedAt])
+  @@index([organisationId, receivedAt])
+}

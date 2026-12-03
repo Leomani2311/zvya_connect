@@ -1,0 +1,62 @@
+# Local Development
+
+## Prerequisites
+
+- Node.js 22.12 or newer (tested environment target: 22.20)
+- pnpm 9.1.0 via Corepack
+- Docker Desktop / Docker Engine for PostgreSQL 17
+- AWS SES is optional for local sign-in and registration; configure it only to exercise real email delivery
+
+## First run
+
+1. Copy `.env.example` to `.env`, then set `DATABASE_URL`, `WEB_ORIGIN`, and `NEXT_PUBLIC_API_URL`. `EMAIL_FROM` and AWS credentials are optional for local development.
+2. Start PostgreSQL: `docker compose up -d postgres`.
+3. Install pinned workspace dependencies: `pnpm install`.
+4. Generate Prisma client: `pnpm db:generate`.
+5. Create/apply the initial development migration: `pnpm db:migrate`.
+6. Create the local demo account and sample workspace: `pnpm demo:seed`.
+7. Start web and API: `pnpm dev`.
+8. Open the URL printed by Next.js and use the demo credentials printed by the seed command.
+
+When `NODE_ENV=development` and SES is not configured, local registration auto-verifies the account. With SES configured, it sends the normal email verification link. Production always requires email verification. Never use production customer data in a local workspace.
+
+The local seed account is `demo@zyvacare.local` / `ZyvaDemo!2026`. A **Fill local demo account** button appears on the login screen when `NEXT_PUBLIC_DEMO_LOGIN_ENABLED=true`. The seed and login helper are development-only.
+
+### PostgreSQL shadow database permission
+
+`prisma migrate dev` needs a shadow database. If the `zyva` role cannot create databases, ask a PostgreSQL administrator to create a dedicated disposable database owned by that role:
+
+```sql
+CREATE DATABASE zyva_connect_shadow OWNER zyva;
+```
+
+Set `SHADOW_DATABASE_URL` in `.env` to the same server and credentials as `DATABASE_URL`, but with database name `zyva_connect_shadow`. Keep the two database names different: Prisma resets the configured shadow database during development migrations. The application role does not need the global `CREATEDB` privilege when this dedicated database is configured. Prisma documents this manual setup [for restricted database users](https://www.prisma.io/docs/orm/v7/prisma-migrate/understanding-prisma-migrate/shadow-database).
+
+## Workspace commands
+
+- `pnpm dev` — generate Prisma Client, build the database workspace, then start Next.js and the compiled NestJS API. Restart the API process after API code changes.
+- `pnpm db:generate` — generate the typed Prisma client
+- `pnpm db:migrate` — create/apply local development migrations
+- `pnpm build` — build each workspace package
+- `pnpm typecheck` — TypeScript checks across packages
+
+## Implementation progress
+
+- [x] Monorepo and local PostgreSQL scaffold
+- [x] Registration, password hashing/recovery, email verification, session login/logout, and auth throttles
+- [x] Active membership guard for tenant-scoped APIs; analyst requests are read-only
+- [x] Customer create/search/detail/update/soft-delete API, append-only consent events, and initial customer UI
+- [x] Lead create/list/stage update API and initial pipeline UI
+- [x] Follow-up create/list/update API and initial completion UI
+- [x] Live dashboard counts and recent customer/task panels
+- [ ] Invitations, branch/team screens, complete role permissions, audit coverage, RLS, imports/exports, reports, and provider integrations
+
+This checklist describes code present in the repository. It has not been executed against installed dependencies or a database yet.
+
+## Environment notes
+
+`.env.example` contains names and local defaults only. Real credentials must remain in ignored `.env` files or a managed secret store. In deployed environments, inject variables and AWS credentials through workload identity/role rather than static keys. In development, the API permits localhost/127.0.0.1 origins on alternate ports (such as Next.js port 3001) for CORS and origin checks. Production permits only the configured `WEB_ORIGIN`.
+
+## Current gaps before pilot use
+
+This is the start of implementation, not a launch-ready product. Email verification and password recovery require SES; invitations, branch/team administration, a full role permission matrix, append-only audit coverage, tenant RLS, import/export, date-filtered analytics, and provider integrations remain to be built. Customer and lead notes do not exist in this slice, which helps avoid collecting clinical details accidentally. Authentication throttling currently uses process-local storage and needs shared storage or an edge limit before running multiple API instances.

@@ -1,0 +1,66 @@
+"use client";
+
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { FormEvent, useEffect, useState } from "react";
+import { ArrowRight, HeartPulse } from "lucide-react";
+import { api } from "@/lib/api";
+
+type LoginResponse = { user: { id: string; fullName: string }; organisations: Array<{ organisation: { id: string; name: string } }> };
+
+export default function LoginPage() {
+  const router = useRouter();
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [resendState, setResendState] = useState("");
+  const [resending, setResending] = useState(false);
+  useEffect(() => {
+    const query = new URLSearchParams(window.location.search);
+    if (query.get("created") === "1") setNotice(query.get("verified") === "1" ? "Workspace created. Email verification is bypassed for local development." : "Workspace created. Check your inbox to verify your email before signing in.");
+  }, []);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault(); setError(""); setBusy(true);
+    try {
+      const result = await api<LoginResponse>("/auth/login", { method: "POST", body: JSON.stringify({ email, password }) });
+      const organisationId = result.organisations[0]?.organisation.id;
+      if (!organisationId) throw new Error("Your account has no active organisation. Contact your organisation owner.");
+      localStorage.setItem("zyva_organisation", organisationId);
+      localStorage.setItem("zyva_user_name", result.user.fullName);
+      router.push("/dashboard");
+    } catch (e) { setError(e instanceof Error ? e.message : "Unable to sign in"); }
+    finally { setBusy(false); }
+  }
+
+  async function resendVerification() {
+    setResending(true); setResendState("");
+    try { await api("/auth/resend-verification", { method: "POST", body: JSON.stringify({ email }) }); setResendState("If this account needs verification, a new link has been sent."); }
+    catch (e) { setResendState(e instanceof Error ? e.message : "Unable to send a verification link"); }
+    finally { setResending(false); }
+  }
+
+  return <main className="login-screen">
+    <aside className="login-aside">
+      <div className="brand"><span className="brand-mark"><HeartPulse size={18} /></span><span className="brand-name">zyva connect</span></div>
+      <div className="login-copy"><h1>Every enquiry deserves a thoughtful follow-up.</h1><p>Bring your healthcare relationships, team follow-ups, and customer conversations into one clear workspace.</p></div>
+      <div style={{ color: "#c0dfdb", fontSize: 11 }}>A ZyvaCare product · Built for healthcare teams</div>
+    </aside>
+    <section className="login-main"><div className="login-card">
+      <div className="eyebrow">Welcome back</div><h2>Sign in to your workspace</h2><p>Use your Zyva Connect team account to continue.</p>
+      <form onSubmit={submit}>
+        {notice && <div className="form-message success" role="status">{notice}</div>}
+        <div className="field"><label htmlFor="email">Work email</label><input id="email" type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@clinic.com" /></div>
+        <div className="field"><label htmlFor="password">Password</label><input id="password" type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Enter your password" /></div>
+        {process.env.NEXT_PUBLIC_DEMO_LOGIN_ENABLED === "true" && <button type="button" className="demo-fill" onClick={() => { setEmail("demo@zyvacare.local"); setPassword("ZyvaDemo!2026"); }}>Fill local demo account</button>}
+        <div style={{ textAlign: "right", margin: "-5px 0 13px" }}><Link href="/forgot-password" style={{ color: "#087e80", textDecoration: "none", fontSize: 10, fontWeight: 650 }}>Forgot password?</Link></div>
+        {error && <div className="form-message" role="alert">{error} {error.toLowerCase().includes("verify") && <button type="button" onClick={() => void resendVerification()} disabled={resending} style={{ marginLeft: 6, border: 0, background: "transparent", color: "#087e80", fontWeight: 700, cursor: "pointer" }}>{resending ? "Sending…" : "Resend link"}</button>}</div>}
+        {resendState && <div className="form-message success" role="status">{resendState}</div>}
+        <button className="button wide" disabled={busy}>{busy ? "Signing in…" : <>Sign in <ArrowRight size={15} /></>}</button>
+      </form>
+      <div className="login-foot">New to Zyva Connect? <Link href="/register" style={{ color: "#087e80", fontWeight: 700, textDecoration: "none" }}>Create an organisation</Link><br /><br />By continuing, you agree to use this workspace for customer relationship management. Do not enter clinical records.</div>
+    </div></section>
+  </main>;
+}

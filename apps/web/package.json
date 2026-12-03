@@ -1,0 +1,20 @@
+{
+  "name": "@zyva/web",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": { "dev": "next dev", "build": "next build", "typecheck": "tsc --noEmit" },
+  "dependencies": {
+    "next": "16.1.0",
+    "react": "19.2.0",
+    "react-dom": "19.2.0",
+    "lucide-react": "0.468.0"
+  },
+  "devDependencies": {
+    "@types/node": "22.18.6",
+    "@types/react": "19.2.3",
+    "@types/react-dom": "19.2.2",
+    "tailwindcss": "4.1.14",
+    "@tailwindcss/postcss": "4.1.14",
+    "typescript": "5.8.3"
+  }
+}

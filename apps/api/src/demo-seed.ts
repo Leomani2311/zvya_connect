@@ -1,0 +1,85 @@
+import "reflect-metadata";
+import * as argon2 from "argon2";
+import { prisma } from "@zyva/database";
+
+const demoEmail = "demo@zyvacare.local";
+const demoPassword = "ZyvaDemo!2026";
+const ids = {
+  organisation: "00000000-0000-4000-8000-000000000001",
+  user: "00000000-0000-4000-8000-000000000002",
+  branch: "00000000-0000-4000-8000-000000000003",
+  customer: "00000000-0000-4000-8000-000000000004",
+  lead: "00000000-0000-4000-8000-000000000005",
+  task: "00000000-0000-4000-8000-000000000006",
+};
+
+async function seedDemo() {
+  if (process.env.NODE_ENV !== "development" || process.env.DEMO_LOGIN_ENABLED !== "true") {
+    throw new Error("Demo seed is restricted to NODE_ENV=development with DEMO_LOGIN_ENABLED=true.");
+  }
+  const passwordHash = await argon2.hash(demoPassword, { type: argon2.argon2id });
+  const now = new Date();
+  await prisma.$transaction(async (tx) => {
+    await tx.organisation.upsert({
+      where: { id: ids.organisation },
+      create: { id: ids.organisation, name: "Zyva Demo Clinic", timezone: "Asia/Kolkata", industry: "Dental clinic" },
+      update: { name: "Zyva Demo Clinic", status: "ACTIVE", deletedAt: null },
+    });
+    await tx.user.upsert({
+      where: { emailNormalized: demoEmail },
+      create: { id: ids.user, email: demoEmail, emailNormalized: demoEmail, fullName: "Zyva Demo Owner", passwordHash, emailVerifiedAt: now },
+      update: { fullName: "Zyva Demo Owner", passwordHash, emailVerifiedAt: now, disabledAt: null },
+    });
+    const user = await tx.user.findUniqueOrThrow({ where: { emailNormalized: demoEmail } });
+    await tx.membership.upsert({
+      where: { organisationId_userId: { organisationId: ids.organisation, userId: user.id } },
+      create: { organisationId: ids.organisation, userId: user.id, role: "OWNER", status: "ACTIVE" },
+      update: { role: "OWNER", status: "ACTIVE" },
+    });
+    await tx.branch.upsert({
+      where: { organisationId_id: { organisationId: ids.organisation, id: ids.branch } },
+      create: { id: ids.branch, organisationId: ids.organisation, name: "Main branch", city: "Bengaluru" },
+      update: { name: "Main branch", active: true },
+    });
+    const stages = ["New Lead", "Contacted", "Interested", "Follow-up", "Converted", "Lost"];
+    const stageRows = await Promise.all(stages.map((name, position) => {
+      const key = name.toLowerCase().replaceAll(" ", "_");
+      return tx.leadStage.upsert({
+        where: { organisationId_key: { organisationId: ids.organisation, key } },
+        create: { organisationId: ids.organisation, key, name, position, isTerminal: name === "Converted" || name === "Lost" },
+        update: { name, position, isTerminal: name === "Converted" || name === "Lost" },
+      });
+    }));
+    const firstStage = stageRows.find((stage) => stage.key === "new_lead")!;
+    await tx.customer.upsert({
+      where: { organisationId_id: { organisationId: ids.organisation, id: ids.customer } },
+      create: {
+        id: ids.customer, organisationId: ids.organisation, branchId: ids.branch,
+        fullName: "Aarav Mehta",
+        email: "aarav@example.test", emailNormalized: "aarav@example.test", city: "Bengaluru",
+        source: "Website", status: "PROSPECT",
+      },
+      update: { fullName: "Aarav Mehta", phone: null, phoneNormalized: null, branchId: ids.branch, deletedAt: null },
+    });
+    await tx.lead.upsert({
+      where: { organisationId_id: { organisationId: ids.organisation, id: ids.lead } },
+      create: {
+        id: ids.lead, organisationId: ids.organisation, branchId: ids.branch, customerId: ids.customer,
+        stageId: firstStage.id, assignedUserId: user.id, source: "Website", priority: "HIGH", status: "OPEN",
+      },
+      update: { stageId: firstStage.id, assignedUserId: user.id, status: "OPEN", deletedAt: null },
+    });
+    await tx.followUpTask.upsert({
+      where: { organisationId_id: { organisationId: ids.organisation, id: ids.task } },
+      create: {
+        id: ids.task, organisationId: ids.organisation, branchId: ids.branch, customerId: ids.customer,
+        leadId: ids.lead, assignedUserId: user.id, title: "Call back about website enquiry",
+        dueAt: new Date(now.getTime() + 60 * 60 * 1000),
+      },
+      update: { title: "Call back about website enquiry", status: "OPEN", completedAt: null, dueAt: new Date(now.getTime() + 60 * 60 * 1000) },
+    });
+  });
+  process.stdout.write(`Demo account ready\nEmail: ${demoEmail}\nPassword: ${demoPassword}\nOrganisation: Zyva Demo Clinic\n`);
+}
+
+seedDemo().finally(async () => { await prisma.$disconnect(); });
