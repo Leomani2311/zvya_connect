@@ -9,6 +9,7 @@ import { AppointmentsService } from "./appointments.service.js";
 export class AppointmentsController {
   constructor(private readonly appointments: AppointmentsService) {}
   @Get() list(@RequestCtx() ctx: Ctx, @Query() query: Record<string, string>) { return this.appointments.list(ctx.organisationId, query); }
+  @Get("availability") availability(@RequestCtx() ctx: Ctx, @Query() query: Record<string, string>) { return this.appointments.availability(ctx.organisationId, query); }
   @Post() create(@RequestCtx() ctx: Ctx, @Body() body: unknown) { return this.appointments.create(ctx, body); }
   @Patch(":appointmentId") update(@RequestCtx() ctx: Ctx, @Param("appointmentId") id: string, @Body() body: unknown) { return this.appointments.update(ctx, id, body); }
 }

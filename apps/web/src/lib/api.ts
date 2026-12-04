@@ -7,8 +7,11 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
     headers: { "Content-Type": "application/json", ...init.headers },
   });
   if (!response.ok) {
-    const error = await response.json().catch(() => ({})) as { message?: string };
-    throw new Error(error.message ?? `Request failed (${response.status})`);
+    const error = await response.json().catch(() => ({})) as { message?: string | string[]; issues?: Array<{ path?: unknown[]; message?: string }> };
+    const issue = error.issues?.[0];
+    const message = Array.isArray(error.message) ? error.message[0] : error.message
+      ?? (issue?.message ? `${issue.path?.length ? `${issue.path.join(".")}: ` : ""}${issue.message}` : undefined);
+    throw new Error(message ?? `Request failed (${response.status})`);
   }
   if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;

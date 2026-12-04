@@ -1,7 +1,7 @@
 ﻿// Test fixtures. Run with `pnpm test` (root). Tests are compiled with tsc together with src/
 // (into test-dist/) because Nest's dependency injection needs tsc's decorator metadata.
 import { randomUUID } from "node:crypto";
-import { prisma, runAsSystem } from "@zyva/database";
+import { prisma, runAsSystem, type MembershipRole } from "@zyva/database";
 import { createOrganisationDefaults } from "../src/modules/core/defaults.js";
 import { newToken } from "../src/modules/core/tokens.js";
 
@@ -33,6 +33,19 @@ export async function createTenant(label: string): Promise<Tenant> {
   }));
 }
 
+/** Another signed-in member of an existing organisation, with a built-in or custom role. */
+export async function createMember(tenant: Tenant, role: MembershipRole, customRoleId?: string) {
+  const { token, tokenHash } = newToken();
+  const email = `rls-test+${randomUUID()}@example.test`;
+  return runAsSystem(() => prisma.$transaction(async (tx) => {
+    const user = await tx.user.create({ data: { email, emailNormalized: email, fullName: `${tenant.label} ${role.toLowerCase()}`, passwordHash: "not-a-real-hash", emailVerifiedAt: new Date() } });
+    created.userIds.add(user.id);
+    const membership = await tx.membership.create({ data: { organisationId: tenant.organisationId, userId: user.id, role, customRoleId: customRoleId ?? null, status: "ACTIVE" } });
+    await tx.session.create({ data: { userId: user.id, tokenHash, expiresAt: new Date(Date.now() + 60 * 60 * 1000) } });
+    return { ...tenant, label: `${tenant.label} ${role}`, userId: user.id, membershipId: membership.id, email, cookie: `zyva_session=${token}` };
+  }));
+}
+
 /** Records an organisation created by a test some other way (e.g. through the API) so cleanup removes it. */
 export function trackOrganisation(organisationId: string) { created.organisationIds.add(organisationId); }
 export function trackUser(userId: string) { created.userIds.add(userId); }
@@ -42,7 +55,7 @@ const TENANT_TABLES = [
   "AuditLog", "LeadEvent", "Message", "Campaign", "MessageTemplate", "Appointment", "FollowUpTask",
   "ConsentRecord", "CustomerTag", "Tag", "Lead", "Customer", "LeadStage", "Pipeline", "LeadSource",
   "CustomFieldDefinition", "AutomationRule", "SourceSpend", "ChannelConfig", "WebhookEndpoint", "ApiKey",
-  "Branch", "IntegrationEvent", "Membership",
+  "ShiftAssignment", "Shift", "Membership", "Role", "TeamCategory", "Branch", "IntegrationEvent",
 ];
 
 /** Deletes everything the tests created, so they can run against a development database. */

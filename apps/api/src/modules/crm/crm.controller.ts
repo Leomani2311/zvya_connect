@@ -2,7 +2,7 @@ import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query, Use
 import { Throttle, ThrottlerGuard } from "@nestjs/throttler";
 import { SessionGuard } from "../core/session.guard.js";
 import { TenantGuard } from "../core/tenant.guard.js";
-import { ADMIN_ROLES, RequireRoles } from "../core/roles.decorator.js";
+import { RequirePermission } from "../core/roles.decorator.js";
 import { RequestCtx, type Ctx } from "../core/request-context.js";
 import { CrmService } from "./crm.service.js";
 
@@ -14,7 +14,7 @@ export class CustomerController {
   @Post() create(@RequestCtx() ctx: Ctx, @Body() body: unknown) { return this.crm.createCustomer(ctx, body); }
   @Get(":customerId") get(@RequestCtx() ctx: Ctx, @Param("customerId") id: string) { return this.crm.getCustomer(ctx.organisationId, id); }
   @Patch(":customerId") update(@RequestCtx() ctx: Ctx, @Param("customerId") id: string, @Body() body: unknown) { return this.crm.updateCustomer(ctx, id, body); }
-  @Delete(":customerId") @RequireRoles(ADMIN_ROLES) @HttpCode(204) async delete(@RequestCtx() ctx: Ctx, @Param("customerId") id: string) { await this.crm.deleteCustomer(ctx, id); }
+  @Delete(":customerId") @RequirePermission("customers.delete") @HttpCode(204) async delete(@RequestCtx() ctx: Ctx, @Param("customerId") id: string) { await this.crm.deleteCustomer(ctx, id); }
 }
 
 @UseGuards(SessionGuard, TenantGuard)
@@ -35,10 +35,10 @@ export class CrmMetadataController {
   @Get("members") members(@RequestCtx() ctx: Ctx) { return this.crm.listMembers(ctx.organisationId); }
   @Get("stages") stages(@RequestCtx() ctx: Ctx, @Query("pipelineId") pipelineId?: string) { return this.crm.listStages(ctx.organisationId, pipelineId); }
   @Get("branches") branches(@RequestCtx() ctx: Ctx) { return this.crm.listBranches(ctx.organisationId); }
-  @Post("branches") @RequireRoles(ADMIN_ROLES) createBranch(@RequestCtx() ctx: Ctx, @Body() body: unknown) { return this.crm.createBranch(ctx, body); }
+  @Post("branches") @RequirePermission("settings.manage") createBranch(@RequestCtx() ctx: Ctx, @Body() body: unknown) { return this.crm.createBranch(ctx, body); }
   @Get("analytics/dashboard") dashboard(@RequestCtx() ctx: Ctx) { return this.crm.dashboard(ctx.organisationId); }
   @Get("settings") settings(@RequestCtx() ctx: Ctx) { return this.crm.getOrganisationSettings(ctx.organisationId); }
-  @Patch("settings") @RequireRoles(ADMIN_ROLES) updateSettings(@RequestCtx() ctx: Ctx, @Body() body: unknown) { return this.crm.updateOrganisationSettings(ctx, body); }
+  @Patch("settings") @RequirePermission("settings.manage") updateSettings(@RequestCtx() ctx: Ctx, @Body() body: unknown) { return this.crm.updateOrganisationSettings(ctx, body); }
 }
 
 @UseGuards(ThrottlerGuard)

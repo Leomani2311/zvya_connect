@@ -12,11 +12,12 @@ import { CrmModule } from "./crm/crm.module.js";
 import { DataModule } from "./data/data.module.js";
 import { SetupController } from "./setup/setup.controller.js";
 import { SetupService } from "./setup/setup.service.js";
+import { TeamModule } from "./team/team.module.js";
 
 // DataModule is listed before CrmModule so its fixed paths (/customers/export,
 // /customers/duplicates, /customers/import) register before /customers/:customerId.
 @Module({
-  imports: [AuthModule, CoreModule, DataModule, CrmModule, AutomationModule, ReportsModule, MessagingModule, IntegrationsModule],
+  imports: [AuthModule, CoreModule, DataModule, CrmModule, AutomationModule, ReportsModule, MessagingModule, IntegrationsModule, TeamModule],
   controllers: [SetupController, AppointmentsController],
   providers: [SetupService, AppointmentsService],
 })

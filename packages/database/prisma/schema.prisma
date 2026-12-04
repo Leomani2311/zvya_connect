@@ -19,6 +19,8 @@ enum MembershipRole {
   SALES_MANAGER
   SUPPORT_EXECUTIVE
   ANALYST
+  /// Permissions come from the organisation-defined Role in Membership.customRoleId
+  CUSTOM
 }
 enum MembershipStatus {
   INVITED
@@ -146,6 +148,10 @@ model Organisation {
   campaigns   Campaign[]
   webhookEndpoints WebhookEndpoint[]
   apiKeys     ApiKey[]
+  roles       Role[]
+  teamCategories TeamCategory[]
+  shifts      Shift[]
+  shiftAssignments ShiftAssignment[]
   @@index([status, createdAt])
 }
 
@@ -163,6 +169,8 @@ model Branch {
   leads          Lead[]
   tasks          FollowUpTask[]
   appointments   Appointment[]
+  memberships    Membership[]
+  shifts         Shift[]
   @@unique([organisationId, id])
   @@unique([organisationId, name])
   @@index([organisationId, active])
@@ -204,13 +212,92 @@ model Membership {
   userId         String           @db.Uuid
   role           MembershipRole
   status         MembershipStatus @default(INVITED)
+  /// Set when role is CUSTOM
+  customRoleId   String?          @db.Uuid
+  teamCategoryId String?          @db.Uuid
+  branchId       String?          @db.Uuid
+  /// SHA-256 of the pending invitation token; cleared when the invitation is accepted
+  inviteTokenHash String?         @unique @db.VarChar(128)
+  inviteExpiresAt DateTime?
+  invitedById    String?          @db.Uuid
+  /// The invitation created this user's account, so accepting it sets their name and password
+  inviteCreatedUser Boolean       @default(false)
   createdAt      DateTime         @default(now())
   updatedAt      DateTime         @updatedAt
   organisation   Organisation    @relation(fields: [organisationId], references: [id], onDelete: Restrict)
   user           User             @relation(fields: [userId], references: [id], onDelete: Restrict)
+  customRole     Role?            @relation(fields: [organisationId, customRoleId], references: [organisationId, id], onDelete: Restrict)
+  teamCategory   TeamCategory?    @relation(fields: [organisationId, teamCategoryId], references: [organisationId, id], onDelete: Restrict)
+  branch         Branch?          @relation(fields: [organisationId, branchId], references: [organisationId, id], onDelete: Restrict)
+  shiftAssignments ShiftAssignment[]
   @@unique([organisationId, userId])
   @@unique([organisationId, id])
   @@index([userId, status])
+}
+
+/// Organisation-defined role: a named set of permission keys (see apps/api core/permissions.ts).
+model Role {
+  id             String       @id @default(uuid()) @db.Uuid
+  organisationId String       @db.Uuid
+  name           String       @db.VarChar(80)
+  description    String?      @db.VarChar(240)
+  permissions    String[]
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  memberships    Membership[]
+  @@unique([organisationId, id])
+  @@unique([organisationId, name])
+}
+
+/// A group of staff such as "Front desk" or "Doctors".
+model TeamCategory {
+  id             String       @id @default(uuid()) @db.Uuid
+  organisationId String       @db.Uuid
+  name           String       @db.VarChar(80)
+  description    String?      @db.VarChar(240)
+  color          String       @default("blue") @db.VarChar(16)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  memberships    Membership[]
+  leads          Lead[]
+  @@unique([organisationId, id])
+  @@unique([organisationId, name])
+}
+
+/// A recurring working shift, e.g. "Morning" 09:00–13:00 on Monday–Saturday.
+model Shift {
+  id             String       @id @default(uuid()) @db.Uuid
+  organisationId String       @db.Uuid
+  branchId       String?      @db.Uuid
+  name           String       @db.VarChar(80)
+  /// Local times as HH:MM; endTime before startTime means the shift runs past midnight
+  startTime      String       @db.VarChar(5)
+  endTime        String       @db.VarChar(5)
+  /// Days of the week, 0 = Sunday … 6 = Saturday
+  days           Int[]
+  active         Boolean      @default(true)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  branch         Branch?      @relation(fields: [organisationId, branchId], references: [organisationId, id], onDelete: Restrict)
+  assignments    ShiftAssignment[]
+  @@unique([organisationId, id])
+  @@unique([organisationId, name])
+}
+
+model ShiftAssignment {
+  id             String       @id @default(uuid()) @db.Uuid
+  organisationId String       @db.Uuid
+  shiftId        String       @db.Uuid
+  membershipId   String       @db.Uuid
+  createdAt      DateTime     @default(now())
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  shift          Shift        @relation(fields: [organisationId, shiftId], references: [organisationId, id], onDelete: Cascade)
+  membership     Membership   @relation(fields: [organisationId, membershipId], references: [organisationId, id], onDelete: Cascade)
+  @@unique([shiftId, membershipId])
+  @@index([organisationId, membershipId])
 }
 
 model Session {
@@ -450,6 +537,8 @@ model Lead {
   customerId     String       @db.Uuid
   stageId        String       @db.Uuid
   assignedUserId String?      @db.Uuid
+  /// The team (category) responsible for this lead
+  teamCategoryId String?      @db.Uuid
   source         String       @db.VarChar(80)
   sourceDetail   Json?
   priority       LeadPriority @default(NORMAL)
@@ -467,6 +556,7 @@ model Lead {
   customer      Customer      @relation(fields: [organisationId, customerId], references: [organisationId, id], onDelete: Restrict)
   stage         LeadStage     @relation(fields: [organisationId, stageId], references: [organisationId, id], onDelete: Restrict)
   assignedUser  User?         @relation("LeadAssignee", fields: [assignedUserId], references: [id], onDelete: SetNull)
+  teamCategory  TeamCategory? @relation(fields: [organisationId, teamCategoryId], references: [organisationId, id], onDelete: Restrict)
   events        LeadEvent[]
   tasks         FollowUpTask[]
   appointments  Appointment[]
@@ -474,6 +564,7 @@ model Lead {
   @@index([organisationId, stageId, createdAt])
   @@index([organisationId, assignedUserId, status])
   @@index([organisationId, followUpAt])
+  @@index([organisationId, teamCategoryId, status])
 }
 
 model LeadEvent {

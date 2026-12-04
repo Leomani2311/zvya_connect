@@ -2,8 +2,9 @@ import { CanActivate, ExecutionContext, ForbiddenException, Injectable, Unauthor
 import { Reflector } from "@nestjs/core";
 import { setDbContext } from "@zyva/database";
 import { DatabaseService } from "./database.service.js";
+import { permissionsFor } from "./permissions.js";
 import type { AuthenticatedRequest } from "./request-context.js";
-import { RequireRoles } from "./roles.decorator.js";
+import { RequirePermission } from "./roles.decorator.js";
 
 @Injectable()
 export class TenantGuard implements CanActivate {
@@ -18,17 +19,24 @@ export class TenantGuard implements CanActivate {
       where: { organisationId, userId: request.userId, status: "ACTIVE", organisation: { status: "ACTIVE" } },
     });
     if (!membership) throw new ForbiddenException("Active organisation membership required");
-    if (membership.role === "ANALYST" && !["GET", "HEAD"].includes(request.method)) {
-      throw new ForbiddenException("Analyst role is read-only");
-    }
-    const allowedRoles = this.reflector.getAllAndOverride(RequireRoles, [context.getHandler(), context.getClass()]);
-    if (allowedRoles?.length && !allowedRoles.includes(membership.role)) {
-      throw new ForbiddenException("Your role does not allow this action");
+    // From here on, row-level security limits every query of this request to this organisation.
+    setDbContext({ organisationId });
+    const customRole = membership.role === "CUSTOM" && membership.customRoleId
+      ? await this.db.client.role.findFirst({ where: { organisationId, id: membership.customRoleId }, select: { permissions: true } })
+      : null;
+    const permissions = permissionsFor(membership.role, customRole?.permissions);
+
+    const required = this.reflector.getAllAndOverride(RequirePermission, [context.getHandler(), context.getClass()]);
+    const allowed = required === "owner" ? membership.role === "OWNER"
+      : required ? permissions.includes(required)
+      : ["GET", "HEAD"].includes(request.method) || permissions.includes("records.write");
+    if (!allowed) {
+      throw new ForbiddenException(!required && !permissions.includes("records.write") ? "Your role is read-only" : "Your role does not allow this action");
     }
     request.organisationId = organisationId;
     request.membershipRole = membership.role;
-    // From here on, row-level security limits every query of this request to this organisation.
-    setDbContext({ organisationId });
+    request.membershipId = membership.id;
+    request.permissions = permissions;
     return true;
   }
 }

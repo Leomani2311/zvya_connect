@@ -11,7 +11,8 @@
     "test": "pnpm db:generate && pnpm --filter @zyva/database build && dotenv -e .env -- pnpm --filter @zyva/api test",
     "db:generate": "dotenv -e .env -- pnpm --filter @zyva/database db:generate",
     "db:migrate": "dotenv -e .env -- pnpm --filter @zyva/database db:migrate",
-    "demo:seed": "pnpm db:generate && pnpm --filter @zyva/database build && dotenv -e .env -- pnpm --filter @zyva/api demo:seed"
+    "demo:seed": "pnpm db:generate && pnpm --filter @zyva/database build && dotenv -e .env -- pnpm --filter @zyva/api demo:seed",
+    "demo:seed:bulk": "pnpm db:generate && pnpm --filter @zyva/database build && dotenv -e .env -- pnpm --filter @zyva/api demo:seed:bulk"
   },
   "devDependencies": {
     "dotenv-cli": "8.0.0",

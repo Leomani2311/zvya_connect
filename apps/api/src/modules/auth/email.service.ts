@@ -23,6 +23,25 @@ export class EmailService {
     }));
   }
 
+  /** Link the invited person opens to join; built by TeamService so it can also be shown in development. */
+  static invitationUrl(token: string) {
+    return `${process.env.WEB_ORIGIN ?? "http://localhost:3000"}/accept-invite?token=${encodeURIComponent(token)}`;
+  }
+
+  async sendInvitation(to: string, details: { organisationName: string; inviterName: string; token: string }) {
+    const from = process.env.EMAIL_FROM;
+    if (!from) throw new ServiceUnavailableException("Email delivery is not configured. Set EMAIL_FROM and AWS credentials.");
+    const url = EmailService.invitationUrl(details.token);
+    await this.ses.send(new SendEmailCommand({
+      FromEmailAddress: from,
+      Destination: { ToAddresses: [to] },
+      Content: { Simple: {
+        Subject: { Data: `${details.inviterName} invited you to ${details.organisationName} on Zyva Connect`, Charset: "UTF-8" },
+        Body: { Text: { Data: `${details.inviterName} has invited you to join ${details.organisationName} on Zyva Connect.\n\nAccept the invitation by opening this link: ${url}\n\nThis link expires in 7 days. If you were not expecting this, you can ignore this email.`, Charset: "UTF-8" } },
+      } },
+    }));
+  }
+
   async sendPasswordReset(to: string, token: string) {
     const from = process.env.EMAIL_FROM;
     if (!from) throw new ServiceUnavailableException("Email delivery is not configured. Set EMAIL_FROM and AWS credentials.");

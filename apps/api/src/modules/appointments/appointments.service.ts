@@ -4,6 +4,7 @@ import type { AppointmentStatus, Prisma } from "@zyva/database";
 import { AuditService, changedFields } from "../core/audit.service.js";
 import { DatabaseService } from "../core/database.service.js";
 import type { Ctx } from "../core/request-context.js";
+import { ScheduleService } from "../core/schedule.service.js";
 import { parse } from "../core/validation.js";
 import { WebhooksService } from "../core/webhooks.service.js";
 
@@ -19,17 +20,20 @@ const CreateInput = z.object({
   startsAt: z.coerce.date(), durationMinutes: z.coerce.number().int().min(5).max(12 * 60).default(30),
   reminderMinutesBefore: z.coerce.number().int().min(0).max(7 * 24 * 60).nullable().default(24 * 60),
   allowOverlap: z.boolean().default(false),
+  /** Book even if the assignee's shifts do not cover this time. */
+  allowOffShift: z.boolean().default(false),
 });
 const UpdateInput = z.object({
   title: z.string().trim().min(1).max(120).optional(), startsAt: z.coerce.date().optional(),
   durationMinutes: z.coerce.number().int().min(5).max(12 * 60).optional(), assignedUserId: z.uuid().nullable().optional(),
   status: z.enum(["SCHEDULED", "CONFIRMED", "COMPLETED", "NO_SHOW", "CANCELLED"]).optional(),
   allowOverlap: z.boolean().default(false),
+  allowOffShift: z.boolean().default(false),
 });
 
 @Injectable()
 export class AppointmentsService {
-  constructor(private readonly db: DatabaseService, private readonly audit: AuditService, private readonly webhooks: WebhooksService) {}
+  constructor(private readonly db: DatabaseService, private readonly audit: AuditService, private readonly webhooks: WebhooksService, private readonly schedule: ScheduleService) {}
 
   async list(organisationId: string, query: Record<string, string | undefined>) {
     const f = parse(z.object({
@@ -39,13 +43,46 @@ export class AppointmentsService {
     const from = f.from ?? new Date(Date.now() - 7 * 24 * 60 * MINUTE);
     const to = f.to ?? new Date(from.getTime() + 60 * 24 * 60 * MINUTE);
     if (to <= from) throw new BadRequestException("'to' must be after 'from'");
-    return this.db.client.appointment.findMany({
+    const rows = await this.db.client.appointment.findMany({
       where: { organisationId, startsAt: { gte: from, lt: to },
         ...(f.status ? { status: f.status } : {}), ...(f.assignedUserId ? { assignedUserId: f.assignedUserId } : {}),
         ...(f.customerId ? { customerId: f.customerId } : {}), ...(f.branchId ? { branchId: f.branchId } : {}) },
       include: { customer: { select: { id: true, fullName: true, phone: true } }, assignedUser: { select: { id: true, fullName: true } }, branch: { select: { id: true, name: true } } },
       orderBy: [{ startsAt: "asc" }, { id: "asc" }], take: 1000,
     });
+    // Flag active bookings that fall outside the assignee's shifts (people without shifts are never flagged).
+    const assignees = [...new Set(rows.flatMap((r) => r.assignedUserId && ACTIVE.includes(r.status) ? [r.assignedUserId] : []))];
+    const [shifts, timezone] = assignees.length ? await Promise.all([this.schedule.shiftsByUser(organisationId, assignees), this.schedule.timezone(organisationId)]) : [new Map(), ""];
+    const branchZones = new Map<string, string>();
+    for (const r of rows) if (r.branchId && !branchZones.has(r.branchId)) branchZones.set(r.branchId, await this.schedule.timezone(organisationId, r.branchId));
+    return rows.map((r) => ({ ...r, offShift: Boolean(r.assignedUserId && ACTIVE.includes(r.status)
+      && this.schedule.status(shifts.get(r.assignedUserId), r.startsAt, Math.round((r.endsAt.getTime() - r.startsAt.getTime()) / MINUTE), r.branchId, (r.branchId && branchZones.get(r.branchId)) || timezone) === "off") }));
+  }
+
+  /**
+   * Who can take a booking: every active member with their category, whether their shifts cover
+   * the time ("on" / "off" / "none" when they have no shifts) and whether they are already booked.
+   */
+  async availability(organisationId: string, query: Record<string, string | undefined>) {
+    const q = parse(z.object({
+      startsAt: z.coerce.date(), durationMinutes: z.coerce.number().int().min(5).max(12 * 60).default(30),
+      branchId: z.uuid().optional(), excludeAppointmentId: z.uuid().optional(),
+    }), query);
+    const endsAt = new Date(q.startsAt.getTime() + q.durationMinutes * MINUTE);
+    const members = await this.db.client.membership.findMany({
+      where: { organisationId, status: "ACTIVE" }, orderBy: { createdAt: "asc" },
+      select: { userId: true, user: { select: { fullName: true } }, teamCategory: { select: { id: true, name: true, color: true } } },
+    });
+    const userIds = members.map((m) => m.userId);
+    const [status, busy] = await Promise.all([
+      this.schedule.statusAt(organisationId, userIds, q.startsAt, q.durationMinutes, q.branchId),
+      this.db.client.appointment.findMany({
+        where: { organisationId, assignedUserId: { in: userIds }, status: { in: ACTIVE }, startsAt: { lt: endsAt }, endsAt: { gt: q.startsAt }, ...(q.excludeAppointmentId ? { id: { not: q.excludeAppointmentId } } : {}) },
+        select: { assignedUserId: true },
+      }),
+    ]);
+    const busyUsers = new Set(busy.map((b) => b.assignedUserId));
+    return members.map((m) => ({ userId: m.userId, fullName: m.user.fullName, category: m.teamCategory, shift: status.get(m.userId) ?? "none", busy: busyUsers.has(m.userId) }));
   }
 
   async create(ctx: Ctx, input: unknown) {
@@ -60,6 +97,7 @@ export class AppointmentsService {
     ]);
     if (!customer) throw new BadRequestException("Customer not found in this organisation");
     if (data.assignedUserId && !data.allowOverlap) await this.assertNoOverlap(organisationId, data.assignedUserId, data.startsAt, endsAt);
+    if (data.assignedUserId && !data.allowOffShift) await this.assertOnShift(organisationId, data.assignedUserId, data.startsAt, data.durationMinutes, data.branchId ?? null);
     const created = await this.db.client.$transaction(async (tx) => {
       const appointment = await tx.appointment.create({ data: {
         organisationId, customerId: data.customerId, leadId: data.leadId ?? null, branchId: data.branchId ?? null, assignedUserId: data.assignedUserId ?? null,
@@ -87,6 +125,7 @@ export class AppointmentsService {
     const status = data.status ?? current.status;
     const timingChanged = data.startsAt !== undefined || data.durationMinutes !== undefined || data.assignedUserId !== undefined;
     if (assignee && ACTIVE.includes(status) && timingChanged && !data.allowOverlap) await this.assertNoOverlap(organisationId, assignee, startsAt, endsAt, id);
+    if (assignee && ACTIVE.includes(status) && timingChanged && !data.allowOffShift) await this.assertOnShift(organisationId, assignee, startsAt, duration, current.branchId);
 
     const result = await this.db.client.$transaction(async (tx) => {
       let updated = await tx.appointment.update({ where: { id }, data: {
@@ -102,7 +141,7 @@ export class AppointmentsService {
           title: `Missed appointment: call ${current.customer.fullName} to rebook`, dueAt: new Date(Date.now() + 24 * 60 * MINUTE),
         } });
       }
-      await this.audit.record(ctx, { action: data.status && data.status !== current.status ? `appointment.${data.status.toLowerCase()}` : "appointment.updated", objectType: "Appointment", objectId: id, metadata: { fields: changedFields({ ...data, allowOverlap: undefined }) } }, tx);
+      await this.audit.record(ctx, { action: data.status && data.status !== current.status ? `appointment.${data.status.toLowerCase()}` : "appointment.updated", objectType: "Appointment", objectId: id, metadata: { fields: changedFields({ ...data, allowOverlap: undefined, allowOffShift: undefined }) } }, tx);
       return updated;
     });
     this.webhooks.emit(organisationId, "appointment.updated", hookPayload(result));
@@ -122,6 +161,15 @@ export class AppointmentsService {
       const time = clash.startsAt.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" });
       throw new ConflictException({ code: "APPOINTMENT_OVERLAP", message: `This person already has an appointment at ${time} with ${clash.customer.fullName}. Choose another time, or book anyway.`, conflictId: clash.id });
     }
+  }
+
+  /** Refuses a booking outside the assignee's shifts (unless overridden). People with no shifts are not checked. */
+  private async assertOnShift(organisationId: string, userId: string, startsAt: Date, durationMinutes: number, branchId: string | null) {
+    const [shifts, timezone] = await Promise.all([this.schedule.shiftsByUser(organisationId, [userId]), this.schedule.timezone(organisationId, branchId)]);
+    const mine = shifts.get(userId);
+    if (this.schedule.status(mine, startsAt, durationMinutes, branchId, timezone) !== "off") return;
+    const member = await this.db.client.user.findUnique({ where: { id: userId }, select: { fullName: true } });
+    throw new ConflictException({ code: "APPOINTMENT_OFF_SHIFT", message: `${member?.fullName ?? "This person"} is not on shift at that time (${this.schedule.describe(mine)}). Choose another time or person, or book anyway.` });
   }
 
   /**

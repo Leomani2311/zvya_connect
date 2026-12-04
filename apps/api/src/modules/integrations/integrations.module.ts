@@ -6,7 +6,7 @@ import { z } from "zod";
 import { runAsSystem, setDbContext } from "@zyva/database";
 import { AuditService } from "../core/audit.service.js";
 import { DatabaseService } from "../core/database.service.js";
-import { ADMIN_ROLES, RequireRoles } from "../core/roles.decorator.js";
+import { RequirePermission } from "../core/roles.decorator.js";
 import { RequestCtx, type AuthenticatedRequest, type Ctx } from "../core/request-context.js";
 import { SessionGuard } from "../core/session.guard.js";
 import { TenantGuard } from "../core/tenant.guard.js";
@@ -27,13 +27,13 @@ type Scope = (typeof API_SCOPES)[number];
 export class IntegrationsController {
   constructor(private readonly db: DatabaseService, private readonly audit: AuditService, private readonly webhooks: WebhooksService) {}
 
-  @Get("api-keys") @RequireRoles(ADMIN_ROLES)
+  @Get("api-keys") @RequirePermission("integrations.manage")
   listKeys(@RequestCtx() ctx: Ctx) {
     return this.db.client.apiKey.findMany({ where: { organisationId: ctx.organisationId }, orderBy: { createdAt: "desc" }, select: { id: true, name: true, prefix: true, scopes: true, lastUsedAt: true, revokedAt: true, createdAt: true } });
   }
 
   /** The full key is returned once and never stored: only its SHA-256 hash is kept. */
-  @Post("api-keys") @RequireRoles(ADMIN_ROLES)
+  @Post("api-keys") @RequirePermission("integrations.manage")
   async createKey(@RequestCtx() ctx: Ctx, @Body() body: unknown) {
     const data = parse(z.object({ name: z.string().trim().min(1).max(120), scopes: z.array(z.enum(API_SCOPES)).min(1) }), body);
     const prefix = randomBytes(4).toString("hex");
@@ -43,20 +43,20 @@ export class IntegrationsController {
     return { id: row.id, name: row.name, prefix, scopes: row.scopes, key };
   }
 
-  @Delete("api-keys/:keyId") @RequireRoles(ADMIN_ROLES) @HttpCode(204)
+  @Delete("api-keys/:keyId") @RequirePermission("integrations.manage") @HttpCode(204)
   async revokeKey(@RequestCtx() ctx: Ctx, @Param("keyId") id: string) {
     const r = await this.db.client.apiKey.updateMany({ where: { organisationId: ctx.organisationId, id, revokedAt: null }, data: { revokedAt: new Date() } });
     if (!r.count) throw new NotFoundException();
     await this.audit.record(ctx, { action: "api_key.revoked", objectType: "ApiKey", objectId: id });
   }
 
-  @Get("webhooks") @RequireRoles(ADMIN_ROLES)
+  @Get("webhooks") @RequirePermission("integrations.manage")
   listWebhooks(@RequestCtx() ctx: Ctx) {
     return this.db.client.webhookEndpoint.findMany({ where: { organisationId: ctx.organisationId }, orderBy: { createdAt: "desc" }, select: { id: true, url: true, events: true, active: true, lastStatus: true, lastDeliveredAt: true, failureCount: true, createdAt: true } });
   }
 
   /** The signing secret is returned once; it is stored encrypted for signing deliveries. */
-  @Post("webhooks") @RequireRoles(ADMIN_ROLES)
+  @Post("webhooks") @RequirePermission("integrations.manage")
   async createWebhook(@RequestCtx() ctx: Ctx, @Body() body: unknown) {
     const data = parse(z.object({ url: z.string().trim().max(500), events: z.array(z.enum(WEBHOOK_EVENTS)).min(1) }), body);
     const url = (await assertSafeWebhookUrl(data.url)).toString();
@@ -66,7 +66,7 @@ export class IntegrationsController {
     return { id: row.id, url, events: row.events, secret };
   }
 
-  @Post("webhooks/:webhookId/test") @RequireRoles(ADMIN_ROLES) @HttpCode(200)
+  @Post("webhooks/:webhookId/test") @RequirePermission("integrations.manage") @HttpCode(200)
   async testWebhook(@RequestCtx() ctx: Ctx, @Param("webhookId") id: string) {
     const ep = await this.db.client.webhookEndpoint.findFirst({ where: { organisationId: ctx.organisationId, id } });
     if (!ep) throw new NotFoundException();
@@ -75,7 +75,7 @@ export class IntegrationsController {
     return this.webhooks.deliver(ep.id, ep.url, decryptSecret(ep.secretEnc), body);
   }
 
-  @Delete("webhooks/:webhookId") @RequireRoles(ADMIN_ROLES) @HttpCode(204)
+  @Delete("webhooks/:webhookId") @RequirePermission("integrations.manage") @HttpCode(204)
   async deleteWebhook(@RequestCtx() ctx: Ctx, @Param("webhookId") id: string) {
     const r = await this.db.client.webhookEndpoint.deleteMany({ where: { organisationId: ctx.organisationId, id } });
     if (!r.count) throw new NotFoundException();

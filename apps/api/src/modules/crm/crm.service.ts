@@ -23,7 +23,7 @@ const CustomerInput = z.object({
 });
 const LeadInput = z.object({
   customerId: z.uuid(), branchId: z.uuid().optional().nullable(), stageId: z.uuid(),
-  assignedUserId: z.uuid().optional().nullable(), source: z.string().trim().min(1).max(80),
+  assignedUserId: z.uuid().optional().nullable(), teamCategoryId: z.uuid().optional().nullable(), source: z.string().trim().min(1).max(80),
   priority: z.enum(["LOW", "NORMAL", "HIGH", "URGENT"]).default("NORMAL"), followUpAt: z.coerce.date().optional().nullable(),
   customFields: z.record(z.string(), z.unknown()).optional(),
 });
@@ -37,6 +37,7 @@ const QuickLeadInput = z.object({
   pipelineId: z.uuid().optional(),
   branchId: z.uuid().optional().nullable(),
   assignedUserId: z.uuid().optional().nullable(),
+  teamCategoryId: z.uuid().optional().nullable(),
   priority: z.enum(["LOW", "NORMAL", "HIGH", "URGENT"]).default("NORMAL"),
   customFields: z.record(z.string(), z.unknown()).optional(),
 }).refine((v) => Boolean(v.phone || v.email), { message: "Add a phone number or email address" });
@@ -100,7 +101,7 @@ export class CrmService {
     return organisation;
   }
 
-  /** Caller must be OWNER/ADMIN; enforced by @RequireRoles on the route. */
+  /** Caller needs the route's permission (see @RequirePermission), enforced by TenantGuard. */
   async updateOrganisationSettings(ctx: Ctx, input: unknown) {
     const data = parse(z.object({
       name: z.string().trim().min(2).max(180).optional(),
@@ -204,7 +205,7 @@ export class CrmService {
     return this.db.client.branch.findMany({ where: { organisationId, active: true }, orderBy: { name: "asc" } });
   }
 
-  /** Caller must be OWNER/ADMIN; enforced by @RequireRoles on the route. */
+  /** Caller needs the route's permission (see @RequirePermission), enforced by TenantGuard. */
   async createBranch(ctx: Ctx, input: unknown) {
     const data = parse(z.object({ name: z.string().trim().min(1).max(120), city: z.string().trim().max(100).optional(), timezone: z.string().trim().max(64).optional() }), input);
     return this.db.client.$transaction(async (tx) => {
@@ -327,7 +328,7 @@ export class CrmService {
   /**
    * Soft-deletes the customer together with their leads, and cancels their open
    * follow-ups, so dashboards and task lists stop counting work for a removed contact.
-   * Caller must be OWNER/ADMIN; enforced by @RequireRoles on the route.
+   * Caller needs the route's permission (see @RequirePermission), enforced by TenantGuard.
    */
   async deleteCustomer(ctx: Ctx, id: string) {
     requireUuid(id);
@@ -349,6 +350,7 @@ export class CrmService {
     const filters = parse(z.object({
       stageId: z.uuid().optional(), status: z.enum(["OPEN", "CONVERTED", "LOST"]).optional(), pipelineId: z.uuid().optional(),
       assignedUserId: z.uuid().optional(), source: z.string().max(80).optional(), cursor: z.uuid().optional(), limit: z.coerce.number().int().min(1).max(200).default(25),
+      teamCategoryId: z.union([z.uuid(), z.literal("none")]).optional(),
     }), query);
     const rows = await this.db.client.lead.findMany({
       where: { organisationId, deletedAt: null,
@@ -357,7 +359,8 @@ export class CrmService {
         ...(filters.status ? { status: filters.status } : {}),
         ...(filters.assignedUserId ? { assignedUserId: filters.assignedUserId } : {}),
         ...(filters.source ? { source: filters.source } : {}),
-      }, include: { customer: true, stage: true, assignedUser: { select: { id: true, fullName: true } } },
+        ...(filters.teamCategoryId ? { teamCategoryId: filters.teamCategoryId === "none" ? null : filters.teamCategoryId } : {}),
+      }, include: { customer: true, stage: true, assignedUser: { select: { id: true, fullName: true } }, teamCategory: { select: { id: true, name: true, color: true } } },
       orderBy: [...NEWEST_FIRST], take: filters.limit + 1,
       ...(filters.cursor ? { cursor: { id: filters.cursor }, skip: 1 } : {}),
     });
@@ -375,6 +378,7 @@ export class CrmService {
       this.assertCustomer(organisationId, data.customerId, BadRequestException),
       data.branchId && this.assertBranch(organisationId, data.branchId),
       data.assignedUserId && this.assertMember(organisationId, data.assignedUserId),
+      data.teamCategoryId && this.assertCategory(organisationId, data.teamCategoryId),
     ]);
     const lead = await this.db.client.$transaction((tx) => this.insertLead(tx, ctx, { ...rest, ...(customFields ? { customFields } : {}) }, stage));
     const customer = await this.db.client.customer.findUnique({ where: { id: lead.customerId } });
@@ -393,7 +397,7 @@ export class CrmService {
     await tx.leadEvent.create({ data: { organisationId, leadId: lead.id, actorUserId: ctx.userId, eventType: "CREATED", toValue: stage.id } });
     await this.audit.record(ctx, { action: "lead.created", objectType: "Lead", objectId: lead.id, metadata: { source: data.source } }, tx);
     const after = await this.automation.run(tx, ctx, "LEAD_CREATED", { ...lead, pipelineId: stage.pipelineId });
-    return { ...lead, assignedUserId: after.assignedUserId, priority: after.priority as typeof lead.priority };
+    return { ...lead, assignedUserId: after.assignedUserId, priority: after.priority as typeof lead.priority, teamCategoryId: after.teamCategoryId };
   }
 
   /**
@@ -411,6 +415,7 @@ export class CrmService {
       resolveCustomFields(this.db.client, organisationId, "LEAD", fieldInput, null, "create"),
       data.branchId && this.assertBranch(organisationId, data.branchId),
       data.assignedUserId && this.assertMember(organisationId, data.assignedUserId),
+      data.teamCategoryId && this.assertCategory(organisationId, data.teamCategoryId),
     ]);
     if (!stage) throw new BadRequestException("That pipeline has no open stage");
     const created = await this.db.client.$transaction(async (tx) => {
@@ -427,7 +432,7 @@ export class CrmService {
       }
       const lead = await this.insertLead(tx, ctx, {
         customerId: customer.id, source: data.source, priority: data.priority,
-        branchId: data.branchId ?? null, assignedUserId: data.assignedUserId ?? null, ...(customFields ? { customFields } : {}),
+        branchId: data.branchId ?? null, assignedUserId: data.assignedUserId ?? null, teamCategoryId: data.teamCategoryId ?? null, ...(customFields ? { customFields } : {}),
       }, stage);
       return { lead, customer, existingCustomer };
     });
@@ -439,7 +444,7 @@ export class CrmService {
     requireUuid(id);
     const { organisationId } = ctx;
     const schema = z.object({
-      stageId: z.uuid().optional(), assignedUserId: z.uuid().nullable().optional(),
+      stageId: z.uuid().optional(), assignedUserId: z.uuid().nullable().optional(), teamCategoryId: z.uuid().nullable().optional(),
       priority: z.enum(["LOW", "NORMAL", "HIGH", "URGENT"]).optional(), followUpAt: z.coerce.date().nullable().optional(),
       status: z.enum(["OPEN", "CONVERTED", "LOST"]).optional(), lostReason: z.string().max(240).optional(),
       customFields: z.record(z.string(), z.unknown()).optional(),
@@ -448,6 +453,7 @@ export class CrmService {
     const [current] = await Promise.all([
       this.db.client.lead.findFirst({ where: { organisationId, id, deletedAt: null }, include: { stage: true } }),
       data.assignedUserId && this.assertMember(organisationId, data.assignedUserId),
+      data.teamCategoryId && this.assertCategory(organisationId, data.teamCategoryId),
     ]);
     if (!current) throw new NotFoundException();
     const customFields = await resolveCustomFields(this.db.client, organisationId, "LEAD", fieldInput, current.customFields, "update");
@@ -479,7 +485,7 @@ export class CrmService {
       if (events.length) await tx.leadEvent.createMany({ data: events });
       if (stage.id !== current.stageId) {
         const after = await this.automation.run(tx, ctx, "LEAD_STAGE_CHANGED", { ...updated, pipelineId: stage.pipelineId }, { toStageId: stage.id });
-        Object.assign(updated, { assignedUserId: after.assignedUserId, priority: after.priority });
+        Object.assign(updated, { assignedUserId: after.assignedUserId, priority: after.priority, teamCategoryId: after.teamCategoryId });
       }
       await this.audit.record(ctx, { action: "lead.updated", objectType: "Lead", objectId: id, metadata: { fields: changedFields({ ...data, stageId: stage.id !== current.stageId ? stage.id : undefined, status: status !== current.status ? status : undefined }) } }, tx);
       return updated;
@@ -494,7 +500,7 @@ export class CrmService {
     requireUuid(id);
     const lead = await this.db.client.lead.findFirst({ where: { organisationId, id, deletedAt: null }, include: {
       customer: true, stage: true, events: { orderBy: { createdAt: "desc" } },
-      assignedUser: { select: { id: true, fullName: true } },
+      assignedUser: { select: { id: true, fullName: true } }, teamCategory: { select: { id: true, name: true, color: true } },
     } });
     if (!lead) throw new NotFoundException();
     return lead;
@@ -562,6 +568,9 @@ export class CrmService {
   }
   private async assertMember(organisationId: string, userId: string) {
     if (!await this.db.client.membership.findFirst({ where: { organisationId, userId, status: "ACTIVE" }, select: { id: true } })) throw new BadRequestException("Assignee is not an active member of this organisation");
+  }
+  private async assertCategory(organisationId: string, teamCategoryId: string) {
+    if (!await this.db.client.teamCategory.findFirst({ where: { organisationId, id: teamCategoryId }, select: { id: true } })) throw new BadRequestException("Team category not found in this organisation");
   }
   private async getStage(organisationId: string, stageId: string) {
     const stage = await this.db.client.leadStage.findFirst({ where: { organisationId, id: stageId } });

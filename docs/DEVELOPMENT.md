@@ -39,6 +39,8 @@ Set `SHADOW_DATABASE_URL` in `.env` to the same server and credentials as `DATAB
 - `pnpm db:migrate` — create/apply local development migrations
 - `pnpm build` — build each workspace package
 - `pnpm typecheck` — TypeScript checks across packages
+- `pnpm demo:seed` — create or reset the "Zyva Demo Clinic" with its two demo sign-ins (development only)
+- `pnpm demo:seed:bulk` — fill the demo clinic with realistic volume: 4 branches, 6 team categories, 2 custom roles, 5 shifts, 29 staff (password `ZyvaDemo!2026`, emails `…@staff.zyva.test`), 1,000 customers, 1,000 leads with stage history, 1,000 appointments inside staff shifts, ~800 follow-ups, tags, consents and 6 months of marketing spend. Seeded rows have ids starting with `5eed`; re-running replaces them (and anything attached to seeded customers or leads) and leaves everything else alone. Run `pnpm demo:seed` first.
 - `pnpm test` — tenant isolation and row-level security tests against `DATABASE_URL` (migrations must be applied). Each run creates its own test organisations and users (emails `rls-test+…@example.test`) and deletes them afterwards, so it is safe on a development database. The database role must not be a superuser.
 
 ## Tenant isolation and row-level security
@@ -57,6 +59,18 @@ Rules for new code:
 - A data migration that must touch every tenant starts with `SET LOCAL app.rls_bypass = 'on';`.
 - Superusers and roles with `BYPASSRLS` ignore all policies. The API logs a warning at startup with such a role and refuses to start in production. The Docker Compose `zyva` user is a superuser; to enforce RLS locally, connect as an ordinary role that owns the database (as `.github/workflows/ci.yml` does).
 - Prisma Client internals are patched so that queries Prisma batches together keep the context of the request that made them (`keepRequestContextThroughBatching` in `packages/database/src/index.ts`). It checks the internals it relies on at startup; re-run `pnpm test` when upgrading Prisma.
+
+## Roles, permissions and team management
+
+Access is checked by permission, not by role name. `apps/api/src/modules/core/permissions.ts` lists every permission and maps each built-in role (Owner, Admin, Marketing manager, Sales manager, Support executive, Analyst) to a fixed set; organisations can add custom roles (`Role` table, membership role `CUSTOM`) with any combination. `TenantGuard` works out the member's permissions on every request, so a role change applies immediately.
+
+- A route declares what it needs with `@RequirePermission("…")`, or `@RequirePermission("owner")` for owner-only actions (managing custom roles).
+- Routes without it: any active member may read (GET); any other method needs `records.write`.
+- Nobody can give a role with permissions they do not hold themselves, only owners can create or change owners, members cannot change their own access, and the organisation always keeps an active owner.
+- New members are invited (`POST /organisations/:id/team/members`) and join through `/accept-invite?token=…`; the link lasts 7 days. Without `EMAIL_FROM` in development the API returns the link instead of emailing it, and the Team page shows it to copy.
+- Team categories group members (one each); shifts are recurring working hours (`HH:MM`, days 0 = Sunday) that members are assigned to.
+- Leads can belong to a team (`Lead.teamCategoryId`). Automation can put a lead in a team (`SET_TEAM_CATEGORY`) and round-robin through a team's active members instead of fixed people (`ASSIGN_ROUND_ROBIN` with `teamCategoryId`), optionally only people on shift (`onShiftOnly`; if nobody is on shift, everyone in the pool is used). A category used by a rule cannot be deleted.
+- Shift checks live in `core/schedule.service.ts`. Times are read in the shift's branch timezone, else the booking's branch, else the organisation's; a shift ending before it starts runs past midnight. Booking an appointment outside the assignee's shifts returns 409 `APPOINTMENT_OFF_SHIFT` unless `allowOffShift: true`; people with no shifts are never checked. `GET /appointments/availability?startsAt=…&durationMinutes=…` lists each member's shift status (`on`/`off`/`none`) and whether they are already booked.
 
 ## Implementation progress
 

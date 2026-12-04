@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "pnpm build && node dist/main.js",
     "demo:seed": "pnpm build && node dist/demo-seed.js",
+    "demo:seed:bulk": "pnpm build && node dist/bulk-seed.js",
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit && tsc -p test/tsconfig.json --noEmit",
     "test": "tsc -p test/tsconfig.json && node --test --test-concurrency=1 \"test-dist/test/**/*.test.js\""

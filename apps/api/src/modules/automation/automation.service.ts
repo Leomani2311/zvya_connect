@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { AutomationTrigger, Prisma } from "@zyva/database";
 import { AuditService, changedFields } from "../core/audit.service.js";
 import { DatabaseService } from "../core/database.service.js";
+import { ScheduleService } from "../core/schedule.service.js";
 import type { Ctx } from "../core/request-context.js";
 import { parse } from "../core/validation.js";
 
@@ -14,7 +15,10 @@ const Conditions = z.object({
   priorities: z.array(Priority).max(4).optional(),
 }).strict();
 const Action = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("ASSIGN_ROUND_ROBIN"), userIds: z.array(z.uuid()).min(1).max(50), onlyIfUnassigned: z.boolean().default(true) }),
+  // Rotates through fixed people (userIds) or a team category's active members; onShiftOnly skips
+  // people whose shifts do not cover the current time (people without shifts always count).
+  z.object({ type: z.literal("ASSIGN_ROUND_ROBIN"), userIds: z.array(z.uuid()).max(50).default([]), teamCategoryId: z.uuid().optional(), onShiftOnly: z.boolean().default(false), onlyIfUnassigned: z.boolean().default(true) }),
+  z.object({ type: z.literal("SET_TEAM_CATEGORY"), teamCategoryId: z.uuid() }),
   z.object({ type: z.literal("CREATE_TASK"), title: z.string().trim().min(1).max(160), dueInHours: z.number().min(0).max(24 * 60), assignTo: z.union([z.literal("LEAD_OWNER"), z.uuid()]).default("LEAD_OWNER") }),
   z.object({ type: z.literal("SET_PRIORITY"), priority: Priority }),
 ]);
@@ -29,11 +33,11 @@ type Conditions = z.infer<typeof Conditions>;
 type Action = z.infer<typeof Action>;
 
 /** The lead fields automation rules can read and change. */
-export type AutomationLead = { id: string; customerId: string; branchId: string | null; source: string; priority: string; assignedUserId: string | null; stageId: string; pipelineId: string };
+export type AutomationLead = { id: string; customerId: string; branchId: string | null; source: string; priority: string; assignedUserId: string | null; teamCategoryId: string | null; stageId: string; pipelineId: string };
 
 @Injectable()
 export class AutomationService {
-  constructor(private readonly db: DatabaseService, private readonly audit: AuditService) {}
+  constructor(private readonly db: DatabaseService, private readonly audit: AuditService, private readonly schedule: ScheduleService) {}
 
   // ---------- Rule management ----------
 
@@ -70,15 +74,23 @@ export class AutomationService {
 
   private async validateReferences(organisationId: string, conditions: Conditions, actions: Action[]) {
     const userIds = new Set<string>();
+    const categoryIds = new Set<string>();
     for (const a of actions) {
-      if (a.type === "ASSIGN_ROUND_ROBIN") a.userIds.forEach((u) => userIds.add(u));
+      if (a.type === "ASSIGN_ROUND_ROBIN") {
+        if (!a.userIds.length && !a.teamCategoryId) throw new BadRequestException("Choose the people or the team to assign leads to");
+        a.userIds.forEach((u) => userIds.add(u));
+        if (a.teamCategoryId) categoryIds.add(a.teamCategoryId);
+      }
+      if (a.type === "SET_TEAM_CATEGORY") categoryIds.add(a.teamCategoryId);
       if (a.type === "CREATE_TASK" && a.assignTo !== "LEAD_OWNER") userIds.add(a.assignTo);
     }
-    const [members, pipeline, stage] = await Promise.all([
+    const [members, pipeline, stage, categories] = await Promise.all([
       userIds.size ? this.db.client.membership.count({ where: { organisationId, status: "ACTIVE", userId: { in: [...userIds] } } }) : 0,
       conditions.pipelineId ? this.db.client.pipeline.count({ where: { organisationId, id: conditions.pipelineId } }) : 1,
       conditions.toStageId ? this.db.client.leadStage.count({ where: { organisationId, id: conditions.toStageId } }) : 1,
+      categoryIds.size ? this.db.client.teamCategory.count({ where: { organisationId, id: { in: [...categoryIds] } } }) : 0,
     ]);
+    if (categories !== categoryIds.size) throw new BadRequestException("Team category not found");
     if (members !== userIds.size) throw new BadRequestException("Every person in a rule must be an active team member");
     if (!pipeline) throw new BadRequestException("Pipeline not found");
     if (!stage) throw new BadRequestException("Stage not found");
@@ -117,16 +129,38 @@ export class AutomationService {
     switch (action.type) {
       case "ASSIGN_ROUND_ROBIN": {
         if (action.onlyIfUnassigned && lead.assignedUserId) return { lead };
-        // Skip people who have since left the team, keeping the rotation order.
-        const active = new Set((await tx.membership.findMany({ where: { organisationId, status: "ACTIVE", userId: { in: action.userIds } }, select: { userId: true } })).map((m) => m.userId));
-        const pool = action.userIds.filter((u) => active.has(u));
+        let pool: string[];
+        if (action.teamCategoryId) {
+          // The team's current active members, oldest first, so the rotation order is stable.
+          pool = (await tx.membership.findMany({ where: { organisationId, status: "ACTIVE", teamCategoryId: action.teamCategoryId }, orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: { userId: true } })).map((m) => m.userId);
+        } else {
+          // Skip people who have since left the team, keeping the rotation order.
+          const active = new Set((await tx.membership.findMany({ where: { organisationId, status: "ACTIVE", userId: { in: action.userIds } }, select: { userId: true } })).map((m) => m.userId));
+          pool = action.userIds.filter((u) => active.has(u));
+        }
         if (!pool.length) return { lead };
+        let note = "";
+        if (action.onShiftOnly) {
+          const status = await this.schedule.statusAt(organisationId, pool, new Date(), 1, lead.branchId);
+          const onShift = pool.filter((u) => status.get(u) !== "off");
+          // Nobody on shift: still assign, so the lead is not left without an owner.
+          if (onShift.length) pool = onShift; else note = " (nobody on shift)";
+        }
         // Atomic increment: concurrent leads each get a distinct cursor value, so turns are never shared.
         const { rrCursor } = await tx.automationRule.update({ where: { id: ruleId }, data: { rrCursor: { increment: 1 } }, select: { rrCursor: true } });
         const userId = pool[(rrCursor - 1) % pool.length]!;
-        await tx.lead.update({ where: { id: lead.id }, data: { assignedUserId: userId } });
-        await tx.leadEvent.create({ data: { organisationId, leadId: lead.id, eventType: "ASSIGNED", fromValue: lead.assignedUserId, toValue: userId, note: "Assigned by automation" } });
-        return { lead: { ...lead, assignedUserId: userId }, did: `assigned:${userId}` };
+        // Assigning through a team also puts the lead in that team, unless it already has one.
+        const teamCategoryId = action.teamCategoryId && !lead.teamCategoryId ? action.teamCategoryId : lead.teamCategoryId;
+        await tx.lead.update({ where: { id: lead.id }, data: { assignedUserId: userId, teamCategoryId } });
+        await tx.leadEvent.create({ data: { organisationId, leadId: lead.id, eventType: "ASSIGNED", fromValue: lead.assignedUserId, toValue: userId, note: `Assigned by automation${note}` } });
+        return { lead: { ...lead, assignedUserId: userId, teamCategoryId }, did: `assigned:${userId}${note}` };
+      }
+      case "SET_TEAM_CATEGORY": {
+        if (lead.teamCategoryId === action.teamCategoryId) return { lead };
+        // The category may have been deleted since the rule was saved.
+        if (!await tx.teamCategory.findFirst({ where: { organisationId, id: action.teamCategoryId }, select: { id: true } })) return { lead };
+        await tx.lead.update({ where: { id: lead.id }, data: { teamCategoryId: action.teamCategoryId } });
+        return { lead: { ...lead, teamCategoryId: action.teamCategoryId }, did: `team:${action.teamCategoryId}` };
       }
       case "SET_PRIORITY":
         if (lead.priority === action.priority) return { lead };

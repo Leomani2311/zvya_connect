@@ -1,11 +1,9 @@
 import { Reflector } from "@nestjs/core";
-import type { MembershipRole } from "@zyva/database";
+import type { Permission } from "./permissions.js";
 
 /**
- * Restricts a tenant-scoped route to the listed membership roles.
- * Enforced by TenantGuard; routes without it allow any active member
- * (analysts remain read-only).
+ * Restricts a tenant-scoped route to members whose role grants this permission ("owner": owners only).
+ * Enforced by TenantGuard. Routes without it allow any active member to read; any other method
+ * needs the "records.write" permission.
  */
-export const RequireRoles = Reflector.createDecorator<MembershipRole[]>();
-
-export const ADMIN_ROLES: MembershipRole[] = ["OWNER", "ADMIN"];
+export const RequirePermission = Reflector.createDecorator<Permission | "owner">();

@@ -75,6 +75,7 @@ export function AppShell({ children, section = "Overview" }: { children: ReactNo
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [menu, setMenu] = useState<"" | "notifications" | "profile">("");
   const [counts, setCounts] = useState<Counts | null>(null);
+  const [roleName, setRoleName] = useState("");
   const [term, setTerm] = useState("");
   const closeMenu = useRef(() => setMenu("")).current;
   const notificationsRef = useDismiss(menu === "notifications", closeMenu);
@@ -106,6 +107,7 @@ export function AppShell({ children, section = "Overview" }: { children: ReactNo
   useEffect(() => {
     if (!currentOrganisation?.id) return;
     api<Counts>(`/organisations/${currentOrganisation.id}/analytics/dashboard`).then(setCounts).catch(() => setCounts(null));
+    api<{ roleName: string }>(`/organisations/${currentOrganisation.id}/access`).then((access) => setRoleName(access.roleName)).catch(() => setRoleName(""));
   }, [currentOrganisation?.id, pathname]);
 
   function switchOrganisation(id: string) {
@@ -162,7 +164,7 @@ export function AppShell({ children, section = "Overview" }: { children: ReactNo
 
       <div className="sidebar-user">
         <span className="avatar">{initials}</span>
-        <div className="sidebar-user-text"><strong>{me?.user.fullName ?? "…"}</strong><span>{membership?.role ? membership.role.toLowerCase().replace(/_/g, " ") : ""}</span></div>
+        <div className="sidebar-user-text"><strong>{me?.user.fullName ?? "…"}</strong><span>{roleName || (membership?.role ? membership.role.toLowerCase().replace(/_/g, " ") : "")}</span></div>
         <button className="icon-button" title="Sign out" aria-label="Sign out" onClick={() => void signOut()}><LogOut size={16} /></button>
       </div>
     </aside>

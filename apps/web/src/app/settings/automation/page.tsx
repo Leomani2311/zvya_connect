@@ -6,7 +6,8 @@ import { AppShell } from "@/components/app-shell";
 import { api } from "@/lib/api";
 import { useOrganisationId } from "@/lib/use-organisation";
 
-type Action = { type: "ASSIGN_ROUND_ROBIN"; userIds: string[] } | { type: "CREATE_TASK"; title: string; dueInHours: number; assignTo: string } | { type: "SET_PRIORITY"; priority: string };
+type Action = { type: "ASSIGN_ROUND_ROBIN"; userIds: string[]; teamCategoryId?: string; onShiftOnly?: boolean } | { type: "SET_TEAM_CATEGORY"; teamCategoryId: string } | { type: "CREATE_TASK"; title: string; dueInHours: number; assignTo: string } | { type: "SET_PRIORITY"; priority: string };
+type Category = { id: string; name: string; memberCount: number };
 type Rule = { id: string; name: string; active: boolean; trigger: "LEAD_CREATED" | "LEAD_STAGE_CHANGED"; conditions: { sources?: string[]; pipelineId?: string; toStageId?: string }; actions: Action[]; runCount: number; lastRunAt: string | null };
 type Member = { user: { id: string; fullName: string } };
 type Stage = { id: string; name: string };
@@ -14,12 +15,13 @@ type Pipeline = { id: string; name: string; stages: Stage[] };
 type Source = { id: string; name: string };
 
 const blank = { name: "", trigger: "LEAD_CREATED" as Rule["trigger"], sources: [] as string[], pipelineId: "", toStageId: "",
-  rr: false, rrUsers: [] as string[], task: false, taskTitle: "Call the new enquiry", taskHours: 1, taskAssign: "LEAD_OWNER", prio: false, priority: "HIGH" };
+  rr: false, rrMode: "team" as "team" | "people", rrTeam: "", rrUsers: [] as string[], rrOnShift: true, setTeam: false, team: "", task: false, taskTitle: "Call the new enquiry", taskHours: 1, taskAssign: "LEAD_OWNER", prio: false, priority: "HIGH" };
 
 export default function AutomationPage() {
   const orgId = useOrganisationId();
   const [rules, setRules] = useState<Rule[]>([]);
   const [members, setMembers] = useState<Member[]>([]);
+  const [categories, setCategories] = useState<Category[]>([]);
   const [pipelines, setPipelines] = useState<Pipeline[]>([]);
   const [sources, setSources] = useState<Source[]>([]);
   const [form, setForm] = useState(blank);
@@ -29,31 +31,34 @@ export default function AutomationPage() {
 
   const load = useCallback(async () => {
     if (!orgId) return;
-    const [r, m, p, s] = await Promise.all([api<Rule[]>(`/organisations/${orgId}/automations`), api<Member[]>(`/organisations/${orgId}/members`), api<Pipeline[]>(`/organisations/${orgId}/pipelines`), api<Source[]>(`/organisations/${orgId}/lead-sources`)]);
-    setRules(r); setMembers(m); setPipelines(p); setSources(s);
+    const [r, m, p, s, t] = await Promise.all([api<Rule[]>(`/organisations/${orgId}/automations`), api<Member[]>(`/organisations/${orgId}/members`), api<Pipeline[]>(`/organisations/${orgId}/pipelines`), api<Source[]>(`/organisations/${orgId}/lead-sources`), api<{ categories: Category[] }>(`/organisations/${orgId}/team`)]);
+    setRules(r); setMembers(m); setPipelines(p); setSources(s); setCategories(t.categories);
   }, [orgId]);
   useEffect(() => { void load().catch((e) => setError(e.message)); }, [load]);
   async function run(action: () => Promise<unknown>) { setError(""); try { await action(); await load(); } catch (e) { setError(e instanceof Error ? e.message : "Something went wrong"); } }
 
   const nameOf = useMemo(() => new Map(members.map((m) => [m.user.id, m.user.fullName])), [members]);
+  const teamName = useMemo(() => new Map(categories.map((c) => [c.id, c.name])), [categories]);
   const stageName = useMemo(() => new Map(pipelines.flatMap((p) => p.stages.map((s) => [s.id, `${p.name} › ${s.name}`] as const))), [pipelines]);
   const toggle = (list: string[], v: string) => list.includes(v) ? list.filter((x) => x !== v) : [...list, v];
 
   function describe(r: Rule) {
     const when = r.trigger === "LEAD_CREATED" ? "When a lead is created" : `When a lead moves to ${r.conditions.toStageId ? stageName.get(r.conditions.toStageId) ?? "a stage" : "any stage"}`;
     const ifs = [r.conditions.sources?.length ? `source is ${r.conditions.sources.join(" or ")}` : "", r.conditions.pipelineId ? `in ${pipelines.find((p) => p.id === r.conditions.pipelineId)?.name ?? "a pipeline"}` : ""].filter(Boolean).join(" and ");
-    const dos = r.actions.map((a) => a.type === "ASSIGN_ROUND_ROBIN" ? `assign in turn to ${a.userIds.map((u) => nameOf.get(u) ?? "former member").join(", ")}` : a.type === "CREATE_TASK" ? `add follow-up “${a.title}” due in ${a.dueInHours} h` : `set priority to ${a.priority.toLowerCase()}`);
+    const dos = r.actions.map((a) => a.type === "ASSIGN_ROUND_ROBIN" ? `assign in turn to ${a.teamCategoryId ? `the ${teamName.get(a.teamCategoryId) ?? "deleted"} team` : a.userIds.map((u) => nameOf.get(u) ?? "former member").join(", ")}${a.onShiftOnly ? " (people on shift)" : ""}` : a.type === "SET_TEAM_CATEGORY" ? `put it in the ${teamName.get(a.teamCategoryId) ?? "deleted"} team` : a.type === "CREATE_TASK" ? `add follow-up “${a.title}” due in ${a.dueInHours} h` : `set priority to ${a.priority.toLowerCase()}`);
     return `${when}${ifs ? ` and ${ifs}` : ""}: ${dos.join("; ")}.`;
   }
 
   function submit(e: FormEvent) {
     e.preventDefault();
     const actions: Action[] = [];
-    if (form.rr) actions.push({ type: "ASSIGN_ROUND_ROBIN", userIds: form.rrUsers });
+    if (form.setTeam && form.team) actions.push({ type: "SET_TEAM_CATEGORY", teamCategoryId: form.team });
+    if (form.rr) actions.push(form.rrMode === "team" ? { type: "ASSIGN_ROUND_ROBIN", userIds: [], teamCategoryId: form.rrTeam, onShiftOnly: form.rrOnShift } : { type: "ASSIGN_ROUND_ROBIN", userIds: form.rrUsers, onShiftOnly: form.rrOnShift });
     if (form.prio) actions.push({ type: "SET_PRIORITY", priority: form.priority });
     if (form.task) actions.push({ type: "CREATE_TASK", title: form.taskTitle, dueInHours: form.taskHours, assignTo: form.taskAssign });
     if (!actions.length) { setError("Choose at least one action"); return; }
-    if (form.rr && !form.rrUsers.length) { setError("Choose who should receive leads in turn"); return; }
+    if (form.rr && (form.rrMode === "team" ? !form.rrTeam : !form.rrUsers.length)) { setError("Choose who should receive leads in turn"); return; }
+    if (form.setTeam && !form.team) { setError("Choose the team to put leads in"); return; }
     const conditions = { ...(form.sources.length ? { sources: form.sources } : {}), ...(form.pipelineId ? { pipelineId: form.pipelineId } : {}), ...(form.trigger === "LEAD_STAGE_CHANGED" && form.toStageId ? { toStageId: form.toStageId } : {}) };
     void run(async () => { await api(`${base}/automations`, { method: "POST", body: JSON.stringify({ name: form.name, trigger: form.trigger, conditions, actions }) }); setForm(blank); setShowForm(false); });
   }
@@ -71,8 +76,21 @@ export default function AutomationPage() {
       </div>
       <div className="field"><span>Only for these sources (leave empty for all)</span><div className="check-grid">{sources.map((s) => <label key={s.id}><input type="checkbox" checked={form.sources.includes(s.name)} onChange={() => setForm({ ...form, sources: toggle(form.sources, s.name) })} /> {s.name}</label>)}</div></div>
       <div className="panel-title" style={{ margin: "8px 0" }}>Then</div>
+      {categories.length > 0 && <div className="action-box"><label><input type="checkbox" checked={form.setTeam} onChange={(e) => setForm({ ...form, setTeam: e.target.checked })} /> <b>Put the lead in a team</b></label>
+        {form.setTeam && <select className="select-control" aria-label="Team" value={form.team} onChange={(e) => setForm({ ...form, team: e.target.value })}><option value="">Choose a team</option>{categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>}</div>}
       <div className="action-box"><label><input type="checkbox" checked={form.rr} onChange={(e) => setForm({ ...form, rr: e.target.checked })} /> <b>Assign in turn (round robin)</b> to unassigned leads</label>
-        {form.rr && <div className="check-grid">{members.map((m) => <label key={m.user.id}><input type="checkbox" checked={form.rrUsers.includes(m.user.id)} onChange={() => setForm({ ...form, rrUsers: toggle(form.rrUsers, m.user.id) })} /> {m.user.fullName}</label>)}</div>}</div>
+        {form.rr && <>
+          <div className="check-grid" role="radiogroup" aria-label="Assign to">
+            <label><input type="radio" name="rr-mode" checked={form.rrMode === "team"} onChange={() => setForm({ ...form, rrMode: "team" })} /> Everyone in a team</label>
+            <label><input type="radio" name="rr-mode" checked={form.rrMode === "people"} onChange={() => setForm({ ...form, rrMode: "people" })} /> Chosen people</label>
+          </div>
+          {form.rrMode === "team" ? (categories.length
+            ? <select className="select-control" aria-label="Team to assign to" value={form.rrTeam} onChange={(e) => setForm({ ...form, rrTeam: e.target.value })}><option value="">Choose a team</option>{categories.map((c) => <option key={c.id} value={c.id}>{c.name} ({c.memberCount} member{c.memberCount === 1 ? "" : "s"})</option>)}</select>
+            : <span className="muted">No teams yet. Create categories on the Team page.</span>)
+            : <div className="check-grid">{members.map((m) => <label key={m.user.id}><input type="checkbox" checked={form.rrUsers.includes(m.user.id)} onChange={() => setForm({ ...form, rrUsers: toggle(form.rrUsers, m.user.id) })} /> {m.user.fullName}</label>)}</div>}
+          <label><input type="checkbox" checked={form.rrOnShift} onChange={(e) => setForm({ ...form, rrOnShift: e.target.checked })} /> Only people on shift right now <span className="muted">(people without shifts always count; if nobody is on shift, everyone is used)</span></label>
+          {form.rrMode === "team" && <span className="muted">New team members join the rotation automatically, and the lead is put in this team.</span>}
+        </>}</div>
       <div className="action-box"><label><input type="checkbox" checked={form.prio} onChange={(e) => setForm({ ...form, prio: e.target.checked })} /> <b>Set priority</b></label>
         {form.prio && <select className="select-control" value={form.priority} onChange={(e) => setForm({ ...form, priority: e.target.value })}>{["LOW", "NORMAL", "HIGH", "URGENT"].map((p) => <option key={p} value={p}>{p[0] + p.slice(1).toLowerCase()}</option>)}</select>}</div>
       <div className="action-box"><label><input type="checkbox" checked={form.task} onChange={(e) => setForm({ ...form, task: e.target.checked })} /> <b>Create a follow-up</b></label>
@@ -80,7 +98,7 @@ export default function AutomationPage() {
           <div className="field"><label htmlFor="t-due">Due after (hours)</label><input id="t-due" type="number" min={0} max={1440} value={form.taskHours} onChange={(e) => setForm({ ...form, taskHours: Number(e.target.value) })} /></div>
           <div className="field"><label htmlFor="t-who">For</label><select id="t-who" className="select-control" value={form.taskAssign} onChange={(e) => setForm({ ...form, taskAssign: e.target.value })}><option value="LEAD_OWNER">The lead owner</option>{members.map((m) => <option key={m.user.id} value={m.user.id}>{m.user.fullName}</option>)}</select></div></div>}</div>
       <div className="form-actions" style={{ marginTop: 12 }}><button className="button">Save rule</button><button type="button" className="button secondary" onClick={() => setShowForm(false)}>Cancel</button></div>
-      <p className="form-hint">Actions run in the order shown: assign first, so a follow-up for “the lead owner” goes to the person just assigned.</p>
+      <p className="form-hint">Actions run in the order shown: team, then assignment, so a follow-up for “the lead owner” goes to the person just assigned.</p>
     </form>}
     <section className="panel">
       {rules.length ? rules.map((r) => <div className="task-row" key={r.id} style={{ alignItems: "center" }}>
