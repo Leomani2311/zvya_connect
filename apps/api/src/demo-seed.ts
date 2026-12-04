@@ -1,6 +1,6 @@
 import "reflect-metadata";
 import * as argon2 from "argon2";
-import { prisma } from "@zyva/database";
+import { prisma, runAsSystem } from "@zyva/database";
 import { DEFAULT_SOURCES, DEFAULT_STAGES } from "./modules/core/defaults.js";
 
 // Two sign-in accounts in the same demo clinic, sharing one password:
@@ -25,7 +25,8 @@ async function seedDemo() {
   }
   const passwordHash = await argon2.hash(demoPassword, { type: argon2.argon2id });
   const now = new Date();
-  await prisma.$transaction(async (tx) => {
+  // System context: seeding writes the organisation itself and spans tables before any tenant context exists.
+  await runAsSystem(() => prisma.$transaction(async (tx) => {
     await tx.organisation.upsert({
       where: { id: ids.organisation },
       create: { id: ids.organisation, name: "Zyva Demo Clinic", timezone: "Asia/Kolkata", industry: "Dental clinic" },
@@ -89,7 +90,7 @@ async function seedDemo() {
       },
       update: { title: "Call back about website enquiry", status: "OPEN", completedAt: null, dueAt: new Date(now.getTime() + 60 * 60 * 1000) },
     });
-  });
+  }));
   process.stdout.write(`Demo accounts ready (organisation: Zyva Demo Clinic, password: ${demoPassword})\n${accounts.map((a) => `  ${a.email}  ${a.role}`).join("\n")}\n`);
 }
 

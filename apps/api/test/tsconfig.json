@@ -1,0 +1,6 @@
+{
+  // Tests compile together with src/ (tsc emits the decorator metadata Nest needs) into test-dist/.
+  "extends": "../tsconfig.json",
+  "compilerOptions": { "noEmit": false, "rootDir": "..", "outDir": "../test-dist" },
+  "include": ["../src/**/*.ts", "./**/*.ts"]
+}

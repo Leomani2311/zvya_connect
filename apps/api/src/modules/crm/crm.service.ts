@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
 import { z } from "zod";
-import type { LeadStatus, Prisma, StageOutcome } from "@zyva/database";
+import { runAsSystem, setDbContext, type LeadStatus, type Prisma, type StageOutcome } from "@zyva/database";
 import { resolveCustomFields } from "../core/custom-fields.js";
 import { AutomationService } from "../automation/automation.service.js";
 import { AuditService, changedFields } from "../core/audit.service.js";
@@ -126,11 +126,13 @@ export class CrmService {
     const data = parse(schema, input);
     if (data.website) return { accepted: true };
     if (!z.uuid().safeParse(publicKey).success) throw new NotFoundException();
-    const organisation = await this.db.client.organisation.findFirst({
+    // System context: the public key is what identifies the organisation.
+    const organisation = await runAsSystem(() => this.db.client.organisation.findFirst({
       where: { publicLeadKey: publicKey, status: "ACTIVE", deletedAt: null }, select: { id: true },
-    });
+    }));
     if (!organisation) throw new NotFoundException();
     const organisationId = organisation.id;
+    setDbContext({ organisationId });
     const phone = data.phone ?? null;
     const phoneNormalized = normalizePhone(phone);
     const email = data.email?.toLowerCase() ?? null;

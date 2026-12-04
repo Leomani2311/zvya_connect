@@ -8,6 +8,7 @@
     "dev": "pnpm db:generate && pnpm --filter @zyva/database build && dotenv -e .env -- pnpm --parallel --filter @zyva/api --filter @zyva/web dev",
     "build": "pnpm db:generate && pnpm --filter @zyva/database build && pnpm -r build",
     "typecheck": "pnpm db:generate && pnpm --filter @zyva/database build && pnpm -r typecheck",
+    "test": "pnpm db:generate && pnpm --filter @zyva/database build && dotenv -e .env -- pnpm --filter @zyva/api test",
     "db:generate": "dotenv -e .env -- pnpm --filter @zyva/database db:generate",
     "db:migrate": "dotenv -e .env -- pnpm --filter @zyva/database db:migrate",
     "demo:seed": "pnpm db:generate && pnpm --filter @zyva/database build && dotenv -e .env -- pnpm --filter @zyva/api demo:seed"

@@ -1,5 +1,6 @@
 import { BadRequestException, ConflictException, Injectable, UnauthorizedException } from "@nestjs/common";
 import * as argon2 from "argon2";
+import { runAsSystem, setDbContext } from "@zyva/database";
 import { z } from "zod";
 import QRCode from "qrcode";
 import { AuditService } from "../core/audit.service.js";
@@ -34,7 +35,8 @@ export class AuthService {
     if (exists) throw new ConflictException("An account with this email already exists");
     const passwordHash = await argon2.hash(data.password, { type: argon2.argon2id });
     const { token: rawToken, tokenHash } = newToken();
-    const user = await this.db.client.$transaction(async (tx) => {
+    // System context: the organisation does not exist yet, so no tenant context can cover these writes.
+    const user = await runAsSystem(() => this.db.client.$transaction(async (tx) => {
       const createdUser = await tx.user.create({ data: {
         email: data.email, emailNormalized: data.email, fullName: data.fullName, passwordHash,
         ...(developmentBypass ? { emailVerifiedAt: new Date() } : {}),
@@ -45,7 +47,7 @@ export class AuthService {
       await tx.branch.create({ data: { organisationId: organisation.id, name: "Main branch" } });
       await createOrganisationDefaults(tx, organisation.id);
       return createdUser;
-    });
+    }));
     if (!developmentBypass) await this.email.sendVerification(user.email, rawToken);
     return { userId: user.id, verificationRequired: !developmentBypass, ...(developmentBypass ? { developmentEmailBypass: true } : { verificationSent: true }) };
   }
@@ -100,6 +102,8 @@ export class AuthService {
   }
 
   private async startSession(user: { id: string; fullName: string; email: string }, method: string) {
+    // The user is now authenticated: let row-level security show their own memberships.
+    setDbContext({ userId: user.id });
     const { token, tokenHash } = newToken();
     await this.db.client.$transaction([
       this.db.client.session.deleteMany({ where: { userId: user.id, expiresAt: { lte: new Date() } } }),

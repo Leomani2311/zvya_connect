@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable, Logger, NotFoundException } from "@nestjs/common";
 import { z } from "zod";
-import type { ConsentChannel, MessagePurpose } from "@zyva/database";
+import { runAsSystem, runForTenant, type ConsentChannel, type MessagePurpose } from "@zyva/database";
 import { AuditService } from "../core/audit.service.js";
 import { DatabaseService } from "../core/database.service.js";
 import type { Ctx } from "../core/request-context.js";
@@ -224,18 +224,22 @@ export class MessagingService {
       const value = change.value ?? {};
       for (const s of value.statuses ?? []) {
         if (!(await this.firstTime(`${s.id}:${s.status}`))) continue;
-        if (STATUS[s.status]) await this.db.client.message.updateMany({ where: { providerMessageId: s.id }, data: { status: STATUS[s.status] } });
+        // System context: Meta sends one webhook for all organisations; the provider message id is unique.
+        if (STATUS[s.status]) await runAsSystem(() => this.db.client.message.updateMany({ where: { providerMessageId: s.id }, data: { status: STATUS[s.status] } }));
       }
       for (const m of value.messages ?? []) {
         if (!(await this.firstTime(m.id))) continue;
         if (!/^\s*(stop|unsubscribe|stop all)\s*$/i.test(m.text?.body ?? "")) continue;
-        const configs = await this.db.client.channelConfig.findMany({ where: { channel: "WHATSAPP", sender: value.metadata?.phone_number_id ?? "" }, select: { organisationId: true } });
+        // System context to find which organisations use this WhatsApp number; each opt-out is then written in that organisation's context.
+        const configs = await runAsSystem(() => this.db.client.channelConfig.findMany({ where: { channel: "WHATSAPP", sender: value.metadata?.phone_number_id ?? "" }, select: { organisationId: true } }));
         for (const { organisationId } of configs) {
-          const customers = await this.db.client.customer.findMany({ where: { organisationId, phoneNormalized: m.from.replace(/\D/g, ""), deletedAt: null }, select: { id: true } });
-          for (const c of customers) {
-            await this.db.client.consentRecord.create({ data: { organisationId, customerId: c.id, channel: "WHATSAPP", purpose: "Marketing messages", action: "WITHDRAWN", source: "WhatsApp STOP reply", occurredAt: new Date() } });
-            await this.audit.record({ organisationId, userId: null }, { action: "consent.withdrawn", objectType: "Customer", objectId: c.id, metadata: { channel: "WHATSAPP", via: "STOP reply" } });
-          }
+          await runForTenant(organisationId, async () => {
+            const customers = await this.db.client.customer.findMany({ where: { organisationId, phoneNormalized: m.from.replace(/\D/g, ""), deletedAt: null }, select: { id: true } });
+            for (const c of customers) {
+              await this.db.client.consentRecord.create({ data: { organisationId, customerId: c.id, channel: "WHATSAPP", purpose: "Marketing messages", action: "WITHDRAWN", source: "WhatsApp STOP reply", occurredAt: new Date() } });
+              await this.audit.record({ organisationId, userId: null }, { action: "consent.withdrawn", objectType: "Customer", objectId: c.id, metadata: { channel: "WHATSAPP", via: "STOP reply" } });
+            }
+          });
         }
       }
     }
@@ -243,7 +247,8 @@ export class MessagingService {
 
   /** Deduplicates provider events using the unique (provider, providerEventId) row. */
   private async firstTime(eventId: string) {
-    try { await this.db.client.integrationEvent.create({ data: { provider: "META_WHATSAPP", providerEventId: eventId.slice(0, 200), payloadDigest: "-", status: "PROCESSED", processedAt: new Date() } }); return true; }
+    // System context: deduplication rows are not tied to one organisation.
+    try { await runAsSystem(() => this.db.client.integrationEvent.create({ data: { provider: "META_WHATSAPP", providerEventId: eventId.slice(0, 200), payloadDigest: "-", status: "PROCESSED", processedAt: new Date() } })); return true; }
     catch (e) { if ((e as { code?: string }).code === "P2002") return false; throw e; }
   }
 }

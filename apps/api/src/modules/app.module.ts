@@ -1,4 +1,5 @@
-import { Module } from "@nestjs/common";
+import { MiddlewareConsumer, Module, NestModule, RequestMethod } from "@nestjs/common";
+import { DbContextMiddleware } from "./core/db-context.middleware.js";
 import { AppointmentsController } from "./appointments/appointments.controller.js";
 import { AppointmentsService } from "./appointments/appointments.service.js";
 import { AuthModule } from "./auth/auth.module.js";
@@ -19,4 +20,8 @@ import { SetupService } from "./setup/setup.service.js";
   controllers: [SetupController, AppointmentsController],
   providers: [SetupService, AppointmentsService],
 })
-export class AppModule {}
+export class AppModule implements NestModule {
+  configure(consumer: MiddlewareConsumer) {
+    consumer.apply(DbContextMiddleware).forRoutes({ path: "{*path}", method: RequestMethod.ALL });
+  }
+}

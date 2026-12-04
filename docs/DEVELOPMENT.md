@@ -39,6 +39,24 @@ Set `SHADOW_DATABASE_URL` in `.env` to the same server and credentials as `DATAB
 - `pnpm db:migrate` — create/apply local development migrations
 - `pnpm build` — build each workspace package
 - `pnpm typecheck` — TypeScript checks across packages
+- `pnpm test` — tenant isolation and row-level security tests against `DATABASE_URL` (migrations must be applied). Each run creates its own test organisations and users (emails `rls-test+…@example.test`) and deletes them afterwards, so it is safe on a development database. The database role must not be a superuser.
+
+## Tenant isolation and row-level security
+
+Every tenant-owned table has a PostgreSQL row-level security policy (migration `20261204140000_row_level_security`), so a query that forgets its `organisationId` filter still cannot read or write another organisation's rows. The policies read three per-connection settings that `packages/database` applies when a connection is checked out:
+
+- `app.organisation_id` — set by `TenantGuard` (and `ApiKeyGuard`, website lead capture) for the request's organisation.
+- `app.user_id` — set by `SessionGuard`; lets a user list their own memberships and organisations across tenants.
+- `app.rls_bypass` — only inside `runAsSystem(...)`, for work that is cross-tenant by nature: sign-up, API-key lookup, Meta webhooks, the demo seed, and audit entries written to all of a user's organisations.
+
+With no context, tenant tables read as empty and reject writes, so a missing context fails closed. Code outside an HTTP request (scripts, future background jobs) must wrap its work in `runForTenant(organisationId, …)` or, deliberately, `runAsSystem(…)`. Identity tables (`User`, `Session`, tokens, MFA) are not tenant-owned and have no policies.
+
+Rules for new code:
+
+- A new table with an `organisationId` column needs `ENABLE`/`FORCE ROW LEVEL SECURITY` and a `tenant_isolation` policy in its migration. `pnpm test` fails until it has one.
+- A data migration that must touch every tenant starts with `SET LOCAL app.rls_bypass = 'on';`.
+- Superusers and roles with `BYPASSRLS` ignore all policies. The API logs a warning at startup with such a role and refuses to start in production. The Docker Compose `zyva` user is a superuser; to enforce RLS locally, connect as an ordinary role that owns the database (as `.github/workflows/ci.yml` does).
+- Prisma Client internals are patched so that queries Prisma batches together keep the context of the request that made them (`keepRequestContextThroughBatching` in `packages/database/src/index.ts`). It checks the internals it relies on at startup; re-run `pnpm test` when upgrading Prisma.
 
 ## Implementation progress
 
@@ -56,7 +74,8 @@ Set `SHADOW_DATABASE_URL` in `.env` to the same server and credentials as `DATAB
 - [x] Multiple pipelines, stage editor, custom fields, lead sources, quick enquiries, Kanban board, appointments with reminders and no-show tracking
 - [x] Automation rules (round-robin, follow-up tasks, priority) and reports (funnel, trend, source cost, team, response time, show-up rate)
 - [x] Messaging (WhatsApp Cloud API, MSG91 SMS, SES email) with a consent gate, templates, campaigns, STOP opt-out webhook; signed outgoing webhooks; API keys + open API; lead scores; AI insights (Claude, aggregates only)
-- [ ] Invitations, the full role permission matrix, RLS, automated test suite, and real-provider verification (needs your Meta/MSG91/SES/Anthropic accounts)
+- [x] PostgreSQL row-level security on every tenant-owned table; tenant isolation tests (database-level and API-level) in CI
+- [ ] Invitations, the full role permission matrix, broader automated tests (beyond tenant isolation), and real-provider verification (needs your Meta/MSG91/SES/Anthropic accounts)
 
 ### Provider setup (Phase 4)
 
@@ -74,4 +93,4 @@ Phone numbers are matched by a canonical key that defaults to India (+91): `+91 
 
 ## Current gaps before pilot use
 
-This is the start of implementation, not a launch-ready product. Email verification and password recovery require SES; invitations, branch/team administration, a full role permission matrix, append-only audit coverage, tenant RLS, import/export, date-filtered analytics, and provider integrations remain to be built. Customer and lead notes do not exist in this slice, which helps avoid collecting clinical details accidentally. Authentication throttling currently uses process-local storage and needs shared storage or an edge limit before running multiple API instances.
+This is the start of implementation, not a launch-ready product. Email verification and password recovery require SES; invitations, branch/team administration, a full role permission matrix, append-only audit coverage, import/export, date-filtered analytics, and provider integrations remain to be built. Customer and lead notes do not exist in this slice, which helps avoid collecting clinical details accidentally. Authentication throttling currently uses process-local storage and needs shared storage or an edge limit before running multiple API instances.

@@ -1,4 +1,5 @@
 import { CanActivate, ExecutionContext, Injectable, UnauthorizedException } from "@nestjs/common";
+import { setDbContext } from "@zyva/database";
 import { DatabaseService } from "./database.service.js";
 import type { AuthenticatedRequest } from "./request-context.js";
 import { hashToken } from "./tokens.js";
@@ -17,6 +18,7 @@ export class SessionGuard implements CanActivate {
     });
     if (!session || session.expiresAt <= new Date() || session.user.disabledAt) throw new UnauthorizedException();
     request.userId = session.userId;
+    setDbContext({ userId: session.userId });
     return true;
   }
 }

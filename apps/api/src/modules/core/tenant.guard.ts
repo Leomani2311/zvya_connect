@@ -1,5 +1,6 @@
 import { CanActivate, ExecutionContext, ForbiddenException, Injectable, UnauthorizedException } from "@nestjs/common";
 import { Reflector } from "@nestjs/core";
+import { setDbContext } from "@zyva/database";
 import { DatabaseService } from "./database.service.js";
 import type { AuthenticatedRequest } from "./request-context.js";
 import { RequireRoles } from "./roles.decorator.js";
@@ -26,6 +27,8 @@ export class TenantGuard implements CanActivate {
     }
     request.organisationId = organisationId;
     request.membershipRole = membership.role;
+    // From here on, row-level security limits every query of this request to this organisation.
+    setDbContext({ organisationId });
     return true;
   }
 }

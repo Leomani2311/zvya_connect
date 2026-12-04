@@ -1,5 +1,5 @@
 import { Injectable } from "@nestjs/common";
-import type { Prisma } from "@zyva/database";
+import { runAsSystem, type Prisma } from "@zyva/database";
 import { DatabaseService } from "./database.service.js";
 import type { Ctx } from "./request-context.js";
 
@@ -27,12 +27,15 @@ export class AuditService {
 
   /** Audit a user-level event (login, MFA change) in every organisation the user actively belongs to. */
   async recordForUser(userId: string, entry: AuditEntry) {
-    const memberships = await this.db.client.membership.findMany({ where: { userId, status: "ACTIVE" }, select: { organisationId: true } });
-    if (!memberships.length) return;
-    await this.db.client.auditLog.createMany({ data: memberships.map(({ organisationId }) => ({
-      organisationId, actorUserId: userId, action: entry.action, objectType: entry.objectType, objectId: entry.objectId ?? userId,
-      ...(entry.metadata !== undefined ? { metadata: entry.metadata } : {}),
-    })) });
+    // System context: one entry is written into each of the user's organisations.
+    await runAsSystem(async () => {
+      const memberships = await this.db.client.membership.findMany({ where: { userId, status: "ACTIVE" }, select: { organisationId: true } });
+      if (!memberships.length) return;
+      await this.db.client.auditLog.createMany({ data: memberships.map(({ organisationId }) => ({
+        organisationId, actorUserId: userId, action: entry.action, objectType: entry.objectType, objectId: entry.objectId ?? userId,
+        ...(entry.metadata !== undefined ? { metadata: entry.metadata } : {}),
+      })) });
+    });
   }
 }
 

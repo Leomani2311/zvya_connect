@@ -2,6 +2,7 @@ node_modules/
 .pnpm-store/
 .next/
 dist/
+test-dist/
 coverage/
 .env
 .env.*

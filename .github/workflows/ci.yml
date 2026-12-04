@@ -41,3 +41,13 @@ jobs:
         run: pnpm --filter @zyva/database exec prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code --config prisma.config.ts
       - run: pnpm typecheck
       - run: pnpm build
+      # The service's zyva role is a superuser, and superusers ignore row-level security.
+      # Tests run as an ordinary role that owns its own database, as the API does in production.
+      - name: Create a non-superuser test database
+        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "CREATE ROLE zyva_app LOGIN PASSWORD 'zyva_app'" -c "CREATE DATABASE zyva_test OWNER zyva_app"
+      - name: Tenant isolation and row-level security tests
+        env:
+          DATABASE_URL: postgresql://zyva_app:zyva_app@localhost:5432/zyva_test
+        run: |
+          pnpm --filter @zyva/database exec prisma migrate deploy --config prisma.config.ts
+          pnpm test

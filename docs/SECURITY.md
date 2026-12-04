@@ -8,7 +8,7 @@ This is a design checklist, not a compliance certification or legal opinion.
 - [ ] Verified email, single-use expiring reset/invite tokens stored as hashes, session revocation, secure HttpOnly/SameSite cookies, CSRF controls.
 - [ ] MFA for platform operators and organisation owners; evaluate mandatory MFA for all roles before commercial launch.
 - [ ] Backend permission checks for each operation; deny by default; review role grants and deactivation behavior.
-- [ ] Tenant-scoped query APIs and composite foreign keys; RLS defense in depth; automated negative tenant-boundary checks.
+- [x] Tenant-scoped query APIs and composite foreign keys; RLS defense in depth; automated negative tenant-boundary checks (`pnpm test`, run in CI).
 - [ ] Elevated support access requires reason, expiry, tenant notice policy, and immutable audit event.
 
 ## Data protection

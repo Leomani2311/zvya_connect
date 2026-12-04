@@ -3,6 +3,7 @@ import { Reflector } from "@nestjs/core";
 import { Throttle, ThrottlerGuard, ThrottlerModule } from "@nestjs/throttler";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
+import { runAsSystem, setDbContext } from "@zyva/database";
 import { AuditService } from "../core/audit.service.js";
 import { DatabaseService } from "../core/database.service.js";
 import { ADMIN_ROLES, RequireRoles } from "../core/roles.decorator.js";
@@ -95,11 +96,13 @@ export class ApiKeyGuard implements CanActivate {
     const req = context.switchToHttp().getRequest<ApiRequest>();
     const token = /^Bearer\s+(zk_[A-Za-z0-9_-]{20,})$/.exec(req.get("authorization") ?? "")?.[1];
     if (!token) throw new UnauthorizedException("Send an API key: Authorization: Bearer zk_…");
-    const key = await this.db.client.apiKey.findUnique({ where: { keyHash: hashToken(token) }, include: { organisation: { select: { status: true } } } });
+    // System context: the key itself tells us which organisation this is.
+    const key = await runAsSystem(() => this.db.client.apiKey.findUnique({ where: { keyHash: hashToken(token) }, include: { organisation: { select: { status: true } } } }));
     if (!key || key.revokedAt || key.organisation.status !== "ACTIVE") throw new UnauthorizedException("Invalid or revoked API key");
     const scope = this.reflector.get<Scope>("apiScope", context.getHandler());
     if (scope && !key.scopes.includes(scope)) throw new ForbiddenException(`This key does not have the ${scope} scope`);
     req.organisationId = key.organisationId;
+    setDbContext({ organisationId: key.organisationId });
     req.apiScopes = key.scopes;
     // Record last use at most once a minute per key.
     if (!key.lastUsedAt || Date.now() - key.lastUsedAt.getTime() > 60_000) void this.db.client.apiKey.update({ where: { id: key.id }, data: { lastUsedAt: new Date() } }).catch(() => undefined);
