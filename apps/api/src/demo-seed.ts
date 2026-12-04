@@ -1,6 +1,7 @@
 import "reflect-metadata";
 import * as argon2 from "argon2";
 import { prisma } from "@zyva/database";
+import { DEFAULT_SOURCES, DEFAULT_STAGES } from "./modules/core/defaults.js";
 
 // Two sign-in accounts in the same demo clinic, sharing one password:
 // an owner (full access) and a staff member (sees the role restrictions).
@@ -49,15 +50,17 @@ async function seedDemo() {
       create: { id: ids.branch, organisationId: ids.organisation, name: "Main branch", city: "Bengaluru" },
       update: { name: "Main branch", active: true },
     });
-    const stages = ["New Lead", "Contacted", "Interested", "Follow-up", "Converted", "Lost"];
-    const stageRows = await Promise.all(stages.map((name, position) => {
-      const key = name.toLowerCase().replaceAll(" ", "_");
-      return tx.leadStage.upsert({
-        where: { organisationId_key: { organisationId: ids.organisation, key } },
-        create: { organisationId: ids.organisation, key, name, position, isTerminal: name === "Converted" || name === "Lost" },
-        update: { name, position, isTerminal: name === "Converted" || name === "Lost" },
-      });
-    }));
+    const pipeline = await tx.pipeline.findFirst({ where: { organisationId: ids.organisation, isDefault: true } })
+      ?? await tx.pipeline.create({ data: { organisationId: ids.organisation, name: "Sales pipeline", isDefault: true } });
+    const stageRows = await Promise.all(DEFAULT_STAGES.map(({ key, name, outcome }, position) => tx.leadStage.upsert({
+      where: { pipelineId_key: { pipelineId: pipeline.id, key } },
+      create: { organisationId: ids.organisation, pipelineId: pipeline.id, key, name, position, outcome, isTerminal: outcome !== "OPEN" },
+      update: { name, position, outcome, isTerminal: outcome !== "OPEN" },
+    })));
+    await Promise.all(DEFAULT_SOURCES.map((name, position) => tx.leadSource.upsert({
+      where: { organisationId_name: { organisationId: ids.organisation, name } },
+      create: { organisationId: ids.organisation, name, position }, update: {},
+    })));
     const firstStage = stageRows.find((stage) => stage.key === "new_lead")!;
     await tx.customer.upsert({
       where: { organisationId_id: { organisationId: ids.organisation, id: ids.customer } },

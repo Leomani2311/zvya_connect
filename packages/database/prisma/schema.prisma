@@ -56,6 +56,29 @@ enum TaskStatus {
   COMPLETED
   CANCELLED
 }
+enum StageOutcome {
+  OPEN
+  WON
+  LOST
+}
+enum CustomFieldEntity {
+  CUSTOMER
+  LEAD
+}
+enum CustomFieldType {
+  TEXT
+  NUMBER
+  DATE
+  SELECT
+  BOOLEAN
+}
+enum AppointmentStatus {
+  SCHEDULED
+  CONFIRMED
+  COMPLETED
+  NO_SHOW
+  CANCELLED
+}
 enum IntegrationProvider {
   META_WHATSAPP
   META_INSTAGRAM
@@ -89,6 +112,10 @@ model Organisation {
   consents    ConsentRecord[]
   auditLogs   AuditLog[]
   integrationEvents IntegrationEvent[]
+  pipelines   Pipeline[]
+  customFields CustomFieldDefinition[]
+  leadSources LeadSource[]
+  appointments Appointment[]
   @@index([status, createdAt])
 }
 
@@ -105,6 +132,7 @@ model Branch {
   customers      Customer[]
   leads          Lead[]
   tasks          FollowUpTask[]
+  appointments   Appointment[]
   @@unique([organisationId, id])
   @@unique([organisationId, name])
   @@index([organisationId, active])
@@ -135,6 +163,7 @@ model User {
   assignedLeads  Lead[]       @relation("LeadAssignee")
   assignedTasks  FollowUpTask[] @relation("TaskAssignee")
   actedLeadEvents LeadEvent[] @relation("LeadEventActor")
+  assignedAppointments Appointment[] @relation("AppointmentAssignee")
   auditLogs      AuditLog[]
   @@index([disabledAt])
 }
@@ -224,6 +253,8 @@ model Customer {
   preferredChannel ConsentChannel?
   source           String?       @db.VarChar(80)
   status           CustomerStatus @default(PROSPECT)
+  /// Values for this organisation's custom fields, keyed by CustomFieldDefinition.key
+  customFields     Json?
   lastInteractionAt DateTime?
   createdAt        DateTime      @default(now())
   updatedAt        DateTime      @updatedAt
@@ -235,6 +266,7 @@ model Customer {
   consents         ConsentRecord[]
   leads            Lead[]
   tasks            FollowUpTask[]
+  appointments     Appointment[]
   @@unique([organisationId, id])
   @@index([organisationId, createdAt])
   @@index([organisationId, phoneNormalized])
@@ -282,20 +314,102 @@ model ConsentRecord {
   @@index([organisationId, customerId, channel, purpose, occurredAt])
 }
 
+/// A sales process (e.g. "Dental implants", "Skin clinic") with its own ordered stages.
+model Pipeline {
+  id             String       @id @default(uuid()) @db.Uuid
+  organisationId String       @db.Uuid
+  name           String       @db.VarChar(80)
+  position       Int          @default(0)
+  isDefault      Boolean      @default(false)
+  archivedAt     DateTime?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  stages         LeadStage[]
+  @@unique([organisationId, id])
+  @@unique([organisationId, name])
+  @@index([organisationId, position])
+}
+
 model LeadStage {
   id             String       @id @default(uuid()) @db.Uuid
   organisationId String       @db.Uuid
+  pipelineId     String       @db.Uuid
   key            String       @db.VarChar(40)
   name           String       @db.VarChar(80)
   position       Int
+  /// OPEN stages keep a lead open; WON/LOST stages close it as converted/lost.
+  outcome        StageOutcome @default(OPEN)
   isTerminal     Boolean      @default(false)
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
   organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  pipeline       Pipeline     @relation(fields: [organisationId, pipelineId], references: [organisationId, id], onDelete: Restrict)
   leads          Lead[]
   @@unique([organisationId, id])
-  @@unique([organisationId, key])
-  @@unique([organisationId, position])
+  @@unique([pipelineId, key])
+  @@index([pipelineId, position])
+}
+
+/// Where enquiries come from (Walk-in, Phone call, Instagram…), configurable per organisation.
+model LeadSource {
+  id             String       @id @default(uuid()) @db.Uuid
+  organisationId String       @db.Uuid
+  name           String       @db.VarChar(80)
+  position       Int          @default(0)
+  active         Boolean      @default(true)
+  createdAt      DateTime     @default(now())
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  @@unique([organisationId, name])
+  @@index([organisationId, active, position])
+}
+
+model CustomFieldDefinition {
+  id             String            @id @default(uuid()) @db.Uuid
+  organisationId String            @db.Uuid
+  entity         CustomFieldEntity
+  /// Stable machine key used in the customFields JSON (e.g. "preferred_doctor").
+  key            String            @db.VarChar(40)
+  label          String            @db.VarChar(80)
+  type           CustomFieldType
+  /// Allowed values for SELECT fields.
+  options        String[]          @default([])
+  required       Boolean           @default(false)
+  position       Int               @default(0)
+  archivedAt     DateTime?
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+  organisation   Organisation      @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  @@unique([organisationId, entity, key])
+  @@index([organisationId, entity, position])
+}
+
+/// A booked visit or consultation slot. Purpose text only; never clinical notes.
+model Appointment {
+  id             String            @id @default(uuid()) @db.Uuid
+  organisationId String            @db.Uuid
+  branchId       String?           @db.Uuid
+  customerId     String            @db.Uuid
+  leadId         String?           @db.Uuid
+  assignedUserId String?           @db.Uuid
+  title          String            @db.VarChar(120)
+  startsAt       DateTime
+  endsAt         DateTime
+  status         AppointmentStatus @default(SCHEDULED)
+  reminderMinutesBefore Int?
+  reminderTaskId String?           @db.Uuid
+  statusChangedAt DateTime?
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+  organisation   Organisation      @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  branch         Branch?           @relation(fields: [organisationId, branchId], references: [organisationId, id], onDelete: Restrict)
+  customer       Customer          @relation(fields: [organisationId, customerId], references: [organisationId, id], onDelete: Restrict)
+  lead           Lead?             @relation(fields: [organisationId, leadId], references: [organisationId, id], onDelete: Restrict)
+  assignedUser   User?             @relation("AppointmentAssignee", fields: [assignedUserId], references: [id], onDelete: SetNull)
+  @@unique([organisationId, id])
+  @@index([organisationId, startsAt])
+  @@index([organisationId, assignedUserId, startsAt])
+  @@index([organisationId, customerId])
 }
 
 model Lead {
@@ -313,6 +427,7 @@ model Lead {
   convertedAt   DateTime?
   lostAt        DateTime?
   lostReason    String?       @db.VarChar(240)
+  customFields  Json?
   createdAt     DateTime      @default(now())
   updatedAt     DateTime      @updatedAt
   deletedAt     DateTime?
@@ -323,6 +438,7 @@ model Lead {
   assignedUser  User?         @relation("LeadAssignee", fields: [assignedUserId], references: [id], onDelete: SetNull)
   events        LeadEvent[]
   tasks         FollowUpTask[]
+  appointments  Appointment[]
   @@unique([organisationId, id])
   @@index([organisationId, stageId, createdAt])
   @@index([organisationId, assignedUserId, status])

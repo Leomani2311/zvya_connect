@@ -5,23 +5,25 @@ import { FormEvent, useCallback, useEffect, useState } from "react";
 import { ArrowLeft, Check, ShieldCheck } from "lucide-react";
 import { useParams } from "next/navigation";
 import { AppShell } from "@/components/app-shell";
+import { CustomFieldValues, type FieldDef, type FieldValues } from "@/components/custom-fields";
 import { api } from "@/lib/api";
 import { useOrganisationId } from "@/lib/use-organisation";
 
 type Consent = { id: string; channel: string; purpose: string; action: "GRANTED" | "WITHDRAWN"; source: string; evidenceRef: string | null; occurredAt: string };
-type Customer = { id: string; fullName: string; phone: string | null; email: string | null; city: string | null; source: string | null; status: string; createdAt: string; consents: Consent[]; leads: Array<{ id: string; status: string; source: string; createdAt: string }>; tasks: Array<{ id: string; title: string; dueAt: string; status: string }> };
+type Customer = { id: string; fullName: string; phone: string | null; email: string | null; city: string | null; source: string | null; status: string; createdAt: string; customFields: FieldValues | null; consents: Consent[]; leads: Array<{ id: string; status: string; source: string; createdAt: string }>; tasks: Array<{ id: string; title: string; dueAt: string; status: string }> };
 
 export default function CustomerDetailPage() {
   const params = useParams<{ customerId: string }>();
   const customerId = params.customerId;
   const organisationId = useOrganisationId();
   const [customer, setCustomer] = useState<Customer | null>(null);
+  const [fieldDefs, setFieldDefs] = useState<FieldDef[]>([]);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState({ channel: "WHATSAPP", action: "GRANTED", source: "Written opt-in", evidenceRef: "" });
   const load = useCallback(async () => {
     if (!organisationId || !customerId) return;
-    try { setError(""); setCustomer(await api<Customer>(`/organisations/${organisationId}/customers/${customerId}`)); }
+    try { setError(""); const [c, f] = await Promise.all([api<Customer>(`/organisations/${organisationId}/customers/${customerId}`), api<FieldDef[]>(`/organisations/${organisationId}/custom-fields?entity=CUSTOMER`)]); setCustomer(c); setFieldDefs(f); }
     catch (e) { setError(e instanceof Error ? e.message : "Unable to load customer"); }
   }, [organisationId, customerId]);
   useEffect(() => { void load(); }, [load]);
@@ -46,7 +48,7 @@ export default function CustomerDetailPage() {
     {customer && <div className="profile-grid">
       <div style={{ display: "grid", gap: 16, alignContent: "start" }}>
         <section className="panel"><div className="panel-heading"><div><div className="panel-title">Contact details</div><div className="panel-description">Customer relationship information</div></div></div><div className="profile-data">
-          <ProfileItem label="Phone" value={customer.phone || "Not provided"} /><ProfileItem label="Email" value={customer.email || "Not provided"} /><ProfileItem label="City" value={customer.city || "Not provided"} /><ProfileItem label="Source" value={customer.source || "Not recorded"} /><ProfileItem label="Added" value={new Date(customer.createdAt).toLocaleDateString("en-IN", { dateStyle: "medium" })} />
+          <ProfileItem label="Phone" value={customer.phone || "Not provided"} /><ProfileItem label="Email" value={customer.email || "Not provided"} /><ProfileItem label="City" value={customer.city || "Not provided"} /><ProfileItem label="Source" value={customer.source || "Not recorded"} /><ProfileItem label="Added" value={new Date(customer.createdAt).toLocaleDateString("en-IN", { dateStyle: "medium" })} /><CustomFieldValues defs={fieldDefs} values={customer.customFields} />
         </div></section>
         <section className="panel"><div className="panel-heading"><div><div className="panel-title">Leads and follow-ups</div><div className="panel-description">Open relationship work linked to this contact</div></div></div>
           {customer.leads.length || customer.tasks.length ? <div className="activity-list">{customer.leads.map((lead) => <div className="activity-item" key={lead.id}><div className="activity-icon"><Check size={14} /></div><div><div className="activity-text">Lead from {lead.source} · {lead.status.toLowerCase()}</div><div className="activity-time">Added {new Date(lead.createdAt).toLocaleDateString("en-IN", { dateStyle: "medium" })}</div></div></div>)}{customer.tasks.map((task) => <div className="activity-item" key={task.id}><div className="activity-icon"><Check size={14} /></div><div><div className="activity-text">{task.title}</div><div className="activity-time">Due {new Date(task.dueAt).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}</div></div></div>)}</div> : <div className="empty"><p>No leads or open follow-ups linked yet.</p></div>}

@@ -23,6 +23,7 @@ export class LeadController {
   constructor(private readonly crm: CrmService) {}
   @Get() list(@RequestCtx() ctx: Ctx, @Query() query: Record<string, string>) { return this.crm.listLeads(ctx.organisationId, query); }
   @Post() create(@RequestCtx() ctx: Ctx, @Body() body: unknown) { return this.crm.createLead(ctx, body); }
+  @Post("quick") quick(@RequestCtx() ctx: Ctx, @Body() body: unknown) { return this.crm.quickLead(ctx, body); }
   @Get(":leadId") get(@RequestCtx() ctx: Ctx, @Param("leadId") id: string) { return this.crm.getLead(ctx.organisationId, id); }
   @Patch(":leadId") update(@RequestCtx() ctx: Ctx, @Param("leadId") id: string, @Body() body: unknown) { return this.crm.updateLead(ctx, id, body); }
 }
@@ -32,7 +33,7 @@ export class LeadController {
 export class CrmMetadataController {
   constructor(private readonly crm: CrmService) {}
   @Get("members") members(@RequestCtx() ctx: Ctx) { return this.crm.listMembers(ctx.organisationId); }
-  @Get("stages") stages(@RequestCtx() ctx: Ctx) { return this.crm.listStages(ctx.organisationId); }
+  @Get("stages") stages(@RequestCtx() ctx: Ctx, @Query("pipelineId") pipelineId?: string) { return this.crm.listStages(ctx.organisationId, pipelineId); }
   @Get("branches") branches(@RequestCtx() ctx: Ctx) { return this.crm.listBranches(ctx.organisationId); }
   @Post("branches") @RequireRoles(ADMIN_ROLES) createBranch(@RequestCtx() ctx: Ctx, @Body() body: unknown) { return this.crm.createBranch(ctx, body); }
   @Get("analytics/dashboard") dashboard(@RequestCtx() ctx: Ctx) { return this.crm.dashboard(ctx.organisationId); }

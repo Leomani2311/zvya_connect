@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
 import { z } from "zod";
-import type { LeadStatus, Prisma } from "@zyva/database";
+import type { LeadStatus, Prisma, StageOutcome } from "@zyva/database";
+import { resolveCustomFields } from "../core/custom-fields.js";
 import { AuditService, changedFields } from "../core/audit.service.js";
 import { DatabaseService } from "../core/database.service.js";
 import type { Ctx } from "../core/request-context.js";
@@ -16,12 +17,27 @@ const CustomerInput = z.object({
   branchId: z.uuid().optional().nullable(),
   assignedUserId: z.uuid().optional().nullable(),
   status: z.enum(["PROSPECT", "ACTIVE", "INACTIVE"]).optional(),
+  customFields: z.record(z.string(), z.unknown()).optional(),
 });
 const LeadInput = z.object({
   customerId: z.uuid(), branchId: z.uuid().optional().nullable(), stageId: z.uuid(),
   assignedUserId: z.uuid().optional().nullable(), source: z.string().trim().min(1).max(80),
   priority: z.enum(["LOW", "NORMAL", "HIGH", "URGENT"]).default("NORMAL"), followUpAt: z.coerce.date().optional().nullable(),
+  customFields: z.record(z.string(), z.unknown()).optional(),
 });
+/** One-step enquiry capture (walk-in, phone call…): finds or creates the customer, then opens a lead. */
+const QuickLeadInput = z.object({
+  fullName: z.string().trim().min(1).max(180),
+  phone: z.string().trim().max(32).optional(),
+  email: z.email().trim().max(320).optional(),
+  city: z.string().trim().max(100).optional(),
+  source: z.string().trim().min(1).max(80),
+  pipelineId: z.uuid().optional(),
+  branchId: z.uuid().optional().nullable(),
+  assignedUserId: z.uuid().optional().nullable(),
+  priority: z.enum(["LOW", "NORMAL", "HIGH", "URGENT"]).default("NORMAL"),
+  customFields: z.record(z.string(), z.unknown()).optional(),
+}).refine((v) => Boolean(v.phone || v.email), { message: "Add a phone number or email address" });
 const TaskInput = z.object({
   title: z.string().trim().min(1).max(180), dueAt: z.coerce.date(),
   customerId: z.uuid().optional().nullable(), leadId: z.uuid().optional().nullable(),
@@ -51,9 +67,8 @@ export function normalizePhone(phone: string | null | undefined): string | null 
 }
 
 /** The lead status implied by a stage; a stage is the single source of truth for status. */
-function statusForStage(stage: { key: string; isTerminal: boolean }): LeadStatus {
-  if (!stage.isTerminal) return "OPEN";
-  return stage.key.includes("lost") ? "LOST" : "CONVERTED";
+export function statusForStage(stage: { outcome: StageOutcome }): LeadStatus {
+  return stage.outcome === "WON" ? "CONVERTED" : stage.outcome === "LOST" ? "LOST" : "OPEN";
 }
 
 type Page<T extends { id: string }> = { data: T[]; nextCursor: string | null };
@@ -140,7 +155,7 @@ export class CrmService {
         if (recent) return { accepted: true };
       }
       const [stage, branch, owner] = await Promise.all([
-        tx.leadStage.findFirst({ where: { organisationId, isTerminal: false }, orderBy: { position: "asc" } }),
+        tx.leadStage.findFirst({ where: { organisationId, outcome: "OPEN", pipeline: { isDefault: true } }, orderBy: { position: "asc" } }),
         tx.branch.findFirst({ where: { organisationId, active: true }, orderBy: { createdAt: "asc" } }),
         tx.membership.findFirst({ where: { organisationId, role: "OWNER", status: "ACTIVE" }, select: { userId: true } }),
       ]);
@@ -160,8 +175,13 @@ export class CrmService {
     });
   }
 
-  listStages(organisationId: string) {
-    return this.db.client.leadStage.findMany({ where: { organisationId }, orderBy: { position: "asc" } });
+  /** Stages of one pipeline (default pipeline if none given), in order. */
+  async listStages(organisationId: string, pipelineId?: string) {
+    if (pipelineId !== undefined && !z.uuid().safeParse(pipelineId).success) throw new BadRequestException("Invalid pipeline");
+    return this.db.client.leadStage.findMany({
+      where: { organisationId, pipeline: pipelineId ? { id: pipelineId } : { isDefault: true } },
+      orderBy: { position: "asc" },
+    });
   }
 
   listBranches(organisationId: string) {
@@ -236,8 +256,9 @@ export class CrmService {
 
   async createCustomer(ctx: Ctx, input: unknown) {
     const { organisationId } = ctx;
-    const data = parse(CustomerInput, input);
-    await Promise.all([
+    const { customFields: fieldInput, ...data } = parse(CustomerInput, input);
+    const [customFields] = await Promise.all([
+      resolveCustomFields(this.db.client, organisationId, "CUSTOMER", fieldInput, null, "create"),
       data.branchId && this.assertBranch(organisationId, data.branchId),
       data.assignedUserId && this.assertMember(organisationId, data.assignedUserId),
     ]);
@@ -246,7 +267,7 @@ export class CrmService {
     return this.db.client.$transaction(async (tx) => {
       const customer = await tx.customer.create({ data: {
         organisationId, ...data, phone, phoneNormalized: normalizePhone(phone),
-        email, emailNormalized: email,
+        email, emailNormalized: email, ...(customFields ? { customFields } : {}),
       } });
       await this.audit.record(ctx, { action: "customer.created", objectType: "Customer", objectId: customer.id }, tx);
       return customer;
@@ -263,20 +284,23 @@ export class CrmService {
   async updateCustomer(ctx: Ctx, id: string, input: unknown) {
     requireUuid(id);
     const { organisationId } = ctx;
-    const data = parse(CustomerInput.partial(), input);
-    await Promise.all([
-      this.assertCustomer(organisationId, id, NotFoundException),
+    const { customFields: fieldInput, ...data } = parse(CustomerInput.partial(), input);
+    const [existing] = await Promise.all([
+      this.db.client.customer.findFirst({ where: { organisationId, id, deletedAt: null }, select: { customFields: true } }),
       data.branchId && this.assertBranch(organisationId, data.branchId),
       data.assignedUserId && this.assertMember(organisationId, data.assignedUserId),
     ]);
+    if (!existing) throw new NotFoundException();
+    const customFields = await resolveCustomFields(this.db.client, organisationId, "CUSTOMER", fieldInput, existing.customFields, "update");
     const phone = data.phone;
     const email = data.email === undefined ? undefined : data.email?.toLowerCase() ?? null;
     return this.db.client.$transaction(async (tx) => {
       const customer = await tx.customer.update({ where: { id }, data: {
         ...data, ...(phone !== undefined ? { phoneNormalized: normalizePhone(phone) } : {}),
         ...(email !== undefined ? { emailNormalized: email } : {}), email,
+        ...(customFields ? { customFields } : {}),
       } });
-      await this.audit.record(ctx, { action: "customer.updated", objectType: "Customer", objectId: id, metadata: { fields: changedFields(data) } }, tx);
+      await this.audit.record(ctx, { action: "customer.updated", objectType: "Customer", objectId: id, metadata: { fields: [...changedFields(data), ...Object.keys(fieldInput ?? {}).map((k) => `custom.${k}`)] } }, tx);
       return customer;
     });
   }
@@ -304,11 +328,12 @@ export class CrmService {
 
   async listLeads(organisationId: string, query: Record<string, string | undefined>) {
     const filters = parse(z.object({
-      stageId: z.uuid().optional(), status: z.enum(["OPEN", "CONVERTED", "LOST"]).optional(),
-      assignedUserId: z.uuid().optional(), source: z.string().max(80).optional(), cursor: z.uuid().optional(), limit: z.coerce.number().int().min(1).max(100).default(25),
+      stageId: z.uuid().optional(), status: z.enum(["OPEN", "CONVERTED", "LOST"]).optional(), pipelineId: z.uuid().optional(),
+      assignedUserId: z.uuid().optional(), source: z.string().max(80).optional(), cursor: z.uuid().optional(), limit: z.coerce.number().int().min(1).max(200).default(25),
     }), query);
     const rows = await this.db.client.lead.findMany({
       where: { organisationId, deletedAt: null,
+        ...(filters.pipelineId ? { stage: { pipelineId: filters.pipelineId } } : {}),
         ...(filters.stageId ? { stageId: filters.stageId } : {}),
         ...(filters.status ? { status: filters.status } : {}),
         ...(filters.assignedUserId ? { assignedUserId: filters.assignedUserId } : {}),
@@ -324,21 +349,64 @@ export class CrmService {
     const { organisationId } = ctx;
     const data = parse(LeadInput, input);
     // Independent ownership checks run concurrently instead of one round-trip after another.
-    const [stage] = await Promise.all([
+    const { customFields: fieldInput, ...rest } = data;
+    const [stage, customFields] = await Promise.all([
       this.getStage(organisationId, data.stageId),
+      resolveCustomFields(this.db.client, organisationId, "LEAD", fieldInput, null, "create"),
       this.assertCustomer(organisationId, data.customerId, BadRequestException),
       data.branchId && this.assertBranch(organisationId, data.branchId),
       data.assignedUserId && this.assertMember(organisationId, data.assignedUserId),
     ]);
+    return this.db.client.$transaction((tx) => this.insertLead(tx, ctx, { ...rest, ...(customFields ? { customFields } : {}) }, stage));
+  }
+
+  /** Shared lead insert: derives status from the stage, writes the CREATED event and audit entry. */
+  private async insertLead(tx: Prisma.TransactionClient, ctx: Ctx, data: Omit<Prisma.LeadUncheckedCreateInput, "organisationId" | "status" | "stageId">, stage: { id: string; outcome: StageOutcome }) {
+    const { organisationId } = ctx;
     const status = statusForStage(stage);
+    const lead = await tx.lead.create({ data: {
+      ...data, organisationId, stageId: stage.id, status,
+      ...(status === "CONVERTED" ? { convertedAt: new Date() } : status === "LOST" ? { lostAt: new Date() } : {}),
+    } });
+    await tx.leadEvent.create({ data: { organisationId, leadId: lead.id, actorUserId: ctx.userId, eventType: "CREATED", toValue: stage.id } });
+    await this.audit.record(ctx, { action: "lead.created", objectType: "Lead", objectId: lead.id, metadata: { source: data.source } }, tx);
+    return lead;
+  }
+
+  /**
+   * Walk-in / phone-call capture in one step. Reuses an existing customer with the same
+   * phone or email (so repeat callers do not create duplicates), then opens a lead in the
+   * first open stage of the chosen (or default) pipeline.
+   */
+  async quickLead(ctx: Ctx, input: unknown) {
+    const { organisationId } = ctx;
+    const { customFields: fieldInput, pipelineId, ...data } = parse(QuickLeadInput, input);
+    const phoneNormalized = normalizePhone(data.phone);
+    const email = data.email?.toLowerCase() ?? null;
+    const [stage, customFields] = await Promise.all([
+      this.db.client.leadStage.findFirst({ where: { organisationId, outcome: "OPEN", pipeline: pipelineId ? { id: pipelineId, archivedAt: null } : { isDefault: true } }, orderBy: { position: "asc" } }),
+      resolveCustomFields(this.db.client, organisationId, "LEAD", fieldInput, null, "create"),
+      data.branchId && this.assertBranch(organisationId, data.branchId),
+      data.assignedUserId && this.assertMember(organisationId, data.assignedUserId),
+    ]);
+    if (!stage) throw new BadRequestException("That pipeline has no open stage");
     return this.db.client.$transaction(async (tx) => {
-      const lead = await tx.lead.create({ data: {
-        organisationId, ...data, status,
-        ...(status === "CONVERTED" ? { convertedAt: new Date() } : status === "LOST" ? { lostAt: new Date() } : {}),
-      } });
-      await tx.leadEvent.create({ data: { organisationId, leadId: lead.id, actorUserId: ctx.userId, eventType: "CREATED", toValue: data.stageId } });
-      await this.audit.record(ctx, { action: "lead.created", objectType: "Lead", objectId: lead.id, metadata: { source: data.source } }, tx);
-      return lead;
+      let customer = await tx.customer.findFirst({ where: { organisationId, deletedAt: null, OR: [
+        ...(phoneNormalized ? [{ phoneNormalized }] : []), ...(email ? [{ emailNormalized: email }] : []),
+      ] } });
+      const existingCustomer = Boolean(customer);
+      if (!customer) {
+        customer = await tx.customer.create({ data: {
+          organisationId, fullName: data.fullName, phone: data.phone ?? null, phoneNormalized, email, emailNormalized: email,
+          city: data.city ?? null, source: data.source, branchId: data.branchId ?? null, assignedUserId: data.assignedUserId ?? null,
+        } });
+        await this.audit.record(ctx, { action: "customer.created", objectType: "Customer", objectId: customer.id, metadata: { via: "quick_lead" } }, tx);
+      }
+      const lead = await this.insertLead(tx, ctx, {
+        customerId: customer.id, source: data.source, priority: data.priority,
+        branchId: data.branchId ?? null, assignedUserId: data.assignedUserId ?? null, ...(customFields ? { customFields } : {}),
+      }, stage);
+      return { lead, customer, existingCustomer };
     });
   }
 
@@ -349,18 +417,21 @@ export class CrmService {
       stageId: z.uuid().optional(), assignedUserId: z.uuid().nullable().optional(),
       priority: z.enum(["LOW", "NORMAL", "HIGH", "URGENT"]).optional(), followUpAt: z.coerce.date().nullable().optional(),
       status: z.enum(["OPEN", "CONVERTED", "LOST"]).optional(), lostReason: z.string().max(240).optional(),
+      customFields: z.record(z.string(), z.unknown()).optional(),
     });
-    const { status: requestedStatus, ...data } = parse(schema, input);
+    const { status: requestedStatus, customFields: fieldInput, ...data } = parse(schema, input);
     const [current] = await Promise.all([
       this.db.client.lead.findFirst({ where: { organisationId, id, deletedAt: null }, include: { stage: true } }),
       data.assignedUserId && this.assertMember(organisationId, data.assignedUserId),
     ]);
     if (!current) throw new NotFoundException();
+    const customFields = await resolveCustomFields(this.db.client, organisationId, "LEAD", fieldInput, current.customFields, "update");
 
-    // Stage and status must agree: resolve whichever one was sent into the other.
+    // Stage and status must agree: resolve whichever one was sent into the other
+    // (a status-only change moves the lead within its current pipeline).
     let stage = current.stage;
     if (data.stageId) stage = await this.getStage(organisationId, data.stageId);
-    else if (requestedStatus && requestedStatus !== statusForStage(stage)) stage = await this.stageForStatus(organisationId, requestedStatus);
+    else if (requestedStatus && requestedStatus !== statusForStage(stage)) stage = await this.stageForStatus(organisationId, current.stage.pipelineId, requestedStatus);
     const status = statusForStage(stage);
     if (requestedStatus && requestedStatus !== status) throw new BadRequestException(`Stage "${stage.name}" does not match status ${requestedStatus}`);
     if (data.lostReason !== undefined && status !== "LOST") throw new BadRequestException("A lost reason can only be set on a lost lead");
@@ -368,7 +439,7 @@ export class CrmService {
     const now = new Date();
     return this.db.client.$transaction(async (tx) => {
       const updated = await tx.lead.update({ where: { id }, data: {
-        ...data, stageId: stage.id, status,
+        ...data, stageId: stage.id, status, ...(customFields ? { customFields } : {}),
         ...(status !== current.status ? {
           convertedAt: status === "CONVERTED" ? now : null,
           lostAt: status === "LOST" ? now : null,
@@ -464,9 +535,9 @@ export class CrmService {
     if (!stage) throw new BadRequestException("Stage not found in this organisation");
     return stage;
   }
-  /** OPEN → first non-terminal stage; CONVERTED/LOST → first terminal stage implying that status. */
-  private async stageForStatus(organisationId: string, status: LeadStatus) {
-    const stages = await this.db.client.leadStage.findMany({ where: { organisationId }, orderBy: { position: "asc" } });
+  /** OPEN → first open stage; CONVERTED/LOST → first WON/LOST stage, within the given pipeline. */
+  private async stageForStatus(organisationId: string, pipelineId: string, status: LeadStatus) {
+    const stages = await this.db.client.leadStage.findMany({ where: { organisationId, pipelineId }, orderBy: { position: "asc" } });
     const stage = stages.find((candidate) => statusForStage(candidate) === status);
     if (!stage) throw new BadRequestException(`No stage is configured for status ${status}`);
     return stage;

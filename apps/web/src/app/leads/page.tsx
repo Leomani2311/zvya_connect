@@ -1,62 +1,167 @@
 "use client";
 
-import { FormEvent, useCallback, useEffect, useState } from "react";
-import { Plus, Target } from "lucide-react";
+import { DragEvent, FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import { Columns3, List, PhoneCall, Plus, Target } from "lucide-react";
 import { AppShell } from "@/components/app-shell";
+import { CustomFieldInputs, type FieldDef, type FieldValues } from "@/components/custom-fields";
 import { api } from "@/lib/api";
 import { useOrganisationId } from "@/lib/use-organisation";
 
-type Stage = { id: string; name: string; position: number };
+type Stage = { id: string; name: string; position: number; outcome: "OPEN" | "WON" | "LOST"; leadCount?: number };
+type Pipeline = { id: string; name: string; isDefault: boolean; stages: Stage[] };
 type Customer = { id: string; fullName: string; phone: string | null };
 type Lead = { id: string; status: string; priority: string; source: string; createdAt: string; customer: Customer; stage: Stage; assignedUser: { fullName: string } | null };
 type Page<T> = { data: T[]; nextCursor: string | null };
+type Source = { id: string; name: string };
+type Member = { user: { id: string; fullName: string } };
+
+const OUTCOME_COLOR = { OPEN: "", WON: "green", LOST: "amber" } as const;
+const emptyQuick = { fullName: "", phone: "", email: "", source: "Walk-in", priority: "NORMAL", assignedUserId: "" };
 
 export default function LeadsPage() {
   const orgId = useOrganisationId();
+  const [pipelines, setPipelines] = useState<Pipeline[]>([]);
+  const [pipelineId, setPipelineId] = useState("");
   const [leads, setLeads] = useState<Lead[]>([]);
-  const [stages, setStages] = useState<Stage[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
-  const [showForm, setShowForm] = useState(false);
+  const [sources, setSources] = useState<Source[]>([]);
+  const [members, setMembers] = useState<Member[]>([]);
+  const [fieldDefs, setFieldDefs] = useState<FieldDef[]>([]);
+  const [view, setView] = useState<"board" | "list">("board");
+  const [panel, setPanel] = useState<"" | "quick" | "existing">("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [quick, setQuick] = useState(emptyQuick);
+  const [quickFields, setQuickFields] = useState<FieldValues>({});
   const [form, setForm] = useState({ customerId: "", stageId: "", source: "Manual entry", priority: "NORMAL" });
-  const load = useCallback(async () => {
+  const [formFields, setFormFields] = useState<FieldValues>({});
+  const [dragId, setDragId] = useState("");
+
+  useEffect(() => { try { const v = localStorage.getItem("zyva_leads_view"); if (v === "list" || v === "board") setView(v); } catch {} }, []);
+  const pipeline = pipelines.find((p) => p.id === pipelineId) ?? pipelines[0];
+  const stages = useMemo(() => pipeline?.stages ?? [], [pipeline]);
+
+  const loadSetup = useCallback(async () => {
     if (!orgId) return;
     try {
-      const [leadPage, stageList, customerPage] = await Promise.all([
-        api<Page<Lead>>(`/organisations/${orgId}/leads?limit=100`),
-        api<Stage[]>(`/organisations/${orgId}/stages`),
+      const [p, s, m, f, c] = await Promise.all([
+        api<Pipeline[]>(`/organisations/${orgId}/pipelines`), api<Source[]>(`/organisations/${orgId}/lead-sources`),
+        api<Member[]>(`/organisations/${orgId}/members`), api<FieldDef[]>(`/organisations/${orgId}/custom-fields?entity=LEAD`),
         api<Page<Customer>>(`/organisations/${orgId}/customers?limit=100`),
       ]);
-      setLeads(leadPage.data); setStages(stageList); setCustomers(customerPage.data);
-      setForm((previous) => ({ ...previous, stageId: previous.stageId || stageList[0]?.id || "", customerId: previous.customerId || customerPage.data[0]?.id || "" }));
-    } catch (e) { setError(e instanceof Error ? e.message : "Unable to load leads"); }
+      setPipelines(p); setSources(s); setMembers(m); setFieldDefs(f); setCustomers(c.data);
+      setPipelineId((prev) => prev && p.some((x) => x.id === prev) ? prev : (p.find((x) => x.isDefault) ?? p[0])?.id ?? "");
+    } catch (e) { setError(e instanceof Error ? e.message : "Unable to load"); }
   }, [orgId]);
-  useEffect(() => { void load(); }, [load]);
-  async function create(event: FormEvent<HTMLFormElement>) {
+  useEffect(() => { void loadSetup(); }, [loadSetup]);
+
+  const loadLeads = useCallback(async () => {
+    if (!orgId || !pipeline) return;
+    try { setLeads((await api<Page<Lead>>(`/organisations/${orgId}/leads?limit=200&pipelineId=${pipeline.id}`)).data); }
+    catch (e) { setError(e instanceof Error ? e.message : "Unable to load leads"); }
+  }, [orgId, pipeline]);
+  useEffect(() => { void loadLeads(); }, [loadLeads]);
+  useEffect(() => { setForm((f) => ({ ...f, stageId: stages.find((s) => s.outcome === "OPEN")?.id ?? "", customerId: f.customerId || customers[0]?.id || "" })); }, [stages, customers]);
+
+  // Group leads by stage once per render: O(leads) with a Map, instead of filtering per column.
+  const byStage = useMemo(() => {
+    const map = new Map<string, Lead[]>(stages.map((s) => [s.id, []]));
+    for (const lead of leads) map.get(lead.stage.id)?.push(lead);
+    return map;
+  }, [leads, stages]);
+
+  async function move(leadId: string, stageId: string) {
+    setError("");
+    const before = leads;
+    const target = stages.find((s) => s.id === stageId);
+    if (target) setLeads((all) => all.map((l) => l.id === leadId ? { ...l, stage: target } : l)); // optimistic
+    try { await api(`/organisations/${orgId}/leads/${leadId}`, { method: "PATCH", body: JSON.stringify({ stageId }) }); await loadLeads(); }
+    catch (e) { setLeads(before); setError(e instanceof Error ? e.message : "Unable to move lead"); }
+  }
+
+  async function submitQuick(event: FormEvent) {
+    event.preventDefault(); setBusy(true); setError(""); setNotice("");
+    try {
+      const result = await api<{ existingCustomer: boolean; customer: Customer }>(`/organisations/${orgId}/leads/quick`, { method: "POST", body: JSON.stringify({
+        ...quick, phone: quick.phone || undefined, email: quick.email || undefined, assignedUserId: quick.assignedUserId || undefined,
+        pipelineId: pipeline?.id, customFields: quickFields,
+      }) });
+      setNotice(result.existingCustomer ? `${result.customer.fullName} was already a customer — new lead added to their record.` : `Lead created for ${result.customer.fullName}.`);
+      setQuick(emptyQuick); setQuickFields({}); setPanel(""); await Promise.all([loadLeads(), loadSetup()]);
+    } catch (e) { setError(e instanceof Error ? e.message : "Unable to save"); }
+    finally { setBusy(false); }
+  }
+
+  async function submitExisting(event: FormEvent) {
     event.preventDefault(); setBusy(true); setError("");
-    try { await api(`/organisations/${orgId}/leads`, { method: "POST", body: JSON.stringify(form) }); setShowForm(false); await load(); }
+    try { await api(`/organisations/${orgId}/leads`, { method: "POST", body: JSON.stringify({ ...form, customFields: formFields }) }); setPanel(""); setFormFields({}); await loadLeads(); }
     catch (e) { setError(e instanceof Error ? e.message : "Unable to create lead"); }
     finally { setBusy(false); }
   }
-  async function move(leadId: string, stageId: string) {
-    setError("");
-    try { await api(`/organisations/${orgId}/leads/${leadId}`, { method: "PATCH", body: JSON.stringify({ stageId }) }); await load(); }
-    catch (e) { setError(e instanceof Error ? e.message : "Unable to update lead"); }
-  }
+
+  const onDrop = (stageId: string) => (e: DragEvent) => { e.preventDefault(); const id = dragId || e.dataTransfer.getData("text/plain"); setDragId(""); const lead = leads.find((l) => l.id === id); if (lead && lead.stage.id !== stageId) void move(id, stageId); };
+  const setViewSaved = (v: "board" | "list") => { setView(v); try { localStorage.setItem("zyva_leads_view", v); } catch {} };
 
   return <AppShell section="Leads">
-    <div className="page-head"><div><div className="eyebrow">Enquiry pipeline</div><h1>Leads</h1><p className="subhead">Track each enquiry from first contact through follow-up and outcome.</p></div><button className="button" onClick={() => setShowForm((value) => !value)}><Plus size={15} /> Add lead</button></div>
+    <div className="page-head"><div><div className="eyebrow">Enquiry pipeline</div><h1>Leads</h1><p className="subhead">Track each enquiry from first contact to outcome. Drag a card to move it to another stage.</p></div>
+      <div className="form-actions" style={{ flexWrap: "wrap", justifyContent: "flex-end" }}>
+        <button className="button" onClick={() => setPanel(panel === "quick" ? "" : "quick")}><PhoneCall size={15} /> New enquiry</button>
+        <button className="button secondary" onClick={() => setPanel(panel === "existing" ? "" : "existing")}><Plus size={15} /> Lead for existing customer</button>
+      </div></div>
     {error && <div className="error-box" role="alert" style={{ marginBottom: 14 }}>{error}</div>}
-    {showForm && <div className="panel" style={{ marginBottom: 16 }}><div className="panel-title" style={{ marginBottom: 15 }}>New lead</div>{customers.length ? <form className="form-grid" onSubmit={create}>
-      <div className="field"><label htmlFor="lead-customer">Customer</label><select id="lead-customer" className="select-control" value={form.customerId} onChange={(e) => setForm({ ...form, customerId: e.target.value })}>{customers.map((item) => <option key={item.id} value={item.id}>{item.fullName}{item.phone ? ` · ${item.phone}` : ""}</option>)}</select></div>
-      <div className="field"><label htmlFor="lead-stage">Pipeline stage</label><select id="lead-stage" className="select-control" value={form.stageId} onChange={(e) => setForm({ ...form, stageId: e.target.value })}>{stages.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></div>
-      <div className="field"><label htmlFor="lead-source">Source</label><select id="lead-source" className="select-control" value={form.source} onChange={(e) => setForm({ ...form, source: e.target.value })}>{["Manual entry", "WhatsApp", "Instagram", "Facebook Lead Ads", "Website", "Google Ads", "Referral", "API integration"].map((item) => <option key={item}>{item}</option>)}</select></div>
-      <div className="field"><label htmlFor="lead-priority">Priority</label><select id="lead-priority" className="select-control" value={form.priority} onChange={(e) => setForm({ ...form, priority: e.target.value })}>{["LOW", "NORMAL", "HIGH", "URGENT"].map((item) => <option key={item} value={item}>{item[0] + item.slice(1).toLowerCase()}</option>)}</select></div>
-      <div className="form-actions"><button className="button" disabled={busy}>{busy ? "Saving…" : "Create lead"}</button><button type="button" className="button secondary" onClick={() => setShowForm(false)}>Cancel</button></div>
-    </form> : <div className="empty"><strong>Add a customer first</strong><p>Every lead is linked to a customer contact. Add one in Customers, then return here.</p></div>}</div>}
-    <div className="panel"><div className="panel-heading"><div><div className="panel-title">Pipeline</div><div className="panel-description">Move a lead to update its current stage.</div></div><span className="badge">{leads.length} leads</span></div>
-      {leads.length ? <div className="table-wrap"><table><thead><tr><th>Customer</th><th>Source</th><th>Stage</th><th>Priority</th><th>Owner</th><th>Created</th></tr></thead><tbody>{leads.map((lead) => <tr key={lead.id}><td><div className="person-cell"><span className="person-dot"><Target size={13} /></span><span><span className="person-name">{lead.customer.fullName}</span><span className="person-meta" style={{ display: "block" }}>{lead.customer.phone || "—"}</span></span></div></td><td>{lead.source}</td><td><select aria-label={`Stage for ${lead.customer.fullName}`} className="select-control" value={lead.stage.id} onChange={(e) => void move(lead.id, e.target.value)}>{stages.map((stage) => <option key={stage.id} value={stage.id}>{stage.name}</option>)}</select></td><td><span className={`badge ${lead.priority === "URGENT" || lead.priority === "HIGH" ? "amber" : ""}`}>{lead.priority.toLowerCase()}</span></td><td>{lead.assignedUser?.fullName || "Unassigned"}</td><td>{new Date(lead.createdAt).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}</td></tr>)}</tbody></table></div> : <div className="empty"><div className="empty-icon"><Target size={17} /></div><strong>Your pipeline is ready</strong><p>Create a lead for an enquiry and assign a stage to keep its next step visible.</p><button className="button secondary" onClick={() => setShowForm(true)}>Add your first lead</button></div>}
+    {notice && <div className="form-message success" role="status">{notice}</div>}
+
+    {panel === "quick" && <div className="panel" style={{ marginBottom: 16 }}><div className="panel-title" style={{ marginBottom: 4 }}>New enquiry</div><p className="muted" style={{ marginTop: 0 }}>For walk-ins, phone calls and messages. If the phone or email matches an existing customer, the lead is added to that customer.</p>
+      <form className="form-grid" onSubmit={submitQuick}>
+        <div className="field"><label htmlFor="q-name">Name *</label><input id="q-name" required value={quick.fullName} onChange={(e) => setQuick({ ...quick, fullName: e.target.value })} /></div>
+        <div className="field"><label htmlFor="q-phone">Phone</label><input id="q-phone" type="tel" value={quick.phone} onChange={(e) => setQuick({ ...quick, phone: e.target.value })} /></div>
+        <div className="field"><label htmlFor="q-email">Email</label><input id="q-email" type="email" value={quick.email} onChange={(e) => setQuick({ ...quick, email: e.target.value })} /></div>
+        <div className="field"><label htmlFor="q-source">Source</label><select id="q-source" className="select-control" value={quick.source} onChange={(e) => setQuick({ ...quick, source: e.target.value })}>{sources.map((s) => <option key={s.id}>{s.name}</option>)}</select></div>
+        <div className="field"><label htmlFor="q-owner">Owner</label><select id="q-owner" className="select-control" value={quick.assignedUserId} onChange={(e) => setQuick({ ...quick, assignedUserId: e.target.value })}><option value="">Unassigned</option>{members.map((m) => <option key={m.user.id} value={m.user.id}>{m.user.fullName}</option>)}</select></div>
+        <div className="field"><label htmlFor="q-priority">Priority</label><select id="q-priority" className="select-control" value={quick.priority} onChange={(e) => setQuick({ ...quick, priority: e.target.value })}>{["LOW", "NORMAL", "HIGH", "URGENT"].map((p) => <option key={p} value={p}>{p[0] + p.slice(1).toLowerCase()}</option>)}</select></div>
+        <CustomFieldInputs defs={fieldDefs} values={quickFields} onChange={setQuickFields} />
+        <div className="form-actions"><button className="button" disabled={busy}>{busy ? "Saving…" : `Add to ${pipeline?.name ?? "pipeline"}`}</button><button type="button" className="button secondary" onClick={() => setPanel("")}>Cancel</button></div>
+        <p className="form-hint">Do not record symptoms, diagnoses or treatment details.</p>
+      </form></div>}
+
+    {panel === "existing" && <div className="panel" style={{ marginBottom: 16 }}><div className="panel-title" style={{ marginBottom: 15 }}>New lead for an existing customer</div>{customers.length ? <form className="form-grid" onSubmit={submitExisting}>
+      <div className="field"><label htmlFor="lead-customer">Customer</label><select id="lead-customer" className="select-control" value={form.customerId} onChange={(e) => setForm({ ...form, customerId: e.target.value })}>{customers.map((c) => <option key={c.id} value={c.id}>{c.fullName}{c.phone ? ` · ${c.phone}` : ""}</option>)}</select></div>
+      <div className="field"><label htmlFor="lead-stage">Stage</label><select id="lead-stage" className="select-control" value={form.stageId} onChange={(e) => setForm({ ...form, stageId: e.target.value })}>{stages.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></div>
+      <div className="field"><label htmlFor="lead-source">Source</label><select id="lead-source" className="select-control" value={form.source} onChange={(e) => setForm({ ...form, source: e.target.value })}>{sources.map((s) => <option key={s.id}>{s.name}</option>)}</select></div>
+      <div className="field"><label htmlFor="lead-priority">Priority</label><select id="lead-priority" className="select-control" value={form.priority} onChange={(e) => setForm({ ...form, priority: e.target.value })}>{["LOW", "NORMAL", "HIGH", "URGENT"].map((p) => <option key={p} value={p}>{p[0] + p.slice(1).toLowerCase()}</option>)}</select></div>
+      <CustomFieldInputs defs={fieldDefs} values={formFields} onChange={setFormFields} />
+      <div className="form-actions"><button className="button" disabled={busy}>{busy ? "Saving…" : "Create lead"}</button><button type="button" className="button secondary" onClick={() => setPanel("")}>Cancel</button></div>
+    </form> : <div className="empty"><strong>Add a customer first</strong><p>Or use “New enquiry”, which creates the customer for you.</p></div>}</div>}
+
+    <div className="panel">
+      <div className="panel-heading" style={{ flexWrap: "wrap", gap: 10 }}>
+        <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+          <select aria-label="Pipeline" className="select-control" value={pipeline?.id ?? ""} onChange={(e) => setPipelineId(e.target.value)}>{pipelines.map((p) => <option key={p.id} value={p.id}>{p.name}{p.isDefault ? " (default)" : ""}</option>)}</select>
+          <span className="badge">{leads.length} leads</span>
+          <Link href="/settings/pipelines" className="customer-link" style={{ fontSize: 11 }}>Edit stages</Link>
+        </div>
+        <div className="form-actions" style={{ margin: 0 }}>
+          <button className={`button secondary`} aria-pressed={view === "board"} style={view === "board" ? { borderColor: "#87cefa", background: "#f0f9ff" } : undefined} onClick={() => setViewSaved("board")}><Columns3 size={14} /> Board</button>
+          <button className={`button secondary`} aria-pressed={view === "list"} style={view === "list" ? { borderColor: "#87cefa", background: "#f0f9ff" } : undefined} onClick={() => setViewSaved("list")}><List size={14} /> List</button>
+        </div>
+      </div>
+      {view === "board" ? <div className="kanban">{stages.map((stage) => {
+        const items = byStage.get(stage.id) ?? [];
+        return <section key={stage.id} className="kanban-col" onDragOver={(e) => e.preventDefault()} onDrop={onDrop(stage.id)} aria-label={stage.name}>
+          <div className="kanban-head"><span>{stage.name}</span><span className={`badge ${OUTCOME_COLOR[stage.outcome]}`}>{items.length}</span></div>
+          {items.map((lead) => <article key={lead.id} className={`kanban-card ${dragId === lead.id ? "dragging" : ""}`} draggable onDragStart={(e) => { setDragId(lead.id); e.dataTransfer.setData("text/plain", lead.id); }} onDragEnd={() => setDragId("")}>
+            <div className="person-name">{lead.customer.fullName}</div>
+            <div className="person-meta">{lead.source} · {new Date(lead.createdAt).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}</div>
+            <div className="kanban-meta"><span className={`badge ${lead.priority === "URGENT" || lead.priority === "HIGH" ? "amber" : ""}`}>{lead.priority.toLowerCase()}</span><span className="person-meta">{lead.assignedUser?.fullName ?? "Unassigned"}</span></div>
+            <select aria-label={`Move ${lead.customer.fullName}`} className="select-control kanban-move" value={lead.stage.id} onChange={(e) => void move(lead.id, e.target.value)}>{stages.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select>
+          </article>)}
+          {!items.length && <div className="kanban-empty">Drop leads here</div>}
+        </section>;
+      })}</div>
+      : leads.length ? <div className="table-wrap"><table><thead><tr><th>Customer</th><th>Source</th><th>Stage</th><th>Priority</th><th>Owner</th><th>Created</th></tr></thead><tbody>{leads.map((lead) => <tr key={lead.id}><td><div className="person-cell"><span className="person-dot"><Target size={13} /></span><span><span className="person-name">{lead.customer.fullName}</span><span className="person-meta" style={{ display: "block" }}>{lead.customer.phone || "—"}</span></span></div></td><td>{lead.source}</td><td><select aria-label={`Stage for ${lead.customer.fullName}`} className="select-control" value={lead.stage.id} onChange={(e) => void move(lead.id, e.target.value)}>{stages.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></td><td><span className={`badge ${lead.priority === "URGENT" || lead.priority === "HIGH" ? "amber" : ""}`}>{lead.priority.toLowerCase()}</span></td><td>{lead.assignedUser?.fullName || "Unassigned"}</td><td>{new Date(lead.createdAt).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}</td></tr>)}</tbody></table></div>
+      : <div className="empty"><div className="empty-icon"><Target size={17} /></div><strong>No leads in this pipeline yet</strong><p>Use “New enquiry” to log a walk-in, call or message.</p></div>}
     </div>
   </AppShell>;
 }

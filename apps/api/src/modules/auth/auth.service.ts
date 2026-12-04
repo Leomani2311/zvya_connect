@@ -4,6 +4,7 @@ import { z } from "zod";
 import QRCode from "qrcode";
 import { AuditService } from "../core/audit.service.js";
 import { DatabaseService } from "../core/database.service.js";
+import { createOrganisationDefaults } from "../core/defaults.js";
 import { hashToken, newToken } from "../core/tokens.js";
 import { decryptSecret, encryptSecret, newRecoveryCodes, newTotpSecret, otpauthUrl, verifyTotp } from "../core/totp.js";
 import { parse } from "../core/validation.js";
@@ -42,9 +43,7 @@ export class AuthService {
       const organisation = await tx.organisation.create({ data: { name: data.organisationName } });
       await tx.membership.create({ data: { organisationId: organisation.id, userId: createdUser.id, role: "OWNER", status: "ACTIVE" } });
       await tx.branch.create({ data: { organisationId: organisation.id, name: "Main branch" } });
-      await tx.leadStage.createMany({ data: ["New Lead", "Contacted", "Interested", "Follow-up", "Converted", "Lost"].map((stage, position) => ({
-        organisationId: organisation.id, key: stage.toLowerCase().replaceAll(" ", "_"), name: stage, position, isTerminal: stage === "Converted" || stage === "Lost",
-      })) });
+      await createOrganisationDefaults(tx, organisation.id);
       return createdUser;
     });
     if (!developmentBypass) await this.email.sendVerification(user.email, rawToken);
