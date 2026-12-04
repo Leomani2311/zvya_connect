@@ -1,3 +1,4 @@
+import { createParamDecorator, ExecutionContext } from "@nestjs/common";
 import type { Request } from "express";
 
 export type AuthenticatedRequest = Request & {
@@ -5,3 +6,11 @@ export type AuthenticatedRequest = Request & {
   organisationId?: string;
   membershipRole?: string;
 };
+
+/** The tenant and acting user for an organisation-scoped request (set by SessionGuard + TenantGuard). */
+export type Ctx = { organisationId: string; userId: string | null; role?: string };
+
+export const RequestCtx = createParamDecorator((_data: unknown, context: ExecutionContext): Ctx => {
+  const request = context.switchToHttp().getRequest<AuthenticatedRequest>();
+  return { organisationId: request.organisationId!, userId: request.userId ?? null, role: request.membershipRole };
+});

@@ -118,10 +118,17 @@ model User {
   passwordHash   String       @db.VarChar(255)
   emailVerifiedAt DateTime?
   disabledAt     DateTime?
+  /// AES-256-GCM encrypted TOTP secret. Set during setup; active only once mfaEnabledAt is set.
+  mfaSecretEnc   String?      @db.VarChar(512)
+  mfaEnabledAt   DateTime?
+  /// Last accepted TOTP time step, so a code cannot be replayed.
+  mfaLastStep    Int?
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
   memberships    Membership[]
   sessions       Session[]
+  mfaRecoveryCodes MfaRecoveryCode[]
+  mfaChallenges  MfaChallenge[]
   verificationTokens VerificationToken[]
   passwordResetTokens PasswordResetToken[]
   assignedCustomers Customer[] @relation("CustomerAssignee")
@@ -177,6 +184,29 @@ model PasswordResetToken {
   consumedAt DateTime?
   createdAt DateTime @default(now())
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([userId, expiresAt])
+}
+
+model MfaRecoveryCode {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @db.Uuid
+  codeHash  String    @unique @db.VarChar(128)
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([userId])
+}
+
+/// Short-lived second step of a login for users with MFA enabled.
+model MfaChallenge {
+  id         String    @id @default(uuid()) @db.Uuid
+  userId     String    @db.Uuid
+  tokenHash  String    @unique @db.VarChar(128)
+  attempts   Int       @default(0)
+  expiresAt  DateTime
+  consumedAt DateTime?
+  createdAt  DateTime  @default(now())
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   @@index([userId, expiresAt])
 }
 

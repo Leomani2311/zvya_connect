@@ -7,6 +7,7 @@ import { ArrowRight, HeartPulse } from "lucide-react";
 import { api } from "@/lib/api";
 
 type LoginResponse = { user: { id: string; fullName: string }; organisations: Array<{ organisation: { id: string; name: string } }> };
+type MfaChallenge = { mfaRequired: true; mfaToken: string };
 
 export default function LoginPage() {
   const router = useRouter();
@@ -17,21 +18,39 @@ export default function LoginPage() {
   const [notice, setNotice] = useState("");
   const [resendState, setResendState] = useState("");
   const [resending, setResending] = useState(false);
+  const [mfaToken, setMfaToken] = useState("");
+  const [code, setCode] = useState("");
   useEffect(() => {
     const query = new URLSearchParams(window.location.search);
     if (query.get("created") === "1") setNotice(query.get("verified") === "1" ? "Workspace created. Email verification is bypassed for local development." : "Workspace created. Check your inbox to verify your email before signing in.");
   }, []);
 
+  function finish(result: LoginResponse) {
+    const organisationId = result.organisations[0]?.organisation.id;
+    if (!organisationId) throw new Error("Your account has no active organisation. Contact your organisation owner.");
+    localStorage.setItem("zyva_organisation", organisationId);
+    localStorage.setItem("zyva_user_name", result.user.fullName);
+    router.push("/dashboard");
+  }
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); setError(""); setBusy(true);
     try {
-      const result = await api<LoginResponse>("/auth/login", { method: "POST", body: JSON.stringify({ email, password }) });
-      const organisationId = result.organisations[0]?.organisation.id;
-      if (!organisationId) throw new Error("Your account has no active organisation. Contact your organisation owner.");
-      localStorage.setItem("zyva_organisation", organisationId);
-      localStorage.setItem("zyva_user_name", result.user.fullName);
-      router.push("/dashboard");
+      const result = await api<LoginResponse | MfaChallenge>("/auth/login", { method: "POST", body: JSON.stringify({ email, password }) });
+      if ("mfaRequired" in result) { setMfaToken(result.mfaToken); setPassword(""); return; }
+      finish(result);
     } catch (e) { setError(e instanceof Error ? e.message : "Unable to sign in"); }
+    finally { setBusy(false); }
+  }
+
+  async function submitCode(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault(); setError(""); setBusy(true);
+    try { finish(await api<LoginResponse>("/auth/mfa/verify", { method: "POST", body: JSON.stringify({ mfaToken, code: code.trim() }) })); }
+    catch (e) {
+      const message = e instanceof Error ? e.message : "Unable to verify";
+      setError(message); setCode("");
+      if (/sign in again/i.test(message)) setMfaToken("");
+    }
     finally { setBusy(false); }
   }
 
@@ -49,6 +68,15 @@ export default function LoginPage() {
       <div style={{ color: "#0369a1", fontSize: 11 }}>A ZyvaCare product · Built for healthcare teams</div>
     </aside>
     <section className="login-main"><div className="login-card">
+      {mfaToken ? <>
+        <div className="eyebrow">Two-step verification</div><h2>Enter your code</h2><p>Open your authenticator app and enter the 6-digit code for Zyva Connect. Lost your phone? Enter one of your recovery codes instead.</p>
+        <form onSubmit={submitCode}>
+          <div className="field"><label htmlFor="mfa-code">Code</label><input id="mfa-code" autoFocus autoComplete="one-time-code" inputMode="text" required maxLength={20} value={code} onChange={(e) => setCode(e.target.value)} placeholder="123456 or abcd-efgh" /></div>
+          {error && <div className="form-message" role="alert">{error}</div>}
+          <button className="button wide" disabled={busy}>{busy ? "Checking…" : <>Verify and sign in <ArrowRight size={15} /></>}</button>
+          <button type="button" className="demo-fill" style={{ margin: "12px auto 0" }} onClick={() => { setMfaToken(""); setCode(""); setError(""); }}>Back to sign in</button>
+        </form>
+      </> : <>
       <div className="eyebrow">Welcome back</div><h2>Sign in to your workspace</h2><p>Use your Zyva Connect team account to continue.</p>
       <form onSubmit={submit}>
         {notice && <div className="form-message success" role="status">{notice}</div>}
@@ -63,6 +91,7 @@ export default function LoginPage() {
         {resendState && <div className="form-message success" role="status">{resendState}</div>}
         <button className="button wide" disabled={busy}>{busy ? "Signing in…" : <>Sign in <ArrowRight size={15} /></>}</button>
       </form>
+      </>}
       <div className="login-foot">New to Zyva Connect? <Link href="/register" style={{ color: "#0284c7", fontWeight: 700, textDecoration: "none" }}>Create an organisation</Link><br /><br />By continuing, you agree to use this workspace for customer relationship management. Do not enter clinical records.</div>
     </div></section>
   </main>;

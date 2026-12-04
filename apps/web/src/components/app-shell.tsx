@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Building2, ChartNoAxesCombined, CheckSquare, ChevronDown, ContactRound, HeartPulse, LayoutDashboard, LogOut, Settings2, Share2, UsersRound } from "lucide-react";
+import { Building2, ChartNoAxesCombined, CheckSquare, ChevronDown, ContactRound, HeartPulse, LayoutDashboard, LogOut, ScrollText, Settings2, Share2, ShieldCheck, UsersRound } from "lucide-react";
 import { ReactNode, useEffect, useState } from "react";
 import { api } from "@/lib/api";
 
@@ -15,12 +15,14 @@ const nav = [
   { label: "Follow-ups", href: "/tasks", icon: CheckSquare },
 ];
 
+const MANAGE_PATHS = ["/team", "/branches", "/reports", "/settings", "/audit"];
+
 export function AppShell({ children, section = "Overview" }: { children: ReactNode; section?: string }) {
   const pathname = usePathname();
   const router = useRouter();
   const [me, setMe] = useState<Me | null>(null);
   const [orgId, setOrgId] = useState("");
-  const [manageOpen, setManageOpen] = useState(pathname.startsWith("/team") || pathname.startsWith("/branches") || pathname.startsWith("/reports") || pathname.startsWith("/settings"));
+  const [manageOpen, setManageOpen] = useState(MANAGE_PATHS.some((path) => pathname.startsWith(path)));
   useEffect(() => {
     const saved = localStorage.getItem("zyva_organisation") ?? "";
     setOrgId(saved);
@@ -36,7 +38,7 @@ export function AppShell({ children, section = "Overview" }: { children: ReactNo
   const currentOrganisation = me?.organisations.find((item) => item.organisation.id === orgId)?.organisation ?? me?.organisations[0]?.organisation;
   const initials = (me?.user.fullName ?? "Z").split(" ").map((part) => part[0]).slice(0, 2).join("").toUpperCase();
   useEffect(() => {
-    if (["/team", "/branches", "/reports", "/settings"].some((path) => pathname.startsWith(path))) setManageOpen(true);
+    if (MANAGE_PATHS.some((path) => pathname.startsWith(path))) setManageOpen(true);
   }, [pathname]);
 
   async function signOut() {
@@ -56,6 +58,8 @@ export function AppShell({ children, section = "Overview" }: { children: ReactNo
         <ManageLink href="/branches" active={pathname === "/branches"} icon={<Building2 size={16} />}>Branches</ManageLink>
         <ManageLink href="/settings/lead-capture" active={pathname.startsWith("/settings/lead-capture")} icon={<Share2 size={16} />}>Lead capture</ManageLink>
         <ManageLink href="/reports" active={pathname === "/reports"} icon={<ChartNoAxesCombined size={16} />}>Reports</ManageLink>
+        <ManageLink href="/audit" active={pathname === "/audit"} icon={<ScrollText size={16} />}>Audit log</ManageLink>
+        <ManageLink href="/settings/security" active={pathname === "/settings/security"} icon={<ShieldCheck size={16} />}>Security</ManageLink>
         <ManageLink href="/settings" active={pathname === "/settings"} icon={<Settings2 size={16} />}>Settings</ManageLink>
       </div>}
       <div className="sidebar-bottom"><button className="nav-item" style={{ width: "100%", border: 0, background: "transparent", cursor: "pointer" }} onClick={signOut}><LogOut size={16} /><span className="nav-label">Sign out</span></button></div>

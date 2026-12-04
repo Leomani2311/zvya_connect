@@ -5,6 +5,15 @@ import { AuthService } from "./auth.service.js";
 import { SessionGuard } from "../core/session.guard.js";
 import type { AuthenticatedRequest } from "../core/request-context.js";
 
+function withSessionCookie<T extends { token: string }>(response: Response, result: T) {
+  response.cookie("zyva_session", result.token, {
+    httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax", path: "/",
+    maxAge: 1000 * 60 * 60 * 24 * 14,
+  });
+  const { token: _token, ...publicResult } = result;
+  return publicResult;
+}
+
 @Controller("auth")
 @UseGuards(ThrottlerGuard)
 export class AuthController {
@@ -38,13 +47,33 @@ export class AuthController {
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
   async login(@Body() body: unknown, @Res({ passthrough: true }) response: Response) {
     const result = await this.auth.login(body);
-    response.cookie("zyva_session", result.token, {
-      httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax", path: "/",
-      maxAge: 1000 * 60 * 60 * 24 * 14,
-    });
-    const { token: _token, ...publicResult } = result;
-    return publicResult;
+    if ("mfaRequired" in result) return result; // no session yet; client must call /auth/mfa/verify
+    return withSessionCookie(response, result);
   }
+
+  @Post("mfa/verify")
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  async verifyMfa(@Body() body: unknown, @Res({ passthrough: true }) response: Response) {
+    return withSessionCookie(response, await this.auth.verifyMfaLogin(body));
+  }
+
+  @Post("mfa/setup")
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(SessionGuard)
+  setupMfa(@Req() request: AuthenticatedRequest) { return this.auth.setupMfa(request.userId!); }
+
+  @Post("mfa/enable")
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @UseGuards(SessionGuard)
+  enableMfa(@Req() request: AuthenticatedRequest, @Body() body: unknown) { return this.auth.enableMfa(request.userId!, body); }
+
+  @Post("mfa/disable")
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @UseGuards(SessionGuard)
+  disableMfa(@Req() request: AuthenticatedRequest, @Body() body: unknown) { return this.auth.disableMfa(request.userId!, body); }
 
   @Post("logout")
   @HttpCode(HttpStatus.NO_CONTENT)

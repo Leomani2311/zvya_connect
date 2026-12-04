@@ -1,8 +1,11 @@
 import { BadRequestException, ConflictException, Injectable, UnauthorizedException } from "@nestjs/common";
 import * as argon2 from "argon2";
 import { z } from "zod";
+import QRCode from "qrcode";
+import { AuditService } from "../core/audit.service.js";
 import { DatabaseService } from "../core/database.service.js";
 import { hashToken, newToken } from "../core/tokens.js";
+import { decryptSecret, encryptSecret, newRecoveryCodes, newTotpSecret, otpauthUrl, verifyTotp } from "../core/totp.js";
 import { parse } from "../core/validation.js";
 import { EmailService } from "./email.service.js";
 
@@ -21,7 +24,7 @@ const getDummyPasswordHash = () => (dummyPasswordHash ??= argon2.hash(newToken()
 
 @Injectable()
 export class AuthService {
-  constructor(private readonly db: DatabaseService, private readonly email: EmailService) {}
+  constructor(private readonly db: DatabaseService, private readonly email: EmailService, private readonly audit: AuditService) {}
 
   async register(input: unknown) {
     const data = parse(Register, input);
@@ -60,6 +63,44 @@ export class AuthService {
         throw new UnauthorizedException("Verify your email before signing in");
       }
     }
+    if (user.mfaEnabledAt) {
+      // Password is correct but a second factor is required: issue a 5-minute challenge, not a session.
+      const { token: mfaToken, tokenHash } = newToken();
+      await this.db.client.mfaChallenge.create({ data: { userId: user.id, tokenHash, expiresAt: new Date(Date.now() + 5 * 60 * 1000) } });
+      return { mfaRequired: true as const, mfaToken };
+    }
+    return this.startSession(user, "password");
+  }
+
+  /** Second login step: a 6-digit authenticator code or a one-time recovery code. */
+  async verifyMfaLogin(input: unknown) {
+    const data = parse(z.object({ mfaToken: z.string().min(32).max(256), code: z.string().trim().min(6).max(20) }), input);
+    const challenge = await this.db.client.mfaChallenge.findUnique({ where: { tokenHash: hashToken(data.mfaToken) }, include: { user: true } });
+    if (!challenge || challenge.consumedAt || challenge.expiresAt <= new Date() || challenge.attempts >= 5 || challenge.user.disabledAt) {
+      throw new UnauthorizedException("This sign-in attempt has expired. Sign in again.");
+    }
+    await this.db.client.mfaChallenge.update({ where: { id: challenge.id }, data: { attempts: { increment: 1 } } });
+    const method = await this.checkSecondFactor(challenge.user, data.code);
+    if (!method) throw new UnauthorizedException(challenge.attempts + 1 >= 5 ? "Too many incorrect codes. Sign in again." : "Incorrect code");
+    await this.db.client.mfaChallenge.update({ where: { id: challenge.id }, data: { consumedAt: new Date() } });
+    return this.startSession(challenge.user, method);
+  }
+
+  /** Accepts a TOTP code (marking its time step used) or an unused recovery code (marking it used). */
+  private async checkSecondFactor(user: { id: string; mfaSecretEnc: string | null; mfaLastStep: number | null }, code: string): Promise<"totp" | "recovery_code" | null> {
+    if (!user.mfaSecretEnc) return null;
+    if (/^\d{6}$/.test(code)) {
+      const step = verifyTotp(decryptSecret(user.mfaSecretEnc), code, user.mfaLastStep);
+      if (step === null) return null;
+      // Conditional update guards against two concurrent requests both accepting the same code.
+      const claimed = await this.db.client.user.updateMany({ where: { id: user.id, OR: [{ mfaLastStep: null }, { mfaLastStep: { lt: step } }] }, data: { mfaLastStep: step } });
+      return claimed.count ? "totp" : null;
+    }
+    const used = await this.db.client.mfaRecoveryCode.updateMany({ where: { userId: user.id, codeHash: hashToken(code.toLowerCase()), usedAt: null }, data: { usedAt: new Date() } });
+    return used.count ? "recovery_code" : null;
+  }
+
+  private async startSession(user: { id: string; fullName: string; email: string }, method: string) {
     const { token, tokenHash } = newToken();
     await this.db.client.$transaction([
       this.db.client.session.deleteMany({ where: { userId: user.id, expiresAt: { lte: new Date() } } }),
@@ -69,7 +110,48 @@ export class AuthService {
       where: { userId: user.id, status: "ACTIVE", organisation: { status: "ACTIVE" } },
       select: { role: true, organisation: { select: { id: true, name: true } } },
     });
+    await this.audit.recordForUser(user.id, { action: "auth.login", objectType: "User", metadata: { method } });
     return { token, user: { id: user.id, fullName: user.fullName, email: user.email }, organisations };
+  }
+
+  /** Step 1 of turning MFA on: store a new (inactive) secret and return it for the authenticator app. */
+  async setupMfa(userId: string) {
+    const user = await this.db.client.user.findUniqueOrThrow({ where: { id: userId } });
+    if (user.mfaEnabledAt) throw new BadRequestException("Two-step verification is already on");
+    const secret = newTotpSecret();
+    await this.db.client.user.update({ where: { id: userId }, data: { mfaSecretEnc: encryptSecret(secret), mfaLastStep: null } });
+    const url = otpauthUrl(secret, user.email);
+    return { secret, otpauthUrl: url, qrDataUrl: await QRCode.toDataURL(url, { margin: 1, width: 220 }) };
+  }
+
+  /** Step 2: confirm a code from the app, switch MFA on, and return recovery codes (shown once). */
+  async enableMfa(userId: string, input: unknown) {
+    const { code } = parse(z.object({ code: z.string().trim().regex(/^\d{6}$/, "Enter the 6-digit code") }), input);
+    const user = await this.db.client.user.findUniqueOrThrow({ where: { id: userId } });
+    if (user.mfaEnabledAt) throw new BadRequestException("Two-step verification is already on");
+    if (!user.mfaSecretEnc) throw new BadRequestException("Start setup first");
+    if (await this.checkSecondFactor(user, code) !== "totp") throw new BadRequestException("That code did not match. Check the time on your phone and try again.");
+    const recoveryCodes = newRecoveryCodes();
+    await this.db.client.$transaction([
+      this.db.client.mfaRecoveryCode.deleteMany({ where: { userId } }),
+      this.db.client.mfaRecoveryCode.createMany({ data: recoveryCodes.map((rc) => ({ userId, codeHash: hashToken(rc) })) }),
+      this.db.client.user.update({ where: { id: userId }, data: { mfaEnabledAt: new Date() } }),
+    ]);
+    await this.audit.recordForUser(userId, { action: "auth.mfa_enabled", objectType: "User" });
+    return { enabled: true, recoveryCodes };
+  }
+
+  async disableMfa(userId: string, input: unknown) {
+    const { code } = parse(z.object({ code: z.string().trim().min(6).max(20) }), input);
+    const user = await this.db.client.user.findUniqueOrThrow({ where: { id: userId } });
+    if (!user.mfaEnabledAt) throw new BadRequestException("Two-step verification is not on");
+    if (!await this.checkSecondFactor(user, code)) throw new BadRequestException("Incorrect code");
+    await this.db.client.$transaction([
+      this.db.client.mfaRecoveryCode.deleteMany({ where: { userId } }),
+      this.db.client.user.update({ where: { id: userId }, data: { mfaEnabledAt: null, mfaSecretEnc: null, mfaLastStep: null } }),
+    ]);
+    await this.audit.recordForUser(userId, { action: "auth.mfa_disabled", objectType: "User" });
+    return { enabled: false };
   }
 
   async logout(token?: string) {
@@ -80,10 +162,11 @@ export class AuthService {
   }
 
   async current(userId: string) {
-    const user = await this.db.client.user.findUnique({ where: { id: userId }, select: { id: true, fullName: true, email: true } });
-    if (!user) throw new UnauthorizedException();
+    const found = await this.db.client.user.findUnique({ where: { id: userId }, select: { id: true, fullName: true, email: true, mfaEnabledAt: true, _count: { select: { mfaRecoveryCodes: { where: { usedAt: null } } } } } });
+    if (!found) throw new UnauthorizedException();
+    const { mfaEnabledAt, _count, ...user } = found;
     const organisations = await this.db.client.membership.findMany({ where: { userId, status: "ACTIVE", organisation: { status: "ACTIVE" } }, select: { role: true, organisation: { select: { id: true, name: true } } } });
-    return { user, organisations };
+    return { user: { ...user, mfaEnabled: Boolean(mfaEnabledAt), recoveryCodesLeft: mfaEnabledAt ? _count.mfaRecoveryCodes : 0 }, organisations };
   }
 
   async verifyEmail(tokenInput: unknown) {

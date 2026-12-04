@@ -1,12 +1,15 @@
 import "reflect-metadata";
 import { ValidationPipe } from "@nestjs/common";
 import { NestFactory } from "@nestjs/core";
+import type { NestExpressApplication } from "@nestjs/platform-express";
 import cookieParser from "cookie-parser";
 import helmet from "helmet";
 import { AppModule } from "./modules/app.module.js";
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule, { rawBody: true });
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, { rawBody: true });
+  // CSV imports are sent as JSON text; allow up to 3 MB (the service enforces the same limit).
+  app.useBodyParser("json", { limit: "3mb" });
   if (process.env.NODE_ENV === "production") {
     app.getHttpAdapter().getInstance().set("trust proxy", 1);
   }

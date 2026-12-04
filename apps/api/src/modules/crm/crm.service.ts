@@ -1,7 +1,9 @@
 import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
 import { z } from "zod";
 import type { LeadStatus, Prisma } from "@zyva/database";
+import { AuditService, changedFields } from "../core/audit.service.js";
 import { DatabaseService } from "../core/database.service.js";
+import type { Ctx } from "../core/request-context.js";
 import { parse } from "../core/validation.js";
 
 const CustomerInput = z.object({
@@ -62,7 +64,7 @@ function toPage<T extends { id: string }>(rows: T[], limit: number): Page<T> {
 
 @Injectable()
 export class CrmService {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(private readonly db: DatabaseService, private readonly audit: AuditService) {}
 
   async listMembers(organisationId: string) {
     const memberships = await this.db.client.membership.findMany({
@@ -82,15 +84,19 @@ export class CrmService {
   }
 
   /** Caller must be OWNER/ADMIN; enforced by @RequireRoles on the route. */
-  async updateOrganisationSettings(organisationId: string, input: unknown) {
+  async updateOrganisationSettings(ctx: Ctx, input: unknown) {
     const data = parse(z.object({
       name: z.string().trim().min(2).max(180).optional(),
       timezone: z.string().trim().min(1).max(64).optional(),
       industry: z.string().trim().max(80).nullable().optional(),
       gstin: z.string().trim().max(15).nullable().optional(),
     }), input);
-    return this.db.client.organisation.update({ where: { id: organisationId }, data,
-      select: { id: true, name: true, timezone: true, industry: true, gstin: true, publicLeadKey: true },
+    return this.db.client.$transaction(async (tx) => {
+      const updated = await tx.organisation.update({ where: { id: ctx.organisationId }, data,
+        select: { id: true, name: true, timezone: true, industry: true, gstin: true, publicLeadKey: true },
+      });
+      await this.audit.record(ctx, { action: "organisation.settings_updated", objectType: "Organisation", objectId: ctx.organisationId, metadata: { fields: changedFields(data) } }, tx);
+      return updated;
     });
   }
 
@@ -149,6 +155,7 @@ export class CrmService {
         assignedUserId: owner?.userId, source: "Website", priority: "NORMAL", status: "OPEN",
       } });
       await tx.leadEvent.create({ data: { organisationId, leadId: lead.id, eventType: "CREATED", toValue: stage.id } });
+      await this.audit.record({ organisationId, userId: null }, { action: "lead.captured", objectType: "Lead", objectId: lead.id, metadata: { source: "Website", newCustomer: !customer } }, tx);
       return { accepted: true };
     });
   }
@@ -162,9 +169,13 @@ export class CrmService {
   }
 
   /** Caller must be OWNER/ADMIN; enforced by @RequireRoles on the route. */
-  async createBranch(organisationId: string, input: unknown) {
+  async createBranch(ctx: Ctx, input: unknown) {
     const data = parse(z.object({ name: z.string().trim().min(1).max(120), city: z.string().trim().max(100).optional(), timezone: z.string().trim().max(64).optional() }), input);
-    return this.db.client.branch.create({ data: { organisationId, ...data } });
+    return this.db.client.$transaction(async (tx) => {
+      const branch = await tx.branch.create({ data: { organisationId: ctx.organisationId, ...data } });
+      await this.audit.record(ctx, { action: "branch.created", objectType: "Branch", objectId: branch.id }, tx);
+      return branch;
+    });
   }
 
   async listConsents(organisationId: string, customerId: string) {
@@ -173,15 +184,20 @@ export class CrmService {
     return this.db.client.consentRecord.findMany({ where: { organisationId, customerId }, orderBy: { occurredAt: "desc" } });
   }
 
-  async recordConsent(organisationId: string, customerId: string, input: unknown) {
+  async recordConsent(ctx: Ctx, customerId: string, input: unknown) {
     requireUuid(customerId);
+    const { organisationId } = ctx;
     const data = parse(z.object({
       channel: z.enum(["WHATSAPP", "EMAIL", "SMS", "PHONE"]), purpose: z.string().trim().min(1).max(120),
       action: z.enum(["GRANTED", "WITHDRAWN"]), source: z.string().trim().min(1).max(120),
       evidenceRef: z.string().max(500).optional(), policyVersion: z.string().max(40).optional(), occurredAt: z.coerce.date(),
     }), input);
     await this.assertCustomer(organisationId, customerId, NotFoundException);
-    return this.db.client.consentRecord.create({ data: { organisationId, customerId, ...data } });
+    return this.db.client.$transaction(async (tx) => {
+      const record = await tx.consentRecord.create({ data: { organisationId, customerId, ...data } });
+      await this.audit.record(ctx, { action: `consent.${data.action.toLowerCase()}`, objectType: "Customer", objectId: customerId, metadata: { channel: data.channel, purpose: data.purpose } }, tx);
+      return record;
+    });
   }
 
   async dashboard(organisationId: string) {
@@ -218,7 +234,8 @@ export class CrmService {
     return toPage(rows, filters.limit);
   }
 
-  async createCustomer(organisationId: string, input: unknown) {
+  async createCustomer(ctx: Ctx, input: unknown) {
+    const { organisationId } = ctx;
     const data = parse(CustomerInput, input);
     await Promise.all([
       data.branchId && this.assertBranch(organisationId, data.branchId),
@@ -226,10 +243,14 @@ export class CrmService {
     ]);
     const phone = data.phone ?? null;
     const email = data.email?.toLowerCase() ?? null;
-    return this.db.client.customer.create({ data: {
-      organisationId, ...data, phone, phoneNormalized: normalizePhone(phone),
-      email, emailNormalized: email,
-    } });
+    return this.db.client.$transaction(async (tx) => {
+      const customer = await tx.customer.create({ data: {
+        organisationId, ...data, phone, phoneNormalized: normalizePhone(phone),
+        email, emailNormalized: email,
+      } });
+      await this.audit.record(ctx, { action: "customer.created", objectType: "Customer", objectId: customer.id }, tx);
+      return customer;
+    });
   }
 
   async getCustomer(organisationId: string, id: string) {
@@ -239,8 +260,9 @@ export class CrmService {
     return customer;
   }
 
-  async updateCustomer(organisationId: string, id: string, input: unknown) {
+  async updateCustomer(ctx: Ctx, id: string, input: unknown) {
     requireUuid(id);
+    const { organisationId } = ctx;
     const data = parse(CustomerInput.partial(), input);
     await Promise.all([
       this.assertCustomer(organisationId, id, NotFoundException),
@@ -249,10 +271,14 @@ export class CrmService {
     ]);
     const phone = data.phone;
     const email = data.email === undefined ? undefined : data.email?.toLowerCase() ?? null;
-    return this.db.client.customer.update({ where: { id }, data: {
-      ...data, ...(phone !== undefined ? { phoneNormalized: normalizePhone(phone) } : {}),
-      ...(email !== undefined ? { emailNormalized: email } : {}), email,
-    } });
+    return this.db.client.$transaction(async (tx) => {
+      const customer = await tx.customer.update({ where: { id }, data: {
+        ...data, ...(phone !== undefined ? { phoneNormalized: normalizePhone(phone) } : {}),
+        ...(email !== undefined ? { emailNormalized: email } : {}), email,
+      } });
+      await this.audit.record(ctx, { action: "customer.updated", objectType: "Customer", objectId: id, metadata: { fields: changedFields(data) } }, tx);
+      return customer;
+    });
   }
 
   /**
@@ -260,17 +286,19 @@ export class CrmService {
    * follow-ups, so dashboards and task lists stop counting work for a removed contact.
    * Caller must be OWNER/ADMIN; enforced by @RequireRoles on the route.
    */
-  async deleteCustomer(organisationId: string, id: string) {
+  async deleteCustomer(ctx: Ctx, id: string) {
     requireUuid(id);
+    const { organisationId } = ctx;
     const now = new Date();
     await this.db.client.$transaction(async (tx) => {
       const result = await tx.customer.updateMany({ where: { organisationId, id, deletedAt: null }, data: { deletedAt: now } });
       if (!result.count) throw new NotFoundException();
-      await tx.lead.updateMany({ where: { organisationId, customerId: id, deletedAt: null }, data: { deletedAt: now } });
-      await tx.followUpTask.updateMany({
+      const leads = await tx.lead.updateMany({ where: { organisationId, customerId: id, deletedAt: null }, data: { deletedAt: now } });
+      const tasks = await tx.followUpTask.updateMany({
         where: { organisationId, status: "OPEN", OR: [{ customerId: id }, { lead: { customerId: id } }] },
         data: { status: "CANCELLED" },
       });
+      await this.audit.record(ctx, { action: "customer.deleted", objectType: "Customer", objectId: id, metadata: { leadsDeleted: leads.count, tasksCancelled: tasks.count } }, tx);
     });
   }
 
@@ -292,7 +320,8 @@ export class CrmService {
     return toPage(rows, filters.limit);
   }
 
-  async createLead(organisationId: string, input: unknown) {
+  async createLead(ctx: Ctx, input: unknown) {
+    const { organisationId } = ctx;
     const data = parse(LeadInput, input);
     // Independent ownership checks run concurrently instead of one round-trip after another.
     const [stage] = await Promise.all([
@@ -307,13 +336,15 @@ export class CrmService {
         organisationId, ...data, status,
         ...(status === "CONVERTED" ? { convertedAt: new Date() } : status === "LOST" ? { lostAt: new Date() } : {}),
       } });
-      await tx.leadEvent.create({ data: { organisationId, leadId: lead.id, eventType: "CREATED", toValue: data.stageId } });
+      await tx.leadEvent.create({ data: { organisationId, leadId: lead.id, actorUserId: ctx.userId, eventType: "CREATED", toValue: data.stageId } });
+      await this.audit.record(ctx, { action: "lead.created", objectType: "Lead", objectId: lead.id, metadata: { source: data.source } }, tx);
       return lead;
     });
   }
 
-  async updateLead(organisationId: string, id: string, input: unknown) {
+  async updateLead(ctx: Ctx, id: string, input: unknown) {
     requireUuid(id);
+    const { organisationId } = ctx;
     const schema = z.object({
       stageId: z.uuid().optional(), assignedUserId: z.uuid().nullable().optional(),
       priority: z.enum(["LOW", "NORMAL", "HIGH", "URGENT"]).optional(), followUpAt: z.coerce.date().nullable().optional(),
@@ -344,11 +375,13 @@ export class CrmService {
           ...(status !== "LOST" ? { lostReason: null } : {}),
         } : {}),
       } });
+      const actorUserId = ctx.userId;
       const events: Prisma.LeadEventCreateManyInput[] = [];
-      if (stage.id !== current.stageId) events.push({ organisationId, leadId: id, eventType: "STAGE_CHANGED", fromValue: current.stageId, toValue: stage.id });
-      if (data.assignedUserId !== undefined && data.assignedUserId !== current.assignedUserId) events.push({ organisationId, leadId: id, eventType: "ASSIGNED", fromValue: current.assignedUserId, toValue: data.assignedUserId });
-      if (status !== current.status) events.push({ organisationId, leadId: id, eventType: "STATUS_CHANGED", fromValue: current.status, toValue: status });
+      if (stage.id !== current.stageId) events.push({ organisationId, leadId: id, actorUserId, eventType: "STAGE_CHANGED", fromValue: current.stageId, toValue: stage.id });
+      if (data.assignedUserId !== undefined && data.assignedUserId !== current.assignedUserId) events.push({ organisationId, leadId: id, actorUserId, eventType: "ASSIGNED", fromValue: current.assignedUserId, toValue: data.assignedUserId });
+      if (status !== current.status) events.push({ organisationId, leadId: id, actorUserId, eventType: "STATUS_CHANGED", fromValue: current.status, toValue: status });
       if (events.length) await tx.leadEvent.createMany({ data: events });
+      await this.audit.record(ctx, { action: "lead.updated", objectType: "Lead", objectId: id, metadata: { fields: changedFields({ ...data, stageId: stage.id !== current.stageId ? stage.id : undefined, status: status !== current.status ? status : undefined }) } }, tx);
       return updated;
     });
   }
@@ -379,7 +412,8 @@ export class CrmService {
     return toPage(rows, filters.limit);
   }
 
-  async createTask(organisationId: string, input: unknown) {
+  async createTask(ctx: Ctx, input: unknown) {
+    const { organisationId } = ctx;
     const data = parse(TaskInput, input);
     if (!data.customerId && !data.leadId) throw new BadRequestException("A task must be linked to a customer or lead");
     await Promise.all([
@@ -388,18 +422,27 @@ export class CrmService {
       data.branchId && this.assertBranch(organisationId, data.branchId),
       data.assignedUserId && this.assertMember(organisationId, data.assignedUserId),
     ]);
-    return this.db.client.followUpTask.create({ data: { organisationId, ...data } });
+    return this.db.client.$transaction(async (tx) => {
+      const task = await tx.followUpTask.create({ data: { organisationId, ...data } });
+      await this.audit.record(ctx, { action: "task.created", objectType: "FollowUpTask", objectId: task.id }, tx);
+      return task;
+    });
   }
 
-  async updateTask(organisationId: string, id: string, input: unknown) {
+  async updateTask(ctx: Ctx, id: string, input: unknown) {
     requireUuid(id);
+    const { organisationId } = ctx;
     const data = parse(z.object({ title: z.string().trim().min(1).max(180).optional(), dueAt: z.coerce.date().optional(), assignedUserId: z.uuid().nullable().optional(), status: z.enum(["OPEN", "COMPLETED", "CANCELLED"]).optional() }), input);
     const [existing] = await Promise.all([
       this.db.client.followUpTask.findFirst({ where: { organisationId, id }, select: { id: true } }),
       data.assignedUserId && this.assertMember(organisationId, data.assignedUserId),
     ]);
     if (!existing) throw new NotFoundException();
-    return this.db.client.followUpTask.update({ where: { id }, data: { ...data, ...(data.status === "COMPLETED" ? { completedAt: new Date() } : data.status ? { completedAt: null } : {}) } });
+    return this.db.client.$transaction(async (tx) => {
+      const task = await tx.followUpTask.update({ where: { id }, data: { ...data, ...(data.status === "COMPLETED" ? { completedAt: new Date() } : data.status ? { completedAt: null } : {}) } });
+      await this.audit.record(ctx, { action: "task.updated", objectType: "FollowUpTask", objectId: id, metadata: { fields: changedFields(data) } }, tx);
+      return task;
+    });
   }
 
   private async assertCustomer(organisationId: string, id: string, error: typeof NotFoundException | typeof BadRequestException) {
