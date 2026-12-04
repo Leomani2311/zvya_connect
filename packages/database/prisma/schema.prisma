@@ -83,6 +83,24 @@ enum AutomationTrigger {
   LEAD_CREATED
   LEAD_STAGE_CHANGED
 }
+enum MessagePurpose {
+  MARKETING
+  SERVICE
+}
+enum MessageStatus {
+  QUEUED
+  SENT
+  DELIVERED
+  READ
+  FAILED
+  BLOCKED
+}
+enum CampaignStatus {
+  DRAFT
+  SENDING
+  SENT
+  FAILED
+}
 enum IntegrationProvider {
   META_WHATSAPP
   META_INSTAGRAM
@@ -122,6 +140,12 @@ model Organisation {
   appointments Appointment[]
   automationRules AutomationRule[]
   sourceSpends SourceSpend[]
+  channelConfigs ChannelConfig[]
+  messageTemplates MessageTemplate[]
+  messages    Message[]
+  campaigns   Campaign[]
+  webhookEndpoints WebhookEndpoint[]
+  apiKeys     ApiKey[]
   @@index([status, createdAt])
 }
 
@@ -273,6 +297,7 @@ model Customer {
   leads            Lead[]
   tasks            FollowUpTask[]
   appointments     Appointment[]
+  messages         Message[]
   @@unique([organisationId, id])
   @@index([organisationId, createdAt])
   @@index([organisationId, phoneNormalized])
@@ -558,4 +583,127 @@ model SourceSpend {
   organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict)
   @@unique([organisationId, source, month])
   @@index([organisationId, month])
+}
+
+/// Provider settings for sending on one channel. Credentials are AES-256-GCM encrypted JSON.
+model ChannelConfig {
+  id             String         @id @default(uuid()) @db.Uuid
+  organisationId String         @db.Uuid
+  channel        ConsentChannel
+  /// SES (email), MSG91 (SMS), META_CLOUD (WhatsApp)
+  provider       String         @db.VarChar(40)
+  /// Sender shown to customers: from-address, SMS sender ID, or WhatsApp phone-number ID
+  sender         String         @db.VarChar(200)
+  credentialsEnc String?        @db.Text
+  active         Boolean        @default(true)
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+  organisation   Organisation   @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  @@unique([organisationId, channel])
+}
+
+model MessageTemplate {
+  id             String         @id @default(uuid()) @db.Uuid
+  organisationId String         @db.Uuid
+  name           String         @db.VarChar(120)
+  channel        ConsentChannel
+  purpose        MessagePurpose
+  subject        String?        @db.VarChar(200)
+  /// Text with {{first_name}}, {{full_name}}, {{clinic_name}} placeholders
+  body           String         @db.Text
+  /// Approved WhatsApp template name (required to start WhatsApp conversations)
+  providerTemplate String?      @db.VarChar(120)
+  language       String         @default("en") @db.VarChar(10)
+  archivedAt     DateTime?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+  organisation   Organisation   @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  messages       Message[]
+  campaigns      Campaign[]
+  @@unique([organisationId, id])
+  @@unique([organisationId, name])
+}
+
+model Message {
+  id             String         @id @default(uuid()) @db.Uuid
+  organisationId String         @db.Uuid
+  customerId     String         @db.Uuid
+  campaignId     String?        @db.Uuid
+  templateId     String?        @db.Uuid
+  channel        ConsentChannel
+  purpose        MessagePurpose
+  toAddress      String         @db.VarChar(320)
+  body           String         @db.Text
+  status         MessageStatus  @default(QUEUED)
+  blockedReason  String?        @db.VarChar(200)
+  error          String?        @db.VarChar(500)
+  providerMessageId String?     @db.VarChar(200)
+  sentByUserId   String?        @db.Uuid
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+  organisation   Organisation   @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  customer       Customer       @relation(fields: [organisationId, customerId], references: [organisationId, id], onDelete: Restrict)
+  template       MessageTemplate? @relation(fields: [organisationId, templateId], references: [organisationId, id], onDelete: Restrict)
+  campaign       Campaign?      @relation(fields: [organisationId, campaignId], references: [organisationId, id], onDelete: Restrict)
+  @@index([organisationId, customerId, createdAt])
+  @@index([organisationId, campaignId])
+  @@index([providerMessageId])
+}
+
+model Campaign {
+  id             String         @id @default(uuid()) @db.Uuid
+  organisationId String         @db.Uuid
+  name           String         @db.VarChar(120)
+  channel        ConsentChannel
+  templateId     String         @db.Uuid
+  /// { sources?: string[], statuses?: CustomerStatus[] }
+  audience       Json           @default("{}")
+  status         CampaignStatus @default(DRAFT)
+  total          Int            @default(0)
+  sent           Int            @default(0)
+  failed         Int            @default(0)
+  blocked        Int            @default(0)
+  createdByUserId String?       @db.Uuid
+  startedAt      DateTime?
+  finishedAt     DateTime?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+  organisation   Organisation   @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  template       MessageTemplate @relation(fields: [organisationId, templateId], references: [organisationId, id], onDelete: Restrict)
+  messages       Message[]
+  @@unique([organisationId, id])
+  @@index([organisationId, createdAt])
+}
+
+/// Outgoing webhook: Zyva POSTs signed JSON events to this HTTPS URL.
+model WebhookEndpoint {
+  id             String       @id @default(uuid()) @db.Uuid
+  organisationId String       @db.Uuid
+  url            String       @db.VarChar(500)
+  secretEnc      String       @db.Text
+  events         String[]
+  active         Boolean      @default(true)
+  lastStatus     Int?
+  lastDeliveredAt DateTime?
+  failureCount   Int          @default(0)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  @@index([organisationId, active])
+}
+
+/// Key for the open API. Only a SHA-256 hash is stored; the full key is shown once.
+model ApiKey {
+  id             String       @id @default(uuid()) @db.Uuid
+  organisationId String       @db.Uuid
+  name           String       @db.VarChar(120)
+  prefix         String       @db.VarChar(16)
+  keyHash        String       @unique @db.VarChar(128)
+  scopes         String[]
+  lastUsedAt     DateTime?
+  revokedAt      DateTime?
+  createdByUserId String?     @db.Uuid
+  createdAt      DateTime     @default(now())
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  @@index([organisationId])
 }

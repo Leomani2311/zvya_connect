@@ -15,6 +15,12 @@ type Lead = { id: string; status: string; priority: string; source: string; crea
 type Page<T> = { data: T[]; nextCursor: string | null };
 type Source = { id: string; name: string };
 type Member = { user: { id: string; fullName: string } };
+type Score = { score: number; band: "hot" | "warm" | "cold"; reasons: string[] };
+const BAND_BADGE = { hot: "green", warm: "amber", cold: "" } as const;
+function ScoreBadge({ s }: { s?: Score }) {
+  if (!s) return null;
+  return <span className={`badge ${BAND_BADGE[s.band]}`} title={`Lead score ${s.score}/100\n${s.reasons.join("\n")}`}>{s.band} · {s.score}</span>;
+}
 
 const OUTCOME_COLOR = { OPEN: "", WON: "green", LOST: "amber" } as const;
 const emptyQuick = { fullName: "", phone: "", email: "", source: "Walk-in", priority: "NORMAL", assignedUserId: "" };
@@ -38,6 +44,7 @@ export default function LeadsPage() {
   const [form, setForm] = useState({ customerId: "", stageId: "", source: "Manual entry", priority: "NORMAL" });
   const [formFields, setFormFields] = useState<FieldValues>({});
   const [dragId, setDragId] = useState("");
+  const [scores, setScores] = useState<Record<string, Score>>({});
 
   useEffect(() => { try { const v = localStorage.getItem("zyva_leads_view"); if (v === "list" || v === "board") setView(v); } catch {} }, []);
   const pipeline = pipelines.find((p) => p.id === pipelineId) ?? pipelines[0];
@@ -59,7 +66,10 @@ export default function LeadsPage() {
 
   const loadLeads = useCallback(async () => {
     if (!orgId || !pipeline) return;
-    try { setLeads((await api<Page<Lead>>(`/organisations/${orgId}/leads?limit=200&pipelineId=${pipeline.id}`)).data); }
+    try {
+      const [page, s] = await Promise.all([api<Page<Lead>>(`/organisations/${orgId}/leads?limit=200&pipelineId=${pipeline.id}`), api<Record<string, Score>>(`/organisations/${orgId}/reports/lead-scores?pipelineId=${pipeline.id}`).catch(() => ({}))]);
+      setLeads(page.data); setScores(s);
+    }
     catch (e) { setError(e instanceof Error ? e.message : "Unable to load leads"); }
   }, [orgId, pipeline]);
   useEffect(() => { void loadLeads(); }, [loadLeads]);
@@ -152,7 +162,7 @@ export default function LeadsPage() {
         return <section key={stage.id} className="kanban-col" onDragOver={(e) => e.preventDefault()} onDrop={onDrop(stage.id)} aria-label={stage.name}>
           <div className="kanban-head"><span>{stage.name}</span><span className={`badge ${OUTCOME_COLOR[stage.outcome]}`}>{items.length}</span></div>
           {items.map((lead) => <article key={lead.id} className={`kanban-card ${dragId === lead.id ? "dragging" : ""}`} draggable onDragStart={(e) => { setDragId(lead.id); e.dataTransfer.setData("text/plain", lead.id); }} onDragEnd={() => setDragId("")}>
-            <div className="person-name">{lead.customer.fullName}</div>
+            <div style={{ display: "flex", justifyContent: "space-between", gap: 6, alignItems: "flex-start" }}><div className="person-name">{lead.customer.fullName}</div><ScoreBadge s={scores[lead.id]} /></div>
             <div className="person-meta">{lead.source} · {new Date(lead.createdAt).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}</div>
             <div className="kanban-meta"><span className={`badge ${lead.priority === "URGENT" || lead.priority === "HIGH" ? "amber" : ""}`}>{lead.priority.toLowerCase()}</span><span className="person-meta">{lead.assignedUser?.fullName ?? "Unassigned"}</span></div>
             <select aria-label={`Move ${lead.customer.fullName}`} className="select-control kanban-move" value={lead.stage.id} onChange={(e) => void move(lead.id, e.target.value)}>{stages.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select>

@@ -1,4 +1,7 @@
-import { BadRequestException, Injectable } from "@nestjs/common";
+import { BadRequestException, Injectable, ServiceUnavailableException } from "@nestjs/common";
+import Anthropic from "@anthropic-ai/sdk";
+import { generateInsights } from "./ai-insights.js";
+import { scoreLead } from "./scoring.js";
 import { z } from "zod";
 import { AuditService } from "../core/audit.service.js";
 import { DatabaseService } from "../core/database.service.js";
@@ -133,6 +136,68 @@ export class ReportsService {
       appointments: { booked: Object.values(appt).reduce((a, b) => a + b, 0), completed: done, noShow: missed, cancelled: appt.CANCELLED ?? 0, showRate: pct(done, done + missed) },
       followUps: { completed: Number(tasks.completed), completedOnTime: pct(Number(tasks.on_time), Number(tasks.completed)), overdueNow: Number(tasks.overdue_open) },
     };
+  }
+
+  /** Scores for up to 500 open leads (optionally one pipeline). Five batched queries, then O(1) lookups per lead. */
+  async leadScores(organisationId: string, pipelineId?: string) {
+    if (pipelineId && !z.uuid().safeParse(pipelineId).success) throw new BadRequestException("Invalid pipeline");
+    const since = new Date(Date.now() - 180 * DAY);
+    const leads = await this.db.client.lead.findMany({
+      where: { organisationId, deletedAt: null, status: "OPEN", ...(pipelineId ? { stage: { pipelineId } } : {}) },
+      select: { id: true, source: true, priority: true, createdAt: true, assignedUserId: true }, orderBy: { createdAt: "desc" }, take: 500,
+    });
+    const ids = leads.map((l) => l.id);
+    const [sourceStats, moves, appts, overdue] = await Promise.all([
+      this.db.client.lead.groupBy({ by: ["source", "status"], where: { organisationId, deletedAt: null, createdAt: { gte: since }, status: { in: ["CONVERTED", "LOST"] } }, _count: { _all: true } }),
+      this.db.client.leadEvent.groupBy({ by: ["leadId"], where: { organisationId, leadId: { in: ids }, eventType: "STAGE_CHANGED" }, _count: { _all: true } }),
+      this.db.client.appointment.groupBy({ by: ["leadId", "status"], where: { organisationId, leadId: { in: ids } }, _count: { _all: true } }),
+      this.db.client.followUpTask.groupBy({ by: ["leadId"], where: { organisationId, leadId: { in: ids }, status: "OPEN", dueAt: { lt: new Date() } }, _count: { _all: true } }),
+    ]);
+    const won = new Map<string, number>(), closed = new Map<string, number>();
+    for (const s of sourceStats) { closed.set(s.source, (closed.get(s.source) ?? 0) + s._count._all); if (s.status === "CONVERTED") won.set(s.source, (won.get(s.source) ?? 0) + s._count._all); }
+    const movesBy = new Map(moves.map((m) => [m.leadId, m._count._all]));
+    const overdueBy = new Map(overdue.map((o) => [o.leadId, o._count._all]));
+    const apptBy = new Map<string, { upcoming: number; completed: number; noShow: number }>();
+    for (const a of appts) {
+      if (!a.leadId) continue;
+      const x = apptBy.get(a.leadId) ?? { upcoming: 0, completed: 0, noShow: 0 };
+      if (a.status === "COMPLETED") x.completed += a._count._all; else if (a.status === "NO_SHOW") x.noShow += a._count._all; else if (a.status !== "CANCELLED") x.upcoming += a._count._all;
+      apptBy.set(a.leadId, x);
+    }
+    const now = Date.now();
+    return Object.fromEntries(leads.map((l) => [l.id, scoreLead({
+      priority: l.priority, ageDays: (now - l.createdAt.getTime()) / DAY, stageMoves: movesBy.get(l.id) ?? 0, assigned: Boolean(l.assignedUserId),
+      // Laplace smoothing: a source with no history scores as 50%.
+      sourceWinRate: ((won.get(l.source) ?? 0) + 1) / ((closed.get(l.source) ?? 0) + 2),
+      appointments: apptBy.get(l.id) ?? { upcoming: 0, completed: 0, noShow: 0 }, overdueTasks: overdueBy.get(l.id) ?? 0,
+    })]));
+  }
+
+  /**
+   * AI insights from the report numbers. Only aggregates are sent to Claude: no customer
+   * names, phone numbers or emails, and team members are anonymised as "Team member A, B…".
+   */
+  async insights(organisationId: string, query: Record<string, string | undefined>) {
+    const summary = await this.summary(organisationId, query);
+    const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    const anonymised = {
+      period: { from: summary.range.from, to: summary.range.to },
+      totals: summary.totals, bySource: summary.bySource.map(({ spendPaise: _p, ...s }) => s),
+      funnel: summary.pipeline.funnel.map(({ name, reached, ofFirst }) => ({ stage: name, reached, percentOfFirst: ofFirst })), lostInPipeline: summary.pipeline.lost,
+      team: summary.team.map((t, i) => ({ member: t.userId ? `Team member ${letters[i % 26]}` : "Unassigned", leads: t.leads, won: t.converted, lost: t.lost, winRate: t.conversionRate })),
+      responseTime: summary.responseTime, appointments: summary.appointments, followUps: summary.followUps,
+      dailyLeads: summary.series.map((d) => d.leads),
+    };
+    try {
+      return { ...(await generateInsights(anonymised)), generatedAt: new Date().toISOString() };
+    } catch (e) {
+      if (e instanceof Anthropic.AuthenticationError) throw new ServiceUnavailableException("AI insights are not set up: add ANTHROPIC_API_KEY to the API server's environment.");
+      if (e instanceof Anthropic.RateLimitError) throw new ServiceUnavailableException("AI insights are busy. Try again in a minute.");
+      if (e instanceof Anthropic.APIError) throw new ServiceUnavailableException(`AI insights failed (${e.status ?? "network"}). Try again later.`);
+      // e.g. no credentials found at all (client construction)
+      if (e instanceof Anthropic.AnthropicError) throw new ServiceUnavailableException("AI insights are not set up: add ANTHROPIC_API_KEY to the API server's environment.");
+      throw e;
+    }
   }
 
   listSpend(organisationId: string) {

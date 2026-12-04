@@ -52,7 +52,19 @@ Set `SHADOW_DATABASE_URL` in `.env` to the same server and credentials as `DATAB
 - [x] Branch, team (read-only), settings, reports, and website lead-capture screens
 - [x] Owner/admin-only routes via `@RequireRoles` (branch creation, customer deletion, organisation settings)
 - [x] CI: fresh-database migration replay, schema drift check, typecheck, and build
-- [ ] Invitations, the full role permission matrix, audit coverage, RLS, imports/exports, date-filtered reports, automated tests, and provider integrations
+- [x] Audit log of every change; CSV import (preview + dedupe) and export; duplicate review and merge; two-step verification (TOTP + recovery codes)
+- [x] Multiple pipelines, stage editor, custom fields, lead sources, quick enquiries, Kanban board, appointments with reminders and no-show tracking
+- [x] Automation rules (round-robin, follow-up tasks, priority) and reports (funnel, trend, source cost, team, response time, show-up rate)
+- [x] Messaging (WhatsApp Cloud API, MSG91 SMS, SES email) with a consent gate, templates, campaigns, STOP opt-out webhook; signed outgoing webhooks; API keys + open API; lead scores; AI insights (Claude, aggregates only)
+- [ ] Invitations, the full role permission matrix, RLS, automated test suite, and real-provider verification (needs your Meta/MSG91/SES/Anthropic accounts)
+
+### Provider setup (Phase 4)
+
+- **WhatsApp:** Settings → Messaging → WhatsApp: phone-number ID + permanent access token from your Meta Business app. Point the Meta webhook to `<API>/api/v1/webhooks/meta/whatsapp` and set `META_APP_SECRET` and `META_WEBHOOK_VERIFY_TOKEN`. Only Meta-approved templates can start conversations.
+- **SMS:** MSG91 auth key + DLT-registered sender ID; each template needs its MSG91/DLT template ID.
+- **Email:** an SES-verified from-address; the API server needs AWS credentials.
+- **AI insights:** set `ANTHROPIC_API_KEY` on the API server. Uses `claude-opus-5-5` with server-side refusal fallbacks; only aggregated report numbers are sent.
+- Messages are never faked: without credentials, a channel reports "not set up" and the attempt is logged as failed.
 
 Phone numbers are matched by a canonical key that defaults to India (+91): `+91 98765 43210`, `098765 43210`, and `9876543210` are the same contact. Leads take their status from their stage: moving to a terminal stage converts or loses the lead, and setting a status moves the lead to a matching stage.
 

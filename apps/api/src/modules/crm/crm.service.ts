@@ -7,6 +7,7 @@ import { AuditService, changedFields } from "../core/audit.service.js";
 import { DatabaseService } from "../core/database.service.js";
 import type { Ctx } from "../core/request-context.js";
 import { parse } from "../core/validation.js";
+import { WebhooksService } from "../core/webhooks.service.js";
 
 const CustomerInput = z.object({
   fullName: z.string().trim().min(1).max(180),
@@ -80,7 +81,7 @@ function toPage<T extends { id: string }>(rows: T[], limit: number): Page<T> {
 
 @Injectable()
 export class CrmService {
-  constructor(private readonly db: DatabaseService, private readonly audit: AuditService, private readonly automation: AutomationService) {}
+  constructor(private readonly db: DatabaseService, private readonly audit: AuditService, private readonly automation: AutomationService, private readonly webhooks: WebhooksService) {}
 
   async listMembers(organisationId: string) {
     const memberships = await this.db.client.membership.findMany({
@@ -139,7 +140,7 @@ export class CrmService {
     // Keys are sorted so transactions always lock in the same order (no deadlocks).
     const lockKeys = [phoneNormalized && `phone:${phoneNormalized}`, email && `email:${email}`]
       .filter((key): key is string => Boolean(key)).map((key) => `${organisationId}:${key}`).sort();
-    return this.db.client.$transaction(async (tx) => {
+    const result = await this.db.client.$transaction(async (tx) => {
       for (const key of lockKeys) await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`;
       const customer = await tx.customer.findFirst({ where: {
         organisationId, deletedAt: null,
@@ -175,8 +176,17 @@ export class CrmService {
       const after = await this.automation.run(tx, { organisationId, userId: null }, "LEAD_CREATED", { ...lead, pipelineId: stage.pipelineId });
       if (!after.assignedUserId && owner) await tx.lead.update({ where: { id: lead.id }, data: { assignedUserId: owner.userId } });
       await this.audit.record({ organisationId, userId: null }, { action: "lead.captured", objectType: "Lead", objectId: lead.id, metadata: { source: "Website", newCustomer: !customer } }, tx);
-      return { accepted: true };
+      return { accepted: true, created: { lead: { ...lead, assignedUserId: after.assignedUserId ?? owner?.userId ?? null }, customer: contact, newCustomer: !customer } };
     });
+    if ("created" in result && result.created) this.emitLeadCreated(organisationId, result.created.lead, result.created.customer, result.created.newCustomer);
+    return { accepted: true };
+  }
+
+  /** Webhook payloads: identifiers and contact fields only; never called inside a transaction. */
+  private emitLeadCreated(organisationId: string, lead: { id: string; customerId: string; source: string; status: string; stageId: string; priority: string; assignedUserId: string | null; createdAt: Date }, customer: { id: string; fullName: string; phone: string | null; email: string | null; city: string | null; source: string | null }, newCustomer: boolean) {
+    const c = { id: customer.id, fullName: customer.fullName, phone: customer.phone, email: customer.email, city: customer.city, source: customer.source };
+    if (newCustomer) this.webhooks.emit(organisationId, "customer.created", { customer: c });
+    this.webhooks.emit(organisationId, "lead.created", { lead: { id: lead.id, customerId: lead.customerId, source: lead.source, status: lead.status, stageId: lead.stageId, priority: lead.priority, assignedUserId: lead.assignedUserId, createdAt: lead.createdAt }, customer: c });
   }
 
   /** Stages of one pipeline (default pipeline if none given), in order. */
@@ -275,6 +285,9 @@ export class CrmService {
       } });
       await this.audit.record(ctx, { action: "customer.created", objectType: "Customer", objectId: customer.id }, tx);
       return customer;
+    }).then((customer) => {
+      this.webhooks.emit(organisationId, "customer.created", { customer: { id: customer.id, fullName: customer.fullName, phone: customer.phone, email: customer.email, city: customer.city, source: customer.source } });
+      return customer;
     });
   }
 
@@ -361,7 +374,10 @@ export class CrmService {
       data.branchId && this.assertBranch(organisationId, data.branchId),
       data.assignedUserId && this.assertMember(organisationId, data.assignedUserId),
     ]);
-    return this.db.client.$transaction((tx) => this.insertLead(tx, ctx, { ...rest, ...(customFields ? { customFields } : {}) }, stage));
+    const lead = await this.db.client.$transaction((tx) => this.insertLead(tx, ctx, { ...rest, ...(customFields ? { customFields } : {}) }, stage));
+    const customer = await this.db.client.customer.findUnique({ where: { id: lead.customerId } });
+    if (customer) this.emitLeadCreated(organisationId, lead, customer, false);
+    return lead;
   }
 
   /** Shared lead insert: derives status from the stage, writes the CREATED event and audit entry. */
@@ -395,7 +411,7 @@ export class CrmService {
       data.assignedUserId && this.assertMember(organisationId, data.assignedUserId),
     ]);
     if (!stage) throw new BadRequestException("That pipeline has no open stage");
-    return this.db.client.$transaction(async (tx) => {
+    const created = await this.db.client.$transaction(async (tx) => {
       let customer = await tx.customer.findFirst({ where: { organisationId, deletedAt: null, OR: [
         ...(phoneNormalized ? [{ phoneNormalized }] : []), ...(email ? [{ emailNormalized: email }] : []),
       ] } });
@@ -413,6 +429,8 @@ export class CrmService {
       }, stage);
       return { lead, customer, existingCustomer };
     });
+    this.emitLeadCreated(organisationId, created.lead, created.customer, !created.existingCustomer);
+    return created;
   }
 
   async updateLead(ctx: Ctx, id: string, input: unknown) {
@@ -442,7 +460,7 @@ export class CrmService {
     if (data.lostReason !== undefined && status !== "LOST") throw new BadRequestException("A lost reason can only be set on a lost lead");
 
     const now = new Date();
-    return this.db.client.$transaction(async (tx) => {
+    const result = await this.db.client.$transaction(async (tx) => {
       const updated = await tx.lead.update({ where: { id }, data: {
         ...data, stageId: stage.id, status, ...(customFields ? { customFields } : {}),
         ...(status !== current.status ? {
@@ -464,6 +482,10 @@ export class CrmService {
       await this.audit.record(ctx, { action: "lead.updated", objectType: "Lead", objectId: id, metadata: { fields: changedFields({ ...data, stageId: stage.id !== current.stageId ? stage.id : undefined, status: status !== current.status ? status : undefined }) } }, tx);
       return updated;
     });
+    if (stage.id !== current.stageId) {
+      this.webhooks.emit(organisationId, "lead.stage_changed", { lead: { id, customerId: result.customerId, fromStageId: current.stageId, toStageId: stage.id, toStageName: stage.name, status: result.status, assignedUserId: result.assignedUserId } });
+    }
+    return result;
   }
 
   async getLead(organisationId: string, id: string) {

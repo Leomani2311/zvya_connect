@@ -5,6 +5,10 @@ import { AuditService, changedFields } from "../core/audit.service.js";
 import { DatabaseService } from "../core/database.service.js";
 import type { Ctx } from "../core/request-context.js";
 import { parse } from "../core/validation.js";
+import { WebhooksService } from "../core/webhooks.service.js";
+
+const hookPayload = (a: { id: string; customerId: string; leadId: string | null; title: string; startsAt: Date; endsAt: Date; status: string; assignedUserId: string | null }) =>
+  ({ appointment: { id: a.id, customerId: a.customerId, leadId: a.leadId, title: a.title, startsAt: a.startsAt, endsAt: a.endsAt, status: a.status, assignedUserId: a.assignedUserId } });
 
 const ACTIVE: AppointmentStatus[] = ["SCHEDULED", "CONFIRMED"];
 const MINUTE = 60_000;
@@ -25,7 +29,7 @@ const UpdateInput = z.object({
 
 @Injectable()
 export class AppointmentsService {
-  constructor(private readonly db: DatabaseService, private readonly audit: AuditService) {}
+  constructor(private readonly db: DatabaseService, private readonly audit: AuditService, private readonly webhooks: WebhooksService) {}
 
   async list(organisationId: string, query: Record<string, string | undefined>) {
     const f = parse(z.object({
@@ -56,7 +60,7 @@ export class AppointmentsService {
     ]);
     if (!customer) throw new BadRequestException("Customer not found in this organisation");
     if (data.assignedUserId && !data.allowOverlap) await this.assertNoOverlap(organisationId, data.assignedUserId, data.startsAt, endsAt);
-    return this.db.client.$transaction(async (tx) => {
+    const created = await this.db.client.$transaction(async (tx) => {
       const appointment = await tx.appointment.create({ data: {
         organisationId, customerId: data.customerId, leadId: data.leadId ?? null, branchId: data.branchId ?? null, assignedUserId: data.assignedUserId ?? null,
         title: data.title, startsAt: data.startsAt, endsAt, reminderMinutesBefore: data.reminderMinutesBefore,
@@ -65,6 +69,8 @@ export class AppointmentsService {
       await this.audit.record(ctx, { action: "appointment.created", objectType: "Appointment", objectId: appointment.id }, tx);
       return reminderTaskId ? tx.appointment.update({ where: { id: appointment.id }, data: { reminderTaskId } }) : appointment;
     });
+    this.webhooks.emit(organisationId, "appointment.created", hookPayload(created));
+    return created;
   }
 
   async update(ctx: Ctx, id: string, input: unknown) {
@@ -82,7 +88,7 @@ export class AppointmentsService {
     const timingChanged = data.startsAt !== undefined || data.durationMinutes !== undefined || data.assignedUserId !== undefined;
     if (assignee && ACTIVE.includes(status) && timingChanged && !data.allowOverlap) await this.assertNoOverlap(organisationId, assignee, startsAt, endsAt, id);
 
-    return this.db.client.$transaction(async (tx) => {
+    const result = await this.db.client.$transaction(async (tx) => {
       let updated = await tx.appointment.update({ where: { id }, data: {
         ...(data.title ? { title: data.title } : {}), startsAt, endsAt, assignedUserId: assignee, status,
         ...(data.status && data.status !== current.status ? { statusChangedAt: new Date() } : {}),
@@ -99,6 +105,8 @@ export class AppointmentsService {
       await this.audit.record(ctx, { action: data.status && data.status !== current.status ? `appointment.${data.status.toLowerCase()}` : "appointment.updated", objectType: "Appointment", objectId: id, metadata: { fields: changedFields({ ...data, allowOverlap: undefined }) } }, tx);
       return updated;
     });
+    this.webhooks.emit(organisationId, "appointment.updated", hookPayload(result));
+    return result;
   }
 
   /**

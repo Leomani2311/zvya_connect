@@ -6,6 +6,7 @@ import { ArrowLeft, Check, ShieldCheck } from "lucide-react";
 import { useParams } from "next/navigation";
 import { AppShell } from "@/components/app-shell";
 import { CustomFieldValues, type FieldDef, type FieldValues } from "@/components/custom-fields";
+import { CustomerMessages } from "@/components/customer-messages";
 import { api } from "@/lib/api";
 import { useOrganisationId } from "@/lib/use-organisation";
 
@@ -66,6 +67,7 @@ export default function CustomerDetailPage() {
             <button className="button wide" disabled={saving}>{saving ? "Recording…" : "Record consent event"}</button>
           </form>
         </section>
+        <CustomerMessages organisationId={organisationId} customerId={customer.id} />
         {customer.consents.length > 0 && <section className="panel"><div className="panel-title">Consent history</div>{customer.consents.map((event) => <div className="consent-row" key={event.id}><div><div className="task-title">{event.action.toLowerCase()} · {event.channel.toLowerCase()}</div><div className="task-meta">{event.purpose} · {event.source} · {new Date(event.occurredAt).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}</div></div></div>)}</section>}
       </div>
     </div>}

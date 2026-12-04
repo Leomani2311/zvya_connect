@@ -8,5 +8,6 @@ import { CrmService } from "./crm.service.js";
   imports: [ThrottlerModule.forRoot([{ ttl: 60_000, limit: 60 }]), AutomationModule],
   controllers: [CustomerController, LeadController, TaskController, CrmMetadataController, ConsentController, PublicLeadCaptureController],
   providers: [CrmService],
+  exports: [CrmService],
 })
 export class CrmModule {}

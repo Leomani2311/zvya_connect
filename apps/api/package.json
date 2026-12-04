@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "1.17.0",
     "@aws-sdk/client-sesv2": "3.883.0",
     "@nestjs/common": "12.6.3",
     "@nestjs/core": "12.6.3",

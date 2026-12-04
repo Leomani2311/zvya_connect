@@ -72,6 +72,7 @@ export default function ReportsPage() {
         <Stat label="Appointment show-up" value={rate(data.appointments.showRate)} note={`${data.appointments.completed} attended · ${data.appointments.noShow} no-show`} />
         <Stat label="Follow-ups on time" value={rate(data.followUps.completedOnTime)} note={`${data.followUps.overdueNow} overdue right now`} />
       </div>
+      <AiInsights orgId={orgId} days={days} pipelineId={pipelineId} />
       <section className="panel" style={{ marginBottom: 16 }}><div className="panel-title" style={{ marginBottom: 8 }}>Leads and conversions per day</div>
         <TrendChart data={data.series} series={[{ key: "leads", label: "New leads" }, { key: "converted", label: "Converted" }]} />
         <p className="public-note">“Converted” counts leads created on that day that are now in a Won stage.</p>
@@ -103,6 +104,30 @@ export default function ReportsPage() {
       </section>
     </>}
   </AppShell>;
+}
+
+type Insights = { headline: string; insights: Array<{ title: string; finding: string; action: string; priority: "high" | "medium" | "low" }> };
+
+/** On-demand AI read of the report. Only aggregated numbers are sent; no customer details. */
+function AiInsights({ orgId, days, pipelineId }: { orgId: string; days: number; pipelineId: string }) {
+  const [data, setData] = useState<Insights | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => { setData(null); setError(""); }, [days, pipelineId]);
+  async function generate() {
+    setBusy(true); setError("");
+    const to = new Date(); const from = new Date(to.getTime() - days * 86400e3);
+    try { setData(await api<Insights>(`/organisations/${orgId}/reports/insights`, { method: "POST", body: JSON.stringify({ from: from.toISOString(), to: to.toISOString(), ...(pipelineId ? { pipelineId } : {}) }) })); }
+    catch (e) { setError(e instanceof Error ? e.message : "Unable to generate insights"); } finally { setBusy(false); }
+  }
+  return <section className="panel" style={{ marginBottom: 16 }}>
+    <div className="panel-heading"><div><div className="panel-title">AI insights</div><div className="panel-description">A plain-English read of these numbers with suggested next steps. Only totals are shared with the AI, never customer details.</div></div>
+      <button className="button secondary" disabled={busy || !orgId} onClick={() => void generate()}>{busy ? "Thinking…" : data ? "Refresh" : "Generate"}</button></div>
+    {error && <p className="error-text">{error}</p>}
+    {data && <><p style={{ fontSize: 13, fontWeight: 600, color: "#304148", margin: "0 0 10px" }}>{data.headline}</p>
+      {data.insights.map((i) => <div className="task-row" key={i.title}><span className={`badge ${i.priority === "high" ? "amber" : ""}`}>{i.priority}</span><div><div className="task-title">{i.title}</div><div className="task-meta" style={{ whiteSpace: "normal" }}>{i.finding}</div><div className="task-meta" style={{ whiteSpace: "normal", color: "#0369a1" }}>Next step: {i.action}</div></div></div>)}
+      <p className="public-note">AI-generated from your report; check before acting.</p></>}
+  </section>;
 }
 
 function Stat({ label, value, note }: { label: string; value: string | number; note: string }) {
