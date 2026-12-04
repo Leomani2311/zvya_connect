@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Building2, CalendarClock, ChartNoAxesCombined, Kanban, ListPlus, CheckSquare, ChevronDown, ContactRound, HeartPulse, LayoutDashboard, LogOut, ScrollText, Settings2, Share2, ShieldCheck, UsersRound } from "lucide-react";
+import { Building2, CalendarClock, ChartNoAxesCombined, Kanban, ListPlus, CheckSquare, ChevronDown, ContactRound, HeartPulse, LayoutDashboard, LogOut, ScrollText, Settings2, Share2, ShieldCheck, UsersRound, Zap } from "lucide-react";
 import { ReactNode, useEffect, useState } from "react";
 import { api } from "@/lib/api";
 
@@ -59,6 +59,7 @@ export function AppShell({ children, section = "Overview" }: { children: ReactNo
         <ManageLink href="/branches" active={pathname === "/branches"} icon={<Building2 size={16} />}>Branches</ManageLink>
         <ManageLink href="/settings/pipelines" active={pathname === "/settings/pipelines"} icon={<Kanban size={16} />}>Pipelines</ManageLink>
         <ManageLink href="/settings/fields" active={pathname === "/settings/fields"} icon={<ListPlus size={16} />}>Fields & sources</ManageLink>
+        <ManageLink href="/settings/automation" active={pathname === "/settings/automation"} icon={<Zap size={16} />}>Automation</ManageLink>
         <ManageLink href="/settings/lead-capture" active={pathname.startsWith("/settings/lead-capture")} icon={<Share2 size={16} />}>Lead capture</ManageLink>
         <ManageLink href="/reports" active={pathname === "/reports"} icon={<ChartNoAxesCombined size={16} />}>Reports</ManageLink>
         <ManageLink href="/audit" active={pathname === "/audit"} icon={<ScrollText size={16} />}>Audit log</ManageLink>

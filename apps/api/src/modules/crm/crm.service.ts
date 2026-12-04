@@ -2,6 +2,7 @@ import { BadRequestException, Injectable, NotFoundException } from "@nestjs/comm
 import { z } from "zod";
 import type { LeadStatus, Prisma, StageOutcome } from "@zyva/database";
 import { resolveCustomFields } from "../core/custom-fields.js";
+import { AutomationService } from "../automation/automation.service.js";
 import { AuditService, changedFields } from "../core/audit.service.js";
 import { DatabaseService } from "../core/database.service.js";
 import type { Ctx } from "../core/request-context.js";
@@ -79,7 +80,7 @@ function toPage<T extends { id: string }>(rows: T[], limit: number): Page<T> {
 
 @Injectable()
 export class CrmService {
-  constructor(private readonly db: DatabaseService, private readonly audit: AuditService) {}
+  constructor(private readonly db: DatabaseService, private readonly audit: AuditService, private readonly automation: AutomationService) {}
 
   async listMembers(organisationId: string) {
     const memberships = await this.db.client.membership.findMany({
@@ -167,9 +168,12 @@ export class CrmService {
       } });
       const lead = await tx.lead.create({ data: {
         organisationId, branchId: branch?.id, customerId: contact.id, stageId: stage.id,
-        assignedUserId: owner?.userId, source: "Website", priority: "NORMAL", status: "OPEN",
+        source: "Website", priority: "NORMAL", status: "OPEN",
       } });
       await tx.leadEvent.create({ data: { organisationId, leadId: lead.id, eventType: "CREATED", toValue: stage.id } });
+      // Automation rules (e.g. round-robin) get the first chance to assign; otherwise the owner gets it.
+      const after = await this.automation.run(tx, { organisationId, userId: null }, "LEAD_CREATED", { ...lead, pipelineId: stage.pipelineId });
+      if (!after.assignedUserId && owner) await tx.lead.update({ where: { id: lead.id }, data: { assignedUserId: owner.userId } });
       await this.audit.record({ organisationId, userId: null }, { action: "lead.captured", objectType: "Lead", objectId: lead.id, metadata: { source: "Website", newCustomer: !customer } }, tx);
       return { accepted: true };
     });
@@ -361,7 +365,7 @@ export class CrmService {
   }
 
   /** Shared lead insert: derives status from the stage, writes the CREATED event and audit entry. */
-  private async insertLead(tx: Prisma.TransactionClient, ctx: Ctx, data: Omit<Prisma.LeadUncheckedCreateInput, "organisationId" | "status" | "stageId">, stage: { id: string; outcome: StageOutcome }) {
+  private async insertLead(tx: Prisma.TransactionClient, ctx: Ctx, data: Omit<Prisma.LeadUncheckedCreateInput, "organisationId" | "status" | "stageId">, stage: { id: string; outcome: StageOutcome; pipelineId: string }) {
     const { organisationId } = ctx;
     const status = statusForStage(stage);
     const lead = await tx.lead.create({ data: {
@@ -370,7 +374,8 @@ export class CrmService {
     } });
     await tx.leadEvent.create({ data: { organisationId, leadId: lead.id, actorUserId: ctx.userId, eventType: "CREATED", toValue: stage.id } });
     await this.audit.record(ctx, { action: "lead.created", objectType: "Lead", objectId: lead.id, metadata: { source: data.source } }, tx);
-    return lead;
+    const after = await this.automation.run(tx, ctx, "LEAD_CREATED", { ...lead, pipelineId: stage.pipelineId });
+    return { ...lead, assignedUserId: after.assignedUserId, priority: after.priority as typeof lead.priority };
   }
 
   /**
@@ -452,6 +457,10 @@ export class CrmService {
       if (data.assignedUserId !== undefined && data.assignedUserId !== current.assignedUserId) events.push({ organisationId, leadId: id, actorUserId, eventType: "ASSIGNED", fromValue: current.assignedUserId, toValue: data.assignedUserId });
       if (status !== current.status) events.push({ organisationId, leadId: id, actorUserId, eventType: "STATUS_CHANGED", fromValue: current.status, toValue: status });
       if (events.length) await tx.leadEvent.createMany({ data: events });
+      if (stage.id !== current.stageId) {
+        const after = await this.automation.run(tx, ctx, "LEAD_STAGE_CHANGED", { ...updated, pipelineId: stage.pipelineId }, { toStageId: stage.id });
+        Object.assign(updated, { assignedUserId: after.assignedUserId, priority: after.priority });
+      }
       await this.audit.record(ctx, { action: "lead.updated", objectType: "Lead", objectId: id, metadata: { fields: changedFields({ ...data, stageId: stage.id !== current.stageId ? stage.id : undefined, status: status !== current.status ? status : undefined }) } }, tx);
       return updated;
     });

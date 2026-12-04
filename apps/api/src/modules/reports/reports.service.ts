@@ -1,0 +1,154 @@
+import { BadRequestException, Injectable } from "@nestjs/common";
+import { z } from "zod";
+import { AuditService } from "../core/audit.service.js";
+import { DatabaseService } from "../core/database.service.js";
+import type { Ctx } from "../core/request-context.js";
+import { parse } from "../core/validation.js";
+
+const DAY = 86_400_000;
+const pct = (num: number, den: number) => (den ? Math.round((num / den) * 1000) / 10 : null);
+/** Median of a numeric array (sorts a copy: O(n log n)). */
+function median(values: number[]) {
+  if (!values.length) return null;
+  const s = [...values].sort((a, b) => a - b), mid = s.length >> 1;
+  return s.length % 2 ? s[mid]! : (s[mid - 1]! + s[mid]!) / 2;
+}
+
+@Injectable()
+export class ReportsService {
+  constructor(private readonly db: DatabaseService, private readonly audit: AuditService) {}
+
+  async summary(organisationId: string, query: Record<string, string | undefined>) {
+    const q = parse(z.object({ from: z.coerce.date().optional(), to: z.coerce.date().optional(), pipelineId: z.uuid().optional() }), query);
+    const to = q.to ?? new Date();
+    const from = q.from ?? new Date(to.getTime() - 30 * DAY);
+    if (to <= from) throw new BadRequestException("'to' must be after 'from'");
+    if (to.getTime() - from.getTime() > 400 * DAY) throw new BadRequestException("Choose a range of 400 days or less");
+
+    const org = await this.db.client.organisation.findUniqueOrThrow({ where: { id: organisationId }, select: { timezone: true } });
+    const pipeline = await this.db.client.pipeline.findFirst({
+      where: { organisationId, ...(q.pipelineId ? { id: q.pipelineId } : { isDefault: true }) },
+      include: { stages: { orderBy: { position: "asc" } } },
+    });
+    if (!pipeline) throw new BadRequestException("Pipeline not found");
+    const created = { gte: from, lt: to };
+    const leadWhere = { organisationId, deletedAt: null, createdAt: created };
+
+    const [bySourceStatus, byOwnerStatus, spends, apptByStatus, taskStats, pipelineLeads, daily, firstContact] = await Promise.all([
+      this.db.client.lead.groupBy({ by: ["source", "status"], where: leadWhere, _count: { _all: true } }),
+      this.db.client.lead.groupBy({ by: ["assignedUserId", "status"], where: leadWhere, _count: { _all: true } }),
+      this.db.client.sourceSpend.findMany({ where: { organisationId, month: { gte: new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth(), 1)), lt: to } } }),
+      this.db.client.appointment.groupBy({ by: ["status"], where: { organisationId, startsAt: created }, _count: { _all: true } }),
+      this.db.client.$queryRaw<Array<{ completed: bigint; on_time: bigint; overdue_open: bigint }>>`
+        SELECT count(*) FILTER (WHERE status = 'COMPLETED' AND "completedAt" >= ${from} AND "completedAt" < ${to}) AS completed,
+               count(*) FILTER (WHERE status = 'COMPLETED' AND "completedAt" >= ${from} AND "completedAt" < ${to} AND "completedAt" <= "dueAt") AS on_time,
+               count(*) FILTER (WHERE status = 'OPEN' AND "dueAt" < now()) AS overdue_open
+        FROM "FollowUpTask" WHERE "organisationId" = ${organisationId}::uuid`,
+      this.db.client.lead.findMany({ where: { ...leadWhere, stage: { pipelineId: pipeline.id } }, select: { id: true, stageId: true, events: { where: { eventType: { in: ["CREATED", "STAGE_CHANGED"] } }, select: { toValue: true } } } }),
+      // Daily counts bucketed in the organisation's timezone (timestamps are stored in UTC).
+      this.db.client.$queryRaw<Array<{ day: Date; leads: bigint; converted: bigint }>>`
+        SELECT date_trunc('day', ("createdAt" AT TIME ZONE 'UTC') AT TIME ZONE ${org.timezone}) AS day,
+               count(*) AS leads, count(*) FILTER (WHERE status = 'CONVERTED') AS converted
+        FROM "Lead" WHERE "organisationId" = ${organisationId}::uuid AND "deletedAt" IS NULL AND "createdAt" >= ${from} AND "createdAt" < ${to}
+        GROUP BY 1 ORDER BY 1`,
+      // Time from enquiry to first stage move ("first contact"), per lead.
+      this.db.client.$queryRaw<Array<{ hours: number | null }>>`
+        SELECT EXTRACT(EPOCH FROM (min(e."createdAt") - l."createdAt")) / 3600 AS hours
+        FROM "Lead" l LEFT JOIN "LeadEvent" e ON e."leadId" = l.id AND e."eventType" = 'STAGE_CHANGED'
+        WHERE l."organisationId" = ${organisationId}::uuid AND l."deletedAt" IS NULL AND l."createdAt" >= ${from} AND l."createdAt" < ${to}
+        GROUP BY l.id, l."createdAt"`,
+    ]);
+
+    // ---- Totals and per-source performance (one pass over grouped rows)
+    const totals = { leads: 0, open: 0, converted: 0, lost: 0 };
+    const sources = new Map<string, { source: string; leads: number; converted: number; lost: number; spendPaise: number }>();
+    for (const row of bySourceStatus) {
+      const n = row._count._all;
+      const s = sources.get(row.source) ?? { source: row.source, leads: 0, converted: 0, lost: 0, spendPaise: 0 };
+      s.leads += n; totals.leads += n;
+      if (row.status === "CONVERTED") { s.converted += n; totals.converted += n; } else if (row.status === "LOST") { s.lost += n; totals.lost += n; } else totals.open += n;
+      sources.set(row.source, s);
+    }
+    for (const spend of spends) {
+      const s = sources.get(spend.source) ?? { source: spend.source, leads: 0, converted: 0, lost: 0, spendPaise: 0 };
+      s.spendPaise += Number(spend.amountPaise); sources.set(spend.source, s);
+    }
+    const bySource = [...sources.values()].map((s) => ({
+      ...s, spend: s.spendPaise / 100, conversionRate: pct(s.converted, s.converted + s.lost),
+      costPerLead: s.spendPaise && s.leads ? Math.round(s.spendPaise / s.leads) / 100 : null,
+      costPerConversion: s.spendPaise && s.converted ? Math.round(s.spendPaise / s.converted) / 100 : null,
+    })).sort((a, b) => b.leads - a.leads);
+
+    // ---- Funnel: furthest non-lost stage each lead reached (from its stage history), then suffix sums.
+    const funnelStages = pipeline.stages.filter((s) => s.outcome !== "LOST");
+    const posOf = new Map(funnelStages.map((s, i) => [s.id, i]));
+    const reachedCount = new Array<number>(funnelStages.length).fill(0);
+    let lostInPipeline = 0;
+    const lostIds = new Set(pipeline.stages.filter((s) => s.outcome === "LOST").map((s) => s.id));
+    for (const lead of pipelineLeads) {
+      let max = -1;
+      for (const e of lead.events) { const p = e.toValue ? posOf.get(e.toValue) : undefined; if (p !== undefined && p > max) max = p; }
+      const nowPos = posOf.get(lead.stageId); if (nowPos !== undefined && nowPos > max) max = nowPos;
+      if (lostIds.has(lead.stageId)) lostInPipeline++;
+      if (max >= 0) reachedCount[max]!++;
+    }
+    for (let i = reachedCount.length - 2; i >= 0; i--) reachedCount[i]! += reachedCount[i + 1]!;
+    const funnel = funnelStages.map((s, i) => ({ stageId: s.id, name: s.name, outcome: s.outcome, reached: reachedCount[i]!, ofFirst: pct(reachedCount[i]!, reachedCount[0] ?? 0) }));
+
+    // ---- Daily series with zero-filled gaps (day keys are local dates in the org timezone)
+    const fmt = new Intl.DateTimeFormat("en-CA", { timeZone: org.timezone, year: "numeric", month: "2-digit", day: "2-digit" });
+    const byDay = new Map(daily.map((d) => [d.day.toISOString().slice(0, 10), d]));
+    const series: Array<{ date: string; leads: number; converted: number }> = [];
+    for (let t = from.getTime(); t < to.getTime(); t += DAY) {
+      const key = fmt.format(new Date(t));
+      if (series.at(-1)?.date === key) continue;
+      const row = byDay.get(key);
+      series.push({ date: key, leads: Number(row?.leads ?? 0), converted: Number(row?.converted ?? 0) });
+    }
+
+    // ---- Team
+    const owners = new Map<string | null, { leads: number; converted: number; lost: number }>();
+    for (const row of byOwnerStatus) {
+      const o = owners.get(row.assignedUserId) ?? { leads: 0, converted: 0, lost: 0 };
+      o.leads += row._count._all;
+      if (row.status === "CONVERTED") o.converted += row._count._all; else if (row.status === "LOST") o.lost += row._count._all;
+      owners.set(row.assignedUserId, o);
+    }
+    const users = await this.db.client.user.findMany({ where: { id: { in: [...owners.keys()].filter((k): k is string => Boolean(k)) } }, select: { id: true, fullName: true } });
+    const nameOf = new Map(users.map((u) => [u.id, u.fullName]));
+    const team = [...owners.entries()].map(([id, o]) => ({ userId: id, name: id ? nameOf.get(id) ?? "Former member" : "Unassigned", ...o, conversionRate: pct(o.converted, o.converted + o.lost) })).sort((a, b) => b.leads - a.leads);
+
+    // ---- Response time and appointments
+    const hours = firstContact.map((r) => (r.hours === null ? null : Number(r.hours))).filter((h): h is number => h !== null && h >= 0);
+    const appt = Object.fromEntries(apptByStatus.map((a) => [a.status, a._count._all])) as Record<string, number>;
+    const done = appt.COMPLETED ?? 0, missed = appt.NO_SHOW ?? 0;
+    const tasks = taskStats[0]!;
+
+    return {
+      range: { from, to, timezone: org.timezone },
+      note: "Conversions are recorded outcomes (leads moved to a Won stage), not estimated attribution.",
+      totals: { ...totals, conversionRate: pct(totals.converted, totals.converted + totals.lost) },
+      bySource, pipeline: { id: pipeline.id, name: pipeline.name, lost: lostInPipeline, funnel }, series, team,
+      responseTime: { contacted: hours.length, notYetContacted: firstContact.length - hours.length, medianHours: median(hours), within24h: pct(hours.filter((h) => h <= 24).length, firstContact.length) },
+      appointments: { booked: Object.values(appt).reduce((a, b) => a + b, 0), completed: done, noShow: missed, cancelled: appt.CANCELLED ?? 0, showRate: pct(done, done + missed) },
+      followUps: { completed: Number(tasks.completed), completedOnTime: pct(Number(tasks.on_time), Number(tasks.completed)), overdueNow: Number(tasks.overdue_open) },
+    };
+  }
+
+  listSpend(organisationId: string) {
+    return this.db.client.sourceSpend.findMany({ where: { organisationId }, orderBy: [{ month: "desc" }, { source: "asc" }], take: 240 })
+      .then((rows) => rows.map((r) => ({ id: r.id, source: r.source, month: r.month.toISOString().slice(0, 7), amount: Number(r.amountPaise) / 100 })));
+  }
+
+  /** Set (or clear with 0) the spend for one source in one month. Amount in rupees, stored as integer paise. */
+  async setSpend(ctx: Ctx, input: unknown) {
+    const data = parse(z.object({ source: z.string().trim().min(1).max(80), month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, "Use YYYY-MM"), amount: z.number().min(0).max(1e10) }), input);
+    const month = new Date(`${data.month}-01T00:00:00Z`);
+    const amountPaise = BigInt(Math.round(data.amount * 100));
+    const where = { organisationId_source_month: { organisationId: ctx.organisationId, source: data.source, month } };
+    if (amountPaise === 0n) await this.db.client.sourceSpend.deleteMany({ where: { organisationId: ctx.organisationId, source: data.source, month } });
+    else await this.db.client.sourceSpend.upsert({ where, create: { organisationId: ctx.organisationId, source: data.source, month, amountPaise }, update: { amountPaise } });
+    await this.audit.record(ctx, { action: "spend.set", objectType: "SourceSpend", metadata: { source: data.source, month: data.month } });
+    return { source: data.source, month: data.month, amount: data.amount };
+  }
+}

@@ -79,6 +79,10 @@ enum AppointmentStatus {
   NO_SHOW
   CANCELLED
 }
+enum AutomationTrigger {
+  LEAD_CREATED
+  LEAD_STAGE_CHANGED
+}
 enum IntegrationProvider {
   META_WHATSAPP
   META_INSTAGRAM
@@ -116,6 +120,8 @@ model Organisation {
   customFields CustomFieldDefinition[]
   leadSources LeadSource[]
   appointments Appointment[]
+  automationRules AutomationRule[]
+  sourceSpends SourceSpend[]
   @@index([status, createdAt])
 }
 
@@ -513,4 +519,43 @@ model IntegrationEvent {
   @@unique([provider, providerEventId])
   @@index([status, receivedAt])
   @@index([organisationId, receivedAt])
+}
+
+/// "When <trigger> and <conditions>, do <actions>". Runs inside the same transaction as the lead change.
+model AutomationRule {
+  id             String            @id @default(uuid()) @db.Uuid
+  organisationId String            @db.Uuid
+  name           String            @db.VarChar(120)
+  active         Boolean           @default(true)
+  trigger        AutomationTrigger
+  /// { sources?: string[], pipelineId?: uuid, toStageId?: uuid, priorities?: LeadPriority[] }
+  conditions     Json              @default("{}")
+  /// Ordered list: ASSIGN_ROUND_ROBIN { userIds } | CREATE_TASK { title, dueInHours, assignTo } | SET_PRIORITY { priority }
+  actions        Json
+  /// Round-robin position; incremented atomically each time the rule assigns a lead.
+  rrCursor       Int               @default(0)
+  runCount       Int               @default(0)
+  lastRunAt      DateTime?
+  position       Int               @default(0)
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+  organisation   Organisation      @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  @@unique([organisationId, id])
+  @@index([organisationId, trigger, active, position])
+}
+
+/// Marketing spend per lead source per month, for cost-per-lead and cost-per-conversion reporting.
+model SourceSpend {
+  id             String       @id @default(uuid()) @db.Uuid
+  organisationId String       @db.Uuid
+  source         String       @db.VarChar(80)
+  /// First day of the month (UTC), e.g. 2026-12-01
+  month          DateTime     @db.Date
+  /// Amount in paise (integer) to avoid floating-point rounding.
+  amountPaise    BigInt
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  @@unique([organisationId, source, month])
+  @@index([organisationId, month])
 }
