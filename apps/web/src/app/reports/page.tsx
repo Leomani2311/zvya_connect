@@ -124,8 +124,8 @@ function AiInsights({ orgId, days, pipelineId }: { orgId: string; days: number; 
     <div className="panel-heading"><div><div className="panel-title">AI insights</div><div className="panel-description">A plain-English read of these numbers with suggested next steps. Only totals are shared with the AI, never customer details.</div></div>
       <button className="button secondary" disabled={busy || !orgId} onClick={() => void generate()}>{busy ? "Thinking…" : data ? "Refresh" : "Generate"}</button></div>
     {error && <p className="error-text">{error}</p>}
-    {data && <><p style={{ fontSize: 13, fontWeight: 600, color: "#304148", margin: "0 0 10px" }}>{data.headline}</p>
-      {data.insights.map((i) => <div className="task-row" key={i.title}><span className={`badge ${i.priority === "high" ? "amber" : ""}`}>{i.priority}</span><div><div className="task-title">{i.title}</div><div className="task-meta" style={{ whiteSpace: "normal" }}>{i.finding}</div><div className="task-meta" style={{ whiteSpace: "normal", color: "#0369a1" }}>Next step: {i.action}</div></div></div>)}
+    {data && <><p style={{ fontSize: 13, fontWeight: 600, color: "var(--navy-800)", margin: "0 0 10px" }}>{data.headline}</p>
+      {data.insights.map((i) => <div className="task-row" key={i.title}><span className={`badge ${i.priority === "high" ? "amber" : ""}`}>{i.priority}</span><div><div className="task-title">{i.title}</div><div className="task-meta" style={{ whiteSpace: "normal" }}>{i.finding}</div><div className="task-meta" style={{ whiteSpace: "normal", color: "var(--blue-700)" }}>Next step: {i.action}</div></div></div>)}
       <p className="public-note">AI-generated from your report; check before acting.</p></>}
   </section>;
 }

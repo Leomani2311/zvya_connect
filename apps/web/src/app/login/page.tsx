@@ -3,8 +3,9 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { FormEvent, useEffect, useState } from "react";
-import { ArrowRight, HeartPulse } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 import { api } from "@/lib/api";
+import { AuthAside } from "@/components/auth-aside";
 
 type LoginResponse = { user: { id: string; fullName: string }; organisations: Array<{ organisation: { id: string; name: string } }> };
 type MfaChallenge = { mfaRequired: true; mfaToken: string };
@@ -62,11 +63,7 @@ export default function LoginPage() {
   }
 
   return <main className="login-screen">
-    <aside className="login-aside">
-      <div className="brand"><span className="brand-mark"><HeartPulse size={18} /></span><span className="brand-name">zyva connect</span></div>
-      <div className="login-copy"><h1>Every enquiry deserves a thoughtful follow-up.</h1><p>Bring your healthcare relationships, team follow-ups, and customer conversations into one clear workspace.</p></div>
-      <div style={{ color: "#0369a1", fontSize: 11 }}>A ZyvaCare product · Built for healthcare teams</div>
-    </aside>
+    <AuthAside title={<>Every enquiry deserves a <em>thoughtful</em> follow-up.</>} text="Bring your healthcare relationships, team follow-ups, and customer conversations into one clear workspace." points={["Leads, customers and appointments in one place", "Consent-aware WhatsApp, SMS and email", "Each clinic's data kept strictly separate"]} />
     <section className="login-main"><div className="login-card">
       {mfaToken ? <>
         <div className="eyebrow">Two-step verification</div><h2>Enter your code</h2><p>Open your authenticator app and enter the 6-digit code for Zyva Connect. Lost your phone? Enter one of your recovery codes instead.</p>
@@ -86,13 +83,13 @@ export default function LoginPage() {
           <button type="button" className="demo-fill" onClick={() => { setEmail("admin@zyvaconnect.com"); setPassword("ZyvaDemo!2026"); }}>Fill demo admin (owner)</button>
           <button type="button" className="demo-fill" onClick={() => { setEmail("demo@zyvaconnect.com"); setPassword("ZyvaDemo!2026"); }}>Fill demo staff</button>
         </div>}
-        <div style={{ textAlign: "right", margin: "-5px 0 13px" }}><Link href="/forgot-password" style={{ color: "#0284c7", textDecoration: "none", fontSize: 10, fontWeight: 650 }}>Forgot password?</Link></div>
-        {error && <div className="form-message" role="alert">{error} {error.toLowerCase().includes("verify") && <button type="button" onClick={() => void resendVerification()} disabled={resending} style={{ marginLeft: 6, border: 0, background: "transparent", color: "#0284c7", fontWeight: 700, cursor: "pointer" }}>{resending ? "Sending…" : "Resend link"}</button>}</div>}
+        <div style={{ textAlign: "right", margin: "-5px 0 13px" }}><Link href="/forgot-password" style={{ color: "var(--brand-blue)", textDecoration: "none", fontSize: 10, fontWeight: 650 }}>Forgot password?</Link></div>
+        {error && <div className="form-message" role="alert">{error} {error.toLowerCase().includes("verify") && <button type="button" onClick={() => void resendVerification()} disabled={resending} style={{ marginLeft: 6, border: 0, background: "transparent", color: "var(--brand-blue)", fontWeight: 700, cursor: "pointer" }}>{resending ? "Sending…" : "Resend link"}</button>}</div>}
         {resendState && <div className="form-message success" role="status">{resendState}</div>}
         <button className="button wide" disabled={busy}>{busy ? "Signing in…" : <>Sign in <ArrowRight size={15} /></>}</button>
       </form>
       </>}
-      <div className="login-foot">New to Zyva Connect? <Link href="/register" style={{ color: "#0284c7", fontWeight: 700, textDecoration: "none" }}>Create an organisation</Link><br /><br />By continuing, you agree to use this workspace for customer relationship management. Do not enter clinical records.</div>
+      <div className="login-foot">New to Zyva Connect? <Link href="/register" style={{ color: "var(--brand-blue)", fontWeight: 700, textDecoration: "none" }}>Create an organisation</Link><br /><br />By continuing, you agree to use this workspace for customer relationship management. Do not enter clinical records.</div>
     </div></section>
   </main>;
 }

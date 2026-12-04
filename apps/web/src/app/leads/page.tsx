@@ -19,7 +19,7 @@ type Score = { score: number; band: "hot" | "warm" | "cold"; reasons: string[] }
 const BAND_BADGE = { hot: "green", warm: "amber", cold: "" } as const;
 function ScoreBadge({ s }: { s?: Score }) {
   if (!s) return null;
-  return <span className={`badge ${BAND_BADGE[s.band]}`} title={`Lead score ${s.score}/100\n${s.reasons.join("\n")}`}>{s.band} · {s.score}</span>;
+  return <span className={`badge ${BAND_BADGE[s.band]}`} title={`Lead score ${s.score}/100\n${s.reasons.join("\n")}`}>{s.band} Â· {s.score}</span>;
 }
 
 const OUTCOME_COLOR = { OPEN: "", WON: "green", LOST: "amber" } as const;
@@ -98,7 +98,7 @@ export default function LeadsPage() {
         ...quick, phone: quick.phone || undefined, email: quick.email || undefined, assignedUserId: quick.assignedUserId || undefined,
         pipelineId: pipeline?.id, customFields: quickFields,
       }) });
-      setNotice(result.existingCustomer ? `${result.customer.fullName} was already a customer — new lead added to their record.` : `Lead created for ${result.customer.fullName}.`);
+      setNotice(result.existingCustomer ? `${result.customer.fullName} was already a customer â€” new lead added to their record.` : `Lead created for ${result.customer.fullName}.`);
       setQuick(emptyQuick); setQuickFields({}); setPanel(""); await Promise.all([loadLeads(), loadSetup()]);
     } catch (e) { setError(e instanceof Error ? e.message : "Unable to save"); }
     finally { setBusy(false); }
@@ -132,18 +132,18 @@ export default function LeadsPage() {
         <div className="field"><label htmlFor="q-owner">Owner</label><select id="q-owner" className="select-control" value={quick.assignedUserId} onChange={(e) => setQuick({ ...quick, assignedUserId: e.target.value })}><option value="">Unassigned</option>{members.map((m) => <option key={m.user.id} value={m.user.id}>{m.user.fullName}</option>)}</select></div>
         <div className="field"><label htmlFor="q-priority">Priority</label><select id="q-priority" className="select-control" value={quick.priority} onChange={(e) => setQuick({ ...quick, priority: e.target.value })}>{["LOW", "NORMAL", "HIGH", "URGENT"].map((p) => <option key={p} value={p}>{p[0] + p.slice(1).toLowerCase()}</option>)}</select></div>
         <CustomFieldInputs defs={fieldDefs} values={quickFields} onChange={setQuickFields} />
-        <div className="form-actions"><button className="button" disabled={busy}>{busy ? "Saving…" : `Add to ${pipeline?.name ?? "pipeline"}`}</button><button type="button" className="button secondary" onClick={() => setPanel("")}>Cancel</button></div>
+        <div className="form-actions"><button className="button" disabled={busy}>{busy ? "Savingâ€¦" : `Add to ${pipeline?.name ?? "pipeline"}`}</button><button type="button" className="button secondary" onClick={() => setPanel("")}>Cancel</button></div>
         <p className="form-hint">Do not record symptoms, diagnoses or treatment details.</p>
       </form></div>}
 
     {panel === "existing" && <div className="panel" style={{ marginBottom: 16 }}><div className="panel-title" style={{ marginBottom: 15 }}>New lead for an existing customer</div>{customers.length ? <form className="form-grid" onSubmit={submitExisting}>
-      <div className="field"><label htmlFor="lead-customer">Customer</label><select id="lead-customer" className="select-control" value={form.customerId} onChange={(e) => setForm({ ...form, customerId: e.target.value })}>{customers.map((c) => <option key={c.id} value={c.id}>{c.fullName}{c.phone ? ` · ${c.phone}` : ""}</option>)}</select></div>
+      <div className="field"><label htmlFor="lead-customer">Customer</label><select id="lead-customer" className="select-control" value={form.customerId} onChange={(e) => setForm({ ...form, customerId: e.target.value })}>{customers.map((c) => <option key={c.id} value={c.id}>{c.fullName}{c.phone ? ` Â· ${c.phone}` : ""}</option>)}</select></div>
       <div className="field"><label htmlFor="lead-stage">Stage</label><select id="lead-stage" className="select-control" value={form.stageId} onChange={(e) => setForm({ ...form, stageId: e.target.value })}>{stages.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></div>
       <div className="field"><label htmlFor="lead-source">Source</label><select id="lead-source" className="select-control" value={form.source} onChange={(e) => setForm({ ...form, source: e.target.value })}>{sources.map((s) => <option key={s.id}>{s.name}</option>)}</select></div>
       <div className="field"><label htmlFor="lead-priority">Priority</label><select id="lead-priority" className="select-control" value={form.priority} onChange={(e) => setForm({ ...form, priority: e.target.value })}>{["LOW", "NORMAL", "HIGH", "URGENT"].map((p) => <option key={p} value={p}>{p[0] + p.slice(1).toLowerCase()}</option>)}</select></div>
       <CustomFieldInputs defs={fieldDefs} values={formFields} onChange={setFormFields} />
-      <div className="form-actions"><button className="button" disabled={busy}>{busy ? "Saving…" : "Create lead"}</button><button type="button" className="button secondary" onClick={() => setPanel("")}>Cancel</button></div>
-    </form> : <div className="empty"><strong>Add a customer first</strong><p>Or use “New enquiry”, which creates the customer for you.</p></div>}</div>}
+      <div className="form-actions"><button className="button" disabled={busy}>{busy ? "Savingâ€¦" : "Create lead"}</button><button type="button" className="button secondary" onClick={() => setPanel("")}>Cancel</button></div>
+    </form> : <div className="empty"><strong>Add a customer first</strong><p>Or use â€œNew enquiryâ€, which creates the customer for you.</p></div>}</div>}
 
     <div className="panel">
       <div className="panel-heading" style={{ flexWrap: "wrap", gap: 10 }}>
@@ -153,8 +153,8 @@ export default function LeadsPage() {
           <Link href="/settings/pipelines" className="customer-link" style={{ fontSize: 11 }}>Edit stages</Link>
         </div>
         <div className="form-actions" style={{ margin: 0 }}>
-          <button className={`button secondary`} aria-pressed={view === "board"} style={view === "board" ? { borderColor: "#87cefa", background: "#f0f9ff" } : undefined} onClick={() => setViewSaved("board")}><Columns3 size={14} /> Board</button>
-          <button className={`button secondary`} aria-pressed={view === "list"} style={view === "list" ? { borderColor: "#87cefa", background: "#f0f9ff" } : undefined} onClick={() => setViewSaved("list")}><List size={14} /> List</button>
+          <button className={`button secondary`} aria-pressed={view === "board"} onClick={() => setViewSaved("board")}><Columns3 size={14} /> Board</button>
+          <button className={`button secondary`} aria-pressed={view === "list"} onClick={() => setViewSaved("list")}><List size={14} /> List</button>
         </div>
       </div>
       {view === "board" ? <div className="kanban">{stages.map((stage) => {
@@ -163,15 +163,15 @@ export default function LeadsPage() {
           <div className="kanban-head"><span>{stage.name}</span><span className={`badge ${OUTCOME_COLOR[stage.outcome]}`}>{items.length}</span></div>
           {items.map((lead) => <article key={lead.id} className={`kanban-card ${dragId === lead.id ? "dragging" : ""}`} draggable onDragStart={(e) => { setDragId(lead.id); e.dataTransfer.setData("text/plain", lead.id); }} onDragEnd={() => setDragId("")}>
             <div style={{ display: "flex", justifyContent: "space-between", gap: 6, alignItems: "flex-start" }}><div className="person-name">{lead.customer.fullName}</div><ScoreBadge s={scores[lead.id]} /></div>
-            <div className="person-meta">{lead.source} · {new Date(lead.createdAt).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}</div>
+            <div className="person-meta">{lead.source} Â· {new Date(lead.createdAt).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}</div>
             <div className="kanban-meta"><span className={`badge ${lead.priority === "URGENT" || lead.priority === "HIGH" ? "amber" : ""}`}>{lead.priority.toLowerCase()}</span><span className="person-meta">{lead.assignedUser?.fullName ?? "Unassigned"}</span></div>
             <select aria-label={`Move ${lead.customer.fullName}`} className="select-control kanban-move" value={lead.stage.id} onChange={(e) => void move(lead.id, e.target.value)}>{stages.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select>
           </article>)}
           {!items.length && <div className="kanban-empty">Drop leads here</div>}
         </section>;
       })}</div>
-      : leads.length ? <div className="table-wrap"><table><thead><tr><th>Customer</th><th>Source</th><th>Stage</th><th>Priority</th><th>Owner</th><th>Created</th></tr></thead><tbody>{leads.map((lead) => <tr key={lead.id}><td><div className="person-cell"><span className="person-dot"><Target size={13} /></span><span><span className="person-name">{lead.customer.fullName}</span><span className="person-meta" style={{ display: "block" }}>{lead.customer.phone || "—"}</span></span></div></td><td>{lead.source}</td><td><select aria-label={`Stage for ${lead.customer.fullName}`} className="select-control" value={lead.stage.id} onChange={(e) => void move(lead.id, e.target.value)}>{stages.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></td><td><span className={`badge ${lead.priority === "URGENT" || lead.priority === "HIGH" ? "amber" : ""}`}>{lead.priority.toLowerCase()}</span></td><td>{lead.assignedUser?.fullName || "Unassigned"}</td><td>{new Date(lead.createdAt).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}</td></tr>)}</tbody></table></div>
-      : <div className="empty"><div className="empty-icon"><Target size={17} /></div><strong>No leads in this pipeline yet</strong><p>Use “New enquiry” to log a walk-in, call or message.</p></div>}
+      : leads.length ? <div className="table-wrap"><table><thead><tr><th>Customer</th><th>Source</th><th>Stage</th><th>Priority</th><th>Owner</th><th>Created</th></tr></thead><tbody>{leads.map((lead) => <tr key={lead.id}><td><div className="person-cell"><span className="person-dot"><Target size={13} /></span><span><span className="person-name">{lead.customer.fullName}</span><span className="person-meta" style={{ display: "block" }}>{lead.customer.phone || "â€”"}</span></span></div></td><td>{lead.source}</td><td><select aria-label={`Stage for ${lead.customer.fullName}`} className="select-control" value={lead.stage.id} onChange={(e) => void move(lead.id, e.target.value)}>{stages.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></td><td><span className={`badge ${lead.priority === "URGENT" || lead.priority === "HIGH" ? "amber" : ""}`}>{lead.priority.toLowerCase()}</span></td><td>{lead.assignedUser?.fullName || "Unassigned"}</td><td>{new Date(lead.createdAt).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}</td></tr>)}</tbody></table></div>
+      : <div className="empty"><div className="empty-icon"><Target size={17} /></div><strong>No leads in this pipeline yet</strong><p>Use â€œNew enquiryâ€ to log a walk-in, call or message.</p></div>}
     </div>
   </AppShell>;
 }

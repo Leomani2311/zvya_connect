@@ -45,7 +45,7 @@ export default function AuditPage() {
           <td>{new Date(e.createdAt).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</td>
           <td>{e.actor?.fullName ?? <span className="muted">System / website form</span>}</td>
           <td><span className="badge">{e.action}</span></td>
-          <td style={{ whiteSpace: "normal", color: "#556469" }}>{describe(e.metadata)}</td>
+          <td style={{ whiteSpace: "normal", color: "var(--text)" }}>{describe(e.metadata)}</td>
         </tr>)}
       </tbody></table></div> : !loading && <div className="empty"><div className="empty-icon"><ScrollText size={17} /></div><strong>No activity yet</strong><p>Changes made from now on will appear here.</p></div>}
       {cursor && <button className="button secondary" style={{ marginTop: 12 }} disabled={loading} onClick={() => void load(cursor)}>{loading ? "Loading…" : "Load older"}</button>}

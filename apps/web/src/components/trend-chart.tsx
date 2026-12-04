@@ -1,9 +1,9 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 
-// Validated categorical pair (light surface): ΔE CVD 23.4, normal 30.6, contrast ≥ 3:1.
-export const SERIES_COLORS = ["#0284c7", "#d97706"] as const;
+// Deep sky blue and pastel purple from the theme: both ≥3:1 against white, so thin lines stay visible.
+export const SERIES_COLORS = ["#0284c7", "#9275f5"] as const;
 
 type Point = { date: string } & Record<string, number | string>;
 type Series = { key: string; label: string };
@@ -15,6 +15,7 @@ type Series = { key: string; label: string };
 export function TrendChart({ data, series, height = 220 }: { data: Point[]; series: Series[]; height?: number }) {
   const [hover, setHover] = useState<number | null>(null);
   const [asTable, setAsTable] = useState(false);
+  const chartId = useId().replace(/:/g, "");
   const svgRef = useRef<SVGSVGElement>(null);
   const width = 720, pad = { top: 14, right: 86, bottom: 26, left: 34 };
   const innerW = width - pad.left - pad.right, innerH = height - pad.top - pad.bottom;
@@ -51,19 +52,28 @@ export function TrendChart({ data, series, height = 220 }: { data: Point[]; seri
     </tbody></table></div> :
     <div style={{ position: "relative" }}>
       <svg ref={svgRef} viewBox={`0 0 ${width} ${height}`} width="100%" role="img" aria-label={`${series.map((s) => s.label).join(" and ")} per day`} onPointerMove={onMove} onPointerLeave={() => setHover(null)} style={{ display: "block", touchAction: "pan-y" }}>
-        {ticks.map((t) => <g key={t}><line x1={pad.left} x2={pad.left + innerW} y1={y(t)} y2={y(t)} stroke="#e3eef5" strokeWidth={1} /><text x={pad.left - 6} y={y(t)} dy="0.32em" textAnchor="end" fontSize={10} fill="#77858b">{t}</text></g>)}
-        {data.map((d, i) => i % labelEvery === 0 || i === data.length - 1 ? <text key={d.date} x={x(i)} y={height - 8} textAnchor="middle" fontSize={10} fill="#77858b">{fmtDay(d.date)}</text> : null)}
-        {hover !== null && <line x1={x(hover)} x2={x(hover)} y1={pad.top} y2={pad.top + innerH} stroke="#94a3b8" strokeWidth={1} strokeDasharray="3 3" />}
+        {ticks.map((t) => <g key={t}><line x1={pad.left} x2={pad.left + innerW} y1={y(t)} y2={y(t)} stroke="#e3e9f2" strokeWidth={1} /><text x={pad.left - 6} y={y(t)} dy="0.32em" textAnchor="end" fontSize={10} fill="#6b7a90">{t}</text></g>)}
+        {data.map((d, i) => i % labelEvery === 0 || i === data.length - 1 ? <text key={d.date} x={x(i)} y={height - 8} textAnchor="middle" fontSize={10} fill="#6b7a90">{fmtDay(d.date)}</text> : null)}
+        {hover !== null && <line x1={x(hover)} x2={x(hover)} y1={pad.top} y2={pad.top + innerH} stroke="#98a4b5" strokeWidth={1} strokeDasharray="3 3" />}
+        <defs>
+          <filter id={`${chartId}-lift`} x="-5%" y="-20%" width="110%" height="160%"><feDropShadow dx="0" dy="4" stdDeviation="3" floodOpacity=".22" /></filter>
+          {series.map((s, si) => <linearGradient key={s.key} id={`${chartId}-fill-${si}`} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={SERIES_COLORS[si]} stopOpacity={0.22} />
+            <stop offset="100%" stopColor={SERIES_COLORS[si]} stopOpacity={0} />
+          </linearGradient>)}
+        </defs>
         {series.map((s, si) => {
           const path = data.map((d, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(Number(d[s.key]) || 0).toFixed(1)}`).join("");
+          const area = data.length ? `${path}L${x(data.length - 1).toFixed(1)},${pad.top + innerH}L${x(0).toFixed(1)},${pad.top + innerH}Z` : "";
           const last = data.at(-1);
           return <g key={s.key}>
-            <path d={path} fill="none" stroke={SERIES_COLORS[si]} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
-            {last && <text x={x(data.length - 1) + 8} y={y(Number(last[s.key]) || 0)} dy="0.32em" fontSize={11} fill="#304148">{s.label}</text>}
+            {area && <path d={area} fill={`url(#${chartId}-fill-${si})`} stroke="none" />}
+            <path d={path} fill="none" stroke={SERIES_COLORS[si]} strokeWidth={2.5} strokeLinejoin="round" strokeLinecap="round" filter={`url(#${chartId}-lift)`} />
+            {last && <text x={x(data.length - 1) + 8} y={y(Number(last[s.key]) || 0)} dy="0.32em" fontSize={11} fill="#0b1f3a">{s.label}</text>}
             {hover !== null && <circle cx={x(hover)} cy={y(Number(data[hover]![s.key]) || 0)} r={4.5} fill={SERIES_COLORS[si]} stroke="#fff" strokeWidth={2} />}
           </g>;
         })}
-        <line x1={pad.left} x2={pad.left + innerW} y1={pad.top + innerH} y2={pad.top + innerH} stroke="#cbd5e1" strokeWidth={1} />
+        <line x1={pad.left} x2={pad.left + innerW} y1={pad.top + innerH} y2={pad.top + innerH} stroke="#d5deea" strokeWidth={1} />
       </svg>
       {hover !== null && data[hover] && <div className="chart-tooltip" style={{ left: `${(x(hover) / width) * 100}%`, transform: x(hover) > width * 0.6 ? "translateX(calc(-100% - 10px))" : "translateX(10px)" }}>
         <strong>{fmtDay(data[hover]!.date)}</strong>

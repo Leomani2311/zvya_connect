@@ -69,7 +69,7 @@ export default function ImportCustomersPage() {
       <div className="panel-heading"><div><div className="panel-title">2. Review</div><div className="panel-description">Matched columns: {Object.entries(preview.columns).map(([field, column]) => `${column} → ${field}`).join(", ")}</div></div></div>
       <div className="manage-stat-grid" style={{ gridTemplateColumns: "repeat(4,minmax(0,1fr))", marginBottom: 14 }}>
         {([["ready", "Ready to import"], ["invalid", "Need fixing"], ["duplicate_in_file", "Repeated in file"], ["existing_customer", "Already customers"]] as const).map(([key, label]) =>
-          <button key={key} className="manage-stat" style={{ textAlign: "left", cursor: "pointer", outline: filter === key ? "2px solid #87cefa" : undefined }} onClick={() => setFilter(filter === key ? "all" : key)}><span>{label}</span><strong>{preview.summary[key]}</strong></button>)}
+          <button key={key} className="manage-stat" style={{ textAlign: "left", cursor: "pointer", outline: filter === key ? "2px solid var(--blue-500)" : undefined }} onClick={() => setFilter(filter === key ? "all" : key)}><span>{label}</span><strong>{preview.summary[key]}</strong></button>)}
       </div>
       <div className="table-wrap" style={{ maxHeight: 420 }}><table><thead><tr><th>Row</th><th>Name</th><th>Result</th><th>Details</th></tr></thead><tbody>
         {rows.slice(0, 500).map((r) => <tr key={r.row}><td>{r.row}</td><td>{r.fullName || "—"}</td><td><span className={`badge ${STATUS_LABEL[r.status][1]}`}>{STATUS_LABEL[r.status][0]}</span></td><td style={{ whiteSpace: "normal" }}>{r.messages.join("; ") || "—"}</td></tr>)}

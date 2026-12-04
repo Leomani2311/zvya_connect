@@ -23,6 +23,15 @@ export default function CustomersPage() {
   const [fieldDefs, setFieldDefs] = useState<FieldDef[]>([]);
   const [fieldValues, setFieldValues] = useState<FieldValues>({});
   useEffect(() => { if (orgId) api<FieldDef[]>(`/organisations/${orgId}/custom-fields?entity=CUSTOMER`).then(setFieldDefs).catch(() => undefined); }, [orgId]);
+  // The global search in the top bar opens /customers?q=… or, when already here, sends a zyva:search event.
+  useEffect(() => {
+    const apply = (term: string) => { setQuery(term); setSearch(term); };
+    const initial = new URLSearchParams(window.location.search).get("q");
+    if (initial) apply(initial.trim());
+    const onSearch = (event: Event) => apply((event as CustomEvent<string>).detail);
+    window.addEventListener("zyva:search", onSearch);
+    return () => window.removeEventListener("zyva:search", onSearch);
+  }, []);
 
   const load = useCallback(async () => {
     if (!orgId) return;
@@ -69,7 +78,7 @@ export default function CustomersPage() {
       <p className="form-hint">A new enquiry does not automatically mean the customer has consented to marketing.</p>
     </form></div>}
     <div className="panel">
-      <form className="searchbar" onSubmit={(e) => { e.preventDefault(); setSearch(query.trim()); }}><Search size={16} color="#839194" /><input aria-label="Search customers" placeholder="Search by name, phone, or email" value={query} onChange={(e) => setQuery(e.target.value)} /><button className="button secondary">Search</button></form>
+      <form className="searchbar" onSubmit={(e) => { e.preventDefault(); setSearch(query.trim()); }}><Search size={16} color="var(--faint)" /><input aria-label="Search customers" placeholder="Search by name, phone, or email" value={query} onChange={(e) => setQuery(e.target.value)} /><button className="button secondary">Search</button></form>
       {customers.length ? <div className="table-wrap"><table><thead><tr><th>Customer</th><th>Source</th><th>City</th><th>Status</th><th>Added</th></tr></thead><tbody>{customers.map((customer) => <tr key={customer.id}><td><div className="person-cell"><span className="person-dot">{customer.fullName.split(" ").map((part) => part[0]).slice(0, 2).join("").toUpperCase()}</span><span><Link href={`/customers/${customer.id}`} className="person-name customer-link">{customer.fullName}</Link><span className="person-meta" style={{ display: "block" }}>{customer.phone || customer.email || "No contact method"}</span></span></div></td><td>{customer.source || "—"}</td><td>{customer.city || "—"}</td><td><span className="badge green">{customer.status.toLowerCase()}</span></td><td>{new Date(customer.createdAt).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}</td></tr>)}</tbody></table></div> : <div className="empty"><div className="empty-icon"><UserRoundPlus size={17} /></div><strong>{search ? "No matching customers" : "Your directory is ready"}</strong><p>{search ? "Try a different name, phone number, or email." : "Add a customer to start keeping enquiry details and follow-up context in one place."}</p>{!search && <button className="button secondary" onClick={() => setShowForm(true)}>Add your first customer</button>}</div>}
       <div className="table-foot">{customers.length} {customers.length === 1 ? "record" : "records"} shown</div>
     </div>

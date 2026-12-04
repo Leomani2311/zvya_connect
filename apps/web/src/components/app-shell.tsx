@@ -2,11 +2,13 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Building2, CalendarClock, ChartNoAxesCombined, Kanban, ListPlus, CheckSquare, ChevronDown, ContactRound, HeartPulse, LayoutDashboard, LogOut, ScrollText, Settings2, Share2, ShieldCheck, UsersRound, Zap, Megaphone, MessageSquare, Plug } from "lucide-react";
-import { ReactNode, useEffect, useState } from "react";
+import { Bell, Building2, CalendarClock, ChartNoAxesCombined, Kanban, ListPlus, CheckSquare, ChevronDown, ChevronRight, ContactRound, HeartPulse, LayoutDashboard, LogOut, Menu, ScrollText, Search, Settings2, Share2, ShieldCheck, UsersRound, X, Zap, Megaphone, MessageSquare, Plug } from "lucide-react";
+import { FormEvent, ReactNode, useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
+import { useTiltEffects } from "./use-tilt-effects";
 
-type Me = { user: { id: string; fullName: string }; organisations: Array<{ role: string; organisation: { id: string; name: string } }> };
+type Me = { user: { id: string; fullName: string; email?: string }; organisations: Array<{ role: string; organisation: { id: string; name: string } }> };
+type Counts = { openTasks: number; overdueTasks: number };
 
 const nav = [
   { label: "Overview", href: "/dashboard", icon: LayoutDashboard },
@@ -17,14 +19,68 @@ const nav = [
   { label: "Follow-ups", href: "/tasks", icon: CheckSquare },
 ];
 
+const manage = [
+  { label: "Team", href: "/team", icon: UsersRound },
+  { label: "Branches", href: "/branches", icon: Building2 },
+  { label: "Pipelines", href: "/settings/pipelines", icon: Kanban },
+  { label: "Fields & sources", href: "/settings/fields", icon: ListPlus },
+  { label: "Automation", href: "/settings/automation", icon: Zap },
+  { label: "Messaging", href: "/settings/messaging", icon: MessageSquare },
+  { label: "Integrations", href: "/settings/integrations", icon: Plug },
+  { label: "Lead capture", href: "/settings/lead-capture", icon: Share2, prefix: true },
+  { label: "Reports", href: "/reports", icon: ChartNoAxesCombined },
+  { label: "Audit log", href: "/audit", icon: ScrollText },
+  { label: "Security", href: "/settings/security", icon: ShieldCheck },
+  { label: "Settings", href: "/settings", icon: Settings2 },
+];
+
 const MANAGE_PATHS = ["/team", "/branches", "/reports", "/settings", "/audit"];
+const MANAGE_OPEN_KEY = "zyva:manage-open";
+
+/** Breadcrumb trail from the URL, using the navigation labels. */
+function crumbsFor(pathname: string, section: string) {
+  const all = [...nav, ...manage];
+  const exact = all.find((item) => item.href === pathname);
+  if (exact) return MANAGE_PATHS.some((p) => pathname.startsWith(p)) ? ["Manage", exact.label] : [exact.label];
+  const parent = all.filter((item) => pathname.startsWith(`${item.href}/`)).sort((a, b) => b.href.length - a.href.length)[0];
+  if (!parent) return [section];
+  const rest = pathname.slice(parent.href.length + 1).split("/")[0] ?? "";
+  const label = /^[0-9a-f-]{36}$/i.test(rest) ? "Details" : rest.charAt(0).toUpperCase() + rest.slice(1).replace(/-/g, " ");
+  return [parent.label, label];
+}
+
+/** Closes a dropdown on outside click or Escape. */
+function useDismiss(open: boolean, close: () => void) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onPointer = (event: PointerEvent) => { if (ref.current && !ref.current.contains(event.target as Node)) close(); };
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") close(); };
+    document.addEventListener("pointerdown", onPointer);
+    document.addEventListener("keydown", onKey);
+    return () => { document.removeEventListener("pointerdown", onPointer); document.removeEventListener("keydown", onKey); };
+  }, [open, close]);
+  return ref;
+}
 
 export function AppShell({ children, section = "Overview" }: { children: ReactNode; section?: string }) {
   const pathname = usePathname();
   const router = useRouter();
   const [me, setMe] = useState<Me | null>(null);
   const [orgId, setOrgId] = useState("");
-  const [manageOpen, setManageOpen] = useState(MANAGE_PATHS.some((path) => pathname.startsWith(path)));
+  // Manage group is open by default; if the user closes it, that choice is remembered across pages.
+  const [manageOpen, setManageOpen] = useState(true);
+  useEffect(() => { if (localStorage.getItem(MANAGE_OPEN_KEY) === "false") setManageOpen(false); }, []);
+  const toggleManage = () => setManageOpen((open) => { localStorage.setItem(MANAGE_OPEN_KEY, String(!open)); return !open; });
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [menu, setMenu] = useState<"" | "notifications" | "profile">("");
+  const [counts, setCounts] = useState<Counts | null>(null);
+  const [term, setTerm] = useState("");
+  const closeMenu = useRef(() => setMenu("")).current;
+  const notificationsRef = useDismiss(menu === "notifications", closeMenu);
+  const profileRef = useDismiss(menu === "profile", closeMenu);
+  useTiltEffects();
+
   useEffect(() => {
     const saved = localStorage.getItem("zyva_organisation") ?? "";
     setOrgId(saved);
@@ -37,11 +93,33 @@ export function AppShell({ children, section = "Overview" }: { children: ReactNo
       }
     }).catch(() => router.replace("/login"));
   }, [router]);
-  const currentOrganisation = me?.organisations.find((item) => item.organisation.id === orgId)?.organisation ?? me?.organisations[0]?.organisation;
+  const membership = me?.organisations.find((item) => item.organisation.id === orgId) ?? me?.organisations[0];
+  const currentOrganisation = membership?.organisation;
   const initials = (me?.user.fullName ?? "Z").split(" ").map((part) => part[0]).slice(0, 2).join("").toUpperCase();
+
   useEffect(() => {
-    if (MANAGE_PATHS.some((path) => pathname.startsWith(path))) setManageOpen(true);
+    setSidebarOpen(false);
+    setMenu("");
   }, [pathname]);
+
+  // Follow-up counts for the notification bell.
+  useEffect(() => {
+    if (!currentOrganisation?.id) return;
+    api<Counts>(`/organisations/${currentOrganisation.id}/analytics/dashboard`).then(setCounts).catch(() => setCounts(null));
+  }, [currentOrganisation?.id, pathname]);
+
+  function switchOrganisation(id: string) {
+    setOrgId(id);
+    localStorage.setItem("zyva_organisation", id);
+    window.dispatchEvent(new CustomEvent("zyva:organisation", { detail: id }));
+  }
+
+  function runSearch(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const q = term.trim();
+    if (pathname === "/customers") window.dispatchEvent(new CustomEvent("zyva:search", { detail: q }));
+    router.push(q ? `/customers?q=${encodeURIComponent(q)}` : "/customers");
+  }
 
   async function signOut() {
     await api("/auth/logout", { method: "POST" }).catch(() => undefined);
@@ -49,37 +127,89 @@ export function AppShell({ children, section = "Overview" }: { children: ReactNo
     router.replace("/login");
   }
 
-  return <div className="app-frame">
-    <aside className="sidebar">
-      <div className="brand"><span className="brand-mark"><HeartPulse size={17} /></span><span className="brand-name">zyva connect</span></div>
-      <div className="workspace-label">Workspace</div>
-      <div className="nav-list">{nav.map(({ label, href, icon: Icon }) => <Link key={href} className={`nav-item ${pathname === href ? "active" : ""}`} href={href}><Icon size={16} strokeWidth={1.8} /><span className="nav-label">{label}</span></Link>)}</div>
-      <button className="manage-trigger" title="Manage" aria-label="Manage" aria-expanded={manageOpen} onClick={() => setManageOpen((open) => !open)}><Settings2 size={15} /><span className="nav-label">Manage</span><ChevronDown size={13} className={manageOpen ? "manage-chevron open" : "manage-chevron"} /></button>
+  const crumbs = crumbsFor(pathname, section);
+  const alerts = counts?.overdueTasks ?? 0;
+
+  return <div className={`app-frame ${sidebarOpen ? "sidebar-open" : ""}`}>
+    <div className="sidebar-backdrop" onClick={() => setSidebarOpen(false)} aria-hidden="true" />
+    <aside className="sidebar" aria-label="Main navigation">
+      <div className="brand">
+        <span className="brand-mark"><HeartPulse size={17} /></span><span className="brand-name">zyva connect</span>
+        <button className="icon-button sidebar-close" aria-label="Close menu" onClick={() => setSidebarOpen(false)}><X size={17} /></button>
+      </div>
+
+      <div className="sidebar-workspace">
+        <span className="workspace-badge">{(currentOrganisation?.name ?? "W").charAt(0).toUpperCase()}</span>
+        <div className="workspace-text">
+          <span className="workspace-label">Workspace</span>
+          {me && me.organisations.length > 1
+            ? <select className="workspace-select" aria-label="Active organisation" value={currentOrganisation?.id ?? ""} onChange={(event) => switchOrganisation(event.target.value)}>
+                {me.organisations.map((item) => <option key={item.organisation.id} value={item.organisation.id}>{item.organisation.name}</option>)}
+              </select>
+            : <span className="workspace-name">{currentOrganisation?.name ?? "Your organisation"}</span>}
+        </div>
+      </div>
+
+      <nav className="nav-list">{nav.map(({ label, href, icon: Icon }) => <Link key={href} title={label} aria-current={pathname === href ? "page" : undefined} className={`nav-item ${pathname === href ? "active" : ""}`} href={href}><Icon size={17} strokeWidth={1.9} /><span className="nav-label">{label}</span></Link>)}</nav>
+
+      <button className="manage-trigger" title="Manage" aria-expanded={manageOpen} onClick={toggleManage}><Settings2 size={15} /><span className="nav-label">Manage</span><ChevronDown size={13} className={manageOpen ? "manage-chevron open" : "manage-chevron"} /></button>
       {manageOpen && <div className="nav-list manage-list">
-        <ManageLink href="/team" active={pathname === "/team"} icon={<UsersRound size={16} />}>Team</ManageLink>
-        <ManageLink href="/branches" active={pathname === "/branches"} icon={<Building2 size={16} />}>Branches</ManageLink>
-        <ManageLink href="/settings/pipelines" active={pathname === "/settings/pipelines"} icon={<Kanban size={16} />}>Pipelines</ManageLink>
-        <ManageLink href="/settings/fields" active={pathname === "/settings/fields"} icon={<ListPlus size={16} />}>Fields & sources</ManageLink>
-        <ManageLink href="/settings/automation" active={pathname === "/settings/automation"} icon={<Zap size={16} />}>Automation</ManageLink>
-        <ManageLink href="/settings/messaging" active={pathname === "/settings/messaging"} icon={<MessageSquare size={16} />}>Messaging</ManageLink>
-        <ManageLink href="/settings/integrations" active={pathname === "/settings/integrations"} icon={<Plug size={16} />}>Integrations</ManageLink>
-        <ManageLink href="/settings/lead-capture" active={pathname.startsWith("/settings/lead-capture")} icon={<Share2 size={16} />}>Lead capture</ManageLink>
-        <ManageLink href="/reports" active={pathname === "/reports"} icon={<ChartNoAxesCombined size={16} />}>Reports</ManageLink>
-        <ManageLink href="/audit" active={pathname === "/audit"} icon={<ScrollText size={16} />}>Audit log</ManageLink>
-        <ManageLink href="/settings/security" active={pathname === "/settings/security"} icon={<ShieldCheck size={16} />}>Security</ManageLink>
-        <ManageLink href="/settings" active={pathname === "/settings"} icon={<Settings2 size={16} />}>Settings</ManageLink>
+        {manage.map(({ label, href, icon: Icon, prefix }) => {
+          const active = prefix ? pathname.startsWith(href) : pathname === href;
+          return <Link key={href} title={label} aria-current={active ? "page" : undefined} className={`nav-item manage-item ${active ? "active" : ""}`} href={href}><Icon size={16} strokeWidth={1.9} /><span className="nav-label">{label}</span></Link>;
+        })}
       </div>}
-      <div className="sidebar-bottom"><button className="nav-item" style={{ width: "100%", border: 0, background: "transparent", cursor: "pointer" }} onClick={signOut}><LogOut size={16} /><span className="nav-label">Sign out</span></button></div>
+
+      <div className="sidebar-user">
+        <span className="avatar">{initials}</span>
+        <div className="sidebar-user-text"><strong>{me?.user.fullName ?? "…"}</strong><span>{membership?.role ? membership.role.toLowerCase().replace(/_/g, " ") : ""}</span></div>
+        <button className="icon-button" title="Sign out" aria-label="Sign out" onClick={() => void signOut()}><LogOut size={16} /></button>
+      </div>
     </aside>
+
     <div className="main-area">
-      <header className="topbar"><div className="crumb">{me && me.organisations.length > 1 ? <select className="workspace-select" aria-label="Active organisation" value={currentOrganisation?.id ?? ""} onChange={(event) => { setOrgId(event.target.value); localStorage.setItem("zyva_organisation", event.target.value); window.dispatchEvent(new CustomEvent("zyva:organisation", { detail: event.target.value })); }}>
-          {me.organisations.map((membership) => <option key={membership.organisation.id} value={membership.organisation.id}>{membership.organisation.name}</option>)}
-        </select> : <>{currentOrganisation?.name ?? "Your organisation"} <ChevronDown size={13} style={{ verticalAlign: "middle", marginLeft: 4 }} /></>}</div><div className="top-actions"><span className="avatar" title={me?.user.fullName}>{initials}</span></div></header>
+      <header className="topbar">
+        <div className="topbar-left">
+          <button className="icon-button menu-button" aria-label="Open menu" onClick={() => setSidebarOpen(true)}><Menu size={18} /></button>
+          <nav className="breadcrumb" aria-label="Breadcrumb">
+            <span className="crumb-root">{currentOrganisation?.name ?? "Workspace"}</span>
+            {crumbs.map((crumb, i) => <span key={`${crumb}-${i}`} className="crumb-part"><ChevronRight size={13} />{i === crumbs.length - 1 ? <span aria-current="page">{crumb}</span> : crumb}</span>)}
+          </nav>
+        </div>
+        <div className="top-actions">
+          <form className="global-search" role="search" onSubmit={runSearch}>
+            <Search size={15} />
+            <input aria-label="Search customers" placeholder="Search customers…" value={term} onChange={(e) => setTerm(e.target.value)} />
+            <kbd>↵</kbd>
+          </form>
+          <div className="dropdown-anchor" ref={notificationsRef}>
+            <button className="icon-button" aria-label={alerts ? `Notifications: ${alerts} overdue follow-ups` : "Notifications"} aria-expanded={menu === "notifications"} onClick={() => setMenu(menu === "notifications" ? "" : "notifications")}>
+              <Bell size={17} />{alerts > 0 && <span className="notif-dot">{alerts > 9 ? "9+" : alerts}</span>}
+            </button>
+            {menu === "notifications" && <div className="dropdown" role="menu">
+              <div className="dropdown-head">Notifications</div>
+              {counts === null ? <div className="dropdown-empty">Loading…</div>
+                : counts.overdueTasks || counts.openTasks ? <>
+                  {counts.overdueTasks > 0 && <Link role="menuitem" className="dropdown-item" href="/tasks"><span className="dot amber" /><span><strong>{counts.overdueTasks} overdue follow-up{counts.overdueTasks === 1 ? "" : "s"}</strong><small>Past their due time</small></span></Link>}
+                  <Link role="menuitem" className="dropdown-item" href="/tasks"><span className="dot blue" /><span><strong>{counts.openTasks} open follow-up{counts.openTasks === 1 ? "" : "s"}</strong><small>Waiting for your team</small></span></Link>
+                </>
+                : <div className="dropdown-empty">You're all caught up.</div>}
+            </div>}
+          </div>
+          <div className="dropdown-anchor" ref={profileRef}>
+            <button className="profile-button" aria-label="Account menu" aria-expanded={menu === "profile"} onClick={() => setMenu(menu === "profile" ? "" : "profile")}>
+              <span className="avatar" title={me?.user.fullName}>{initials}</span><ChevronDown size={14} className="profile-chevron" />
+            </button>
+            {menu === "profile" && <div className="dropdown" role="menu">
+              <div className="dropdown-profile"><strong>{me?.user.fullName}</strong>{me?.user.email && <small>{me.user.email}</small>}</div>
+              <Link role="menuitem" className="dropdown-item" href="/settings/security"><ShieldCheck size={15} /><span>Security</span></Link>
+              <Link role="menuitem" className="dropdown-item" href="/settings"><Settings2 size={15} /><span>Settings</span></Link>
+              <button role="menuitem" className="dropdown-item danger" onClick={() => void signOut()}><LogOut size={15} /><span>Sign out</span></button>
+            </div>}
+          </div>
+        </div>
+      </header>
       <main className="page">{children}</main>
     </div>
   </div>;
-}
-
-function ManageLink({ href, active, icon, children }: { href: string; active: boolean; icon: ReactNode; children: ReactNode }) {
-  return <Link title={String(children)} aria-current={active ? "page" : undefined} className={`nav-item manage-item ${active ? "active" : ""}`} href={href}>{icon}<span className="nav-label">{children}</span></Link>;
 }

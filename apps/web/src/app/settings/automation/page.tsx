@@ -84,7 +84,7 @@ export default function AutomationPage() {
     </form>}
     <section className="panel">
       {rules.length ? rules.map((r) => <div className="task-row" key={r.id} style={{ alignItems: "center" }}>
-        <Zap size={16} color={r.active ? "#0284c7" : "#98a1a3"} />
+        <Zap size={16} color={r.active ? "var(--brand-blue)" : "var(--faint)"} />
         <div style={{ flex: 1 }}><div className="task-title">{r.name} {!r.active && <span className="badge">paused</span>}</div><div className="task-meta">{describe(r)}</div><div className="task-meta">Ran {r.runCount} {r.runCount === 1 ? "time" : "times"}{r.lastRunAt ? ` · last ${new Date(r.lastRunAt).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}` : ""}</div></div>
         <button className="chip-button" onClick={() => void run(() => api(`${base}/automations/${r.id}`, { method: "PATCH", body: JSON.stringify({ active: !r.active }) }))}>{r.active ? "Pause" : "Resume"}</button>
         <button className="chip-button" aria-label={`Delete ${r.name}`} onClick={() => void run(() => api(`${base}/automations/${r.id}`, { method: "DELETE" }))}><Trash2 size={11} /></button>

@@ -50,7 +50,7 @@ export default function MessagingSettingsPage() {
     <section className="panel" style={{ marginBottom: 16 }}>
       <div className="panel-title" style={{ marginBottom: 10 }}>Channels</div>
       {channels.map((c) => <div className="task-row" key={c.channel} style={{ alignItems: "center" }}>
-        <MessageSquare size={16} color={c.configured && c.active ? "#0284c7" : "#98a1a3"} />
+        <MessageSquare size={16} color={c.configured && c.active ? "var(--brand-blue)" : "var(--faint)"} />
         <div style={{ flex: 1 }}><div className="task-title">{INFO[c.channel].label}</div><div className="task-meta">{c.configured ? `${c.active ? "On" : "Off"} · sender ${c.sender}` : "Not set up"}</div></div>
         <span className={`badge ${c.configured && c.active ? "green" : "amber"}`}>{c.configured && c.active ? "ready" : "not sending"}</span>
         <button className="chip-button" onClick={() => setEdit({ channel: c.channel, sender: c.sender ?? "", secret: "", active: c.configured ? c.active : true })}>{c.configured ? "Edit" : "Set up"}</button>

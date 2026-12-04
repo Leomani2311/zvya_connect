@@ -44,7 +44,7 @@ export default function CustomerDetailPage() {
   }
 
   return <AppShell section="Customers">
-    <div className="page-head"><div><Link href="/customers" style={{ color: "#718085", textDecoration: "none", fontSize: 11 }}><ArrowLeft size={13} style={{ verticalAlign: "middle", marginRight: 5 }} />Customers</Link><div className="eyebrow" style={{ marginTop: 16 }}>Customer profile</div><h1>{customer?.fullName ?? "Customer"}</h1><p className="subhead">Contact and enquiry information only. Do not record clinical details.</p></div><span className="badge green">{customer?.status.toLowerCase() ?? "loading"}</span></div>
+    <div className="page-head"><div><Link href="/customers" style={{ color: "var(--muted)", textDecoration: "none", fontSize: 11 }}><ArrowLeft size={13} style={{ verticalAlign: "middle", marginRight: 5 }} />Customers</Link><div className="eyebrow" style={{ marginTop: 16 }}>Customer profile</div><h1>{customer?.fullName ?? "Customer"}</h1><p className="subhead">Contact and enquiry information only. Do not record clinical details.</p></div><span className="badge green">{customer?.status.toLowerCase() ?? "loading"}</span></div>
     {error && <div className="error-box" role="alert" style={{ marginBottom: 14 }}>{error}</div>}
     {customer && <div className="profile-grid">
       <div style={{ display: "grid", gap: 16, alignContent: "start" }}>
@@ -56,10 +56,10 @@ export default function CustomerDetailPage() {
         </section>
       </div>
       <div style={{ display: "grid", gap: 16, alignContent: "start" }}>
-        <section className="panel"><div className="panel-heading"><div><div className="panel-title">Marketing consent</div><div className="panel-description">Only record permission that was actually obtained.</div></div><ShieldCheck size={17} color="#0284c7" /></div>
+        <section className="panel"><div className="panel-heading"><div><div className="panel-title">Marketing consent</div><div className="panel-description">Only record permission that was actually obtained.</div></div><ShieldCheck size={17} color="var(--brand-blue)" /></div>
           {[...latestByChannel.values()].map((event) => <div className="consent-row" key={event.channel}><div><div className="task-title">{event.channel.toLowerCase()} · marketing</div><div className="task-meta">{event.action.toLowerCase()} · {event.source} · {new Date(event.occurredAt).toLocaleDateString("en-IN", { dateStyle: "medium" })}</div></div><span className={`badge ${event.action === "GRANTED" ? "green" : "amber"}`}>{event.action === "GRANTED" ? "eligible" : "withdrawn"}</span></div>)}
           {!latestByChannel.size && <div className="empty" style={{ padding: "18px 10px" }}><p>No marketing permission has been recorded.</p></div>}
-          <form onSubmit={recordConsent} style={{ marginTop: 13, borderTop: "1px solid #eff2f1", paddingTop: 14 }}>
+          <form onSubmit={recordConsent} style={{ marginTop: 13, borderTop: "1px solid var(--line-soft)", paddingTop: 14 }}>
             <div className="field"><label htmlFor="consent-channel">Channel</label><select id="consent-channel" className="select-control" value={form.channel} onChange={(e) => setForm({ ...form, channel: e.target.value })}>{["WHATSAPP", "EMAIL", "SMS", "PHONE"].map((item) => <option key={item}>{item}</option>)}</select></div>
             <div className="field"><label htmlFor="consent-action">Record permission event</label><select id="consent-action" className="select-control" value={form.action} onChange={(e) => setForm({ ...form, action: e.target.value })}><option value="GRANTED">Permission granted</option><option value="WITHDRAWN">Permission withdrawn</option></select></div>
             <div className="field"><label htmlFor="consent-source">Evidence source</label><select id="consent-source" className="select-control" value={form.source} onChange={(e) => setForm({ ...form, source: e.target.value })}>{["Written opt-in", "Website form", "Verbal opt-in", "Imported evidence", "Customer request"].map((item) => <option key={item}>{item}</option>)}</select></div>
