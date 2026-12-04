@@ -40,10 +40,10 @@ export default function DashboardPage() {
       <Metric icon={<MessageCircleMore size={15} />} label="Channels connected" value="0" note="Connect official channels in a later release" />
     </section>
     <section className="content-grid">
-      <div className="panel"><div className="panel-heading"><div><div className="panel-title">Recent customers</div><div className="panel-description">Your latest customer records</div></div><Link href="/customers" style={{ color: "#087e80", textDecoration: "none", fontSize: 11, fontWeight: 700 }}>View directory <ArrowRight size={13} style={{ verticalAlign: "middle" }} /></Link></div>
+      <div className="panel"><div className="panel-heading"><div><div className="panel-title">Recent customers</div><div className="panel-description">Your latest customer records</div></div><Link href="/customers" style={{ color: "#0284c7", textDecoration: "none", fontSize: 11, fontWeight: 700 }}>View directory <ArrowRight size={13} style={{ verticalAlign: "middle" }} /></Link></div>
         {loading ? <div className="empty"><p>Loading customer records…</p></div> : customers.length ? <div className="table-wrap"><table><thead><tr><th>Customer</th><th>Source</th><th>Status</th><th>Added</th></tr></thead><tbody>{customers.map((customer) => <tr key={customer.id}><td><div className="person-cell"><span className="person-dot">{customer.fullName.split(" ").map((part) => part[0]).slice(0, 2).join("").toUpperCase()}</span><span><span className="person-name">{customer.fullName}</span><span className="person-meta" style={{ display: "block" }}>{customer.phone || "No phone added"}</span></span></div></td><td>{customer.source ?? "—"}</td><td><span className="badge green">{customer.status.toLowerCase()}</span></td><td>{new Date(customer.createdAt).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}</td></tr>)}</tbody></table></div> : <EmptyState title="Your customer list starts here" text="Add a customer or capture a new enquiry to begin building your workspace." link="/customers" action="Add your first customer" />}
       </div>
-      <div className="panel"><div className="panel-heading"><div><div className="panel-title">Follow-up queue</div><div className="panel-description">The next actions for your team</div></div><Link href="/tasks" style={{ color: "#087e80", textDecoration: "none", fontSize: 11, fontWeight: 700 }}>View tasks</Link></div>
+      <div className="panel"><div className="panel-heading"><div><div className="panel-title">Follow-up queue</div><div className="panel-description">The next actions for your team</div></div><Link href="/tasks" style={{ color: "#0284c7", textDecoration: "none", fontSize: 11, fontWeight: 700 }}>View tasks</Link></div>
         {loading ? <div className="empty"><p>Loading follow-ups…</p></div> : tasks.length ? <div className="activity-list">{tasks.slice(0, 5).map((task) => <div className="activity-item" key={task.id}><div className="activity-icon"><CalendarClock size={14} /></div><div><div className="activity-text">{task.title}</div><div className="activity-time">Due {new Date(task.dueAt).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}</div></div></div>)}</div> : <EmptyState title="Nothing due right now" text="Create a follow-up on a lead or customer so your team knows what to do next." link="/tasks" action="Open follow-ups" />}
       </div>
     </section>
@@ -51,7 +51,7 @@ export default function DashboardPage() {
 }
 
 function Metric({ icon, label, value, note }: { icon: ReactNode; label: string; value: string; note: string }) {
-  return <div className="metric-card"><div className="metric-label"><span>{label}</span><span style={{ color: "#087e80" }}>{icon}</span></div><div className="metric-value">{value}</div><div className="metric-note">{note}</div></div>;
+  return <div className="metric-card"><div className="metric-label"><span>{label}</span><span style={{ color: "#0284c7" }}>{icon}</span></div><div className="metric-value">{value}</div><div className="metric-note">{note}</div></div>;
 }
 function EmptyState({ title, text, link, action }: { title: string; text: string; link: string; action: string }) {
   return <div className="empty"><div className="empty-icon"><Plus size={18} /></div><strong>{title}</strong><p>{text}</p><Link className="button secondary" href={link}>{action}</Link></div>;

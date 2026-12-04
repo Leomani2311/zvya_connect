@@ -53,7 +53,7 @@ export default function CustomerDetailPage() {
         </section>
       </div>
       <div style={{ display: "grid", gap: 16, alignContent: "start" }}>
-        <section className="panel"><div className="panel-heading"><div><div className="panel-title">Marketing consent</div><div className="panel-description">Only record permission that was actually obtained.</div></div><ShieldCheck size={17} color="#087e80" /></div>
+        <section className="panel"><div className="panel-heading"><div><div className="panel-title">Marketing consent</div><div className="panel-description">Only record permission that was actually obtained.</div></div><ShieldCheck size={17} color="#0284c7" /></div>
           {[...latestByChannel.values()].map((event) => <div className="consent-row" key={event.channel}><div><div className="task-title">{event.channel.toLowerCase()} · marketing</div><div className="task-meta">{event.action.toLowerCase()} · {event.source} · {new Date(event.occurredAt).toLocaleDateString("en-IN", { dateStyle: "medium" })}</div></div><span className={`badge ${event.action === "GRANTED" ? "green" : "amber"}`}>{event.action === "GRANTED" ? "eligible" : "withdrawn"}</span></div>)}
           {!latestByChannel.size && <div className="empty" style={{ padding: "18px 10px" }}><p>No marketing permission has been recorded.</p></div>}
           <form onSubmit={recordConsent} style={{ marginTop: 13, borderTop: "1px solid #eff2f1", paddingTop: 14 }}>
