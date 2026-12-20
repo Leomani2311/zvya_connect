@@ -3,7 +3,6 @@
 import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { ArrowLeft, Check, ShieldCheck } from "lucide-react";
-import { useParams } from "next/navigation";
 import { AppShell } from "@/components/app-shell";
 import { CustomFieldValues, type FieldDef, type FieldValues } from "@/components/custom-fields";
 import { CustomerMessages } from "@/components/customer-messages";
@@ -14,8 +13,9 @@ type Consent = { id: string; channel: string; purpose: string; action: "GRANTED"
 type Customer = { id: string; fullName: string; phone: string | null; email: string | null; city: string | null; source: string | null; status: string; createdAt: string; customFields: FieldValues | null; consents: Consent[]; leads: Array<{ id: string; status: string; source: string; createdAt: string }>; tasks: Array<{ id: string; title: string; dueAt: string; status: string }> };
 
 export default function CustomerDetailPage() {
-  const params = useParams<{ customerId: string }>();
-  const customerId = params.customerId;
+  // Static export: one page for every customer, with the id in the query string (/customers/view?id=…).
+  const [customerId, setCustomerId] = useState("");
+  useEffect(() => setCustomerId(new URLSearchParams(window.location.search).get("id") ?? ""), []);
   const organisationId = useOrganisationId();
   const [customer, setCustomer] = useState<Customer | null>(null);
   const [fieldDefs, setFieldDefs] = useState<FieldDef[]>([]);
@@ -24,7 +24,7 @@ export default function CustomerDetailPage() {
   const [form, setForm] = useState({ channel: "WHATSAPP", action: "GRANTED", source: "Written opt-in", evidenceRef: "" });
   const load = useCallback(async () => {
     if (!organisationId || !customerId) return;
-    try { setError(""); const [c, f] = await Promise.all([api<Customer>(`/organisations/${organisationId}/customers/${customerId}`), api<FieldDef[]>(`/organisations/${organisationId}/custom-fields?entity=CUSTOMER`)]); setCustomer(c); setFieldDefs(f); }
+    try { setError(""); const [c, f] = await Promise.all([api<Customer>(`/organisations/${organisationId}/customers/${encodeURIComponent(customerId)}`), api<FieldDef[]>(`/organisations/${organisationId}/custom-fields?entity=CUSTOMER`)]); setCustomer(c); setFieldDefs(f); }
     catch (e) { setError(e instanceof Error ? e.message : "Unable to load customer"); }
   }, [organisationId, customerId]);
   useEffect(() => { void load(); }, [load]);
@@ -32,7 +32,7 @@ export default function CustomerDetailPage() {
   async function recordConsent(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); setSaving(true); setError("");
     try {
-      await api(`/organisations/${organisationId}/customers/${customerId}/consents`, { method: "POST", body: JSON.stringify({ ...form, purpose: "Marketing messages", occurredAt: new Date().toISOString(), evidenceRef: form.evidenceRef || undefined }) });
+      await api(`/organisations/${organisationId}/customers/${encodeURIComponent(customerId)}/consents`, { method: "POST", body: JSON.stringify({ ...form, purpose: "Marketing messages", occurredAt: new Date().toISOString(), evidenceRef: form.evidenceRef || undefined }) });
       setForm({ ...form, action: "WITHDRAWN", evidenceRef: "" }); await load();
     } catch (e) { setError(e instanceof Error ? e.message : "Unable to record consent"); }
     finally { setSaving(false); }

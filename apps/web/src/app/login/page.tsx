@@ -89,7 +89,7 @@ export default function LoginPage() {
         <button className="button wide" disabled={busy}>{busy ? "Signing in…" : <>Sign in <ArrowRight size={15} /></>}</button>
       </form>
       </>}
-      <div className="login-foot">New to Zyva Connect? <Link href="/register" style={{ color: "var(--brand-blue)", fontWeight: 700, textDecoration: "none" }}>Create an organisation</Link><br /><br />By continuing, you agree to use this workspace for customer relationship management. Do not enter clinical records.</div>
+      <div className="login-foot">New to Zyva Connect? <Link href="/register" style={{ color: "var(--brand-blue)", fontWeight: 700, textDecoration: "none" }}>Create an organisation</Link>{process.env.NODE_ENV === "development" && process.env.NEXT_PUBLIC_DEMO_LOGIN_ENABLED === "true" && <><br /><br /><Link href="/platform-login" style={{ color: "var(--brand-blue)", fontWeight: 700, textDecoration: "none" }}>Superadmin demo sign in</Link></>}<br /><br />By continuing, you agree to use this workspace for customer relationship management. Do not enter clinical records.</div>
     </div></section>
   </main>;
 }

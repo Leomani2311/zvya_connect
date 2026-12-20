@@ -6,6 +6,7 @@ import { DEFAULT_SOURCES, DEFAULT_STAGES } from "./modules/core/defaults.js";
 // Two sign-in accounts in the same demo clinic, sharing one password:
 // an owner (full access) and a staff member (sees the role restrictions).
 const demoPassword = "ZyvaDemo!2026";
+const demoSuperAdmin = { id: "00000000-0000-4000-8000-000000000008", email: "superadmin@zyvacare.com", fullName: "Zyva Demo Super Admin" };
 const accounts = [
   { id: "00000000-0000-4000-8000-000000000002", email: "admin@zyvaconnect.com", fullName: "Zyva Demo Admin", role: "OWNER" },
   { id: "00000000-0000-4000-8000-000000000007", email: "demo@zyvaconnect.com", fullName: "Zyva Demo Staff", role: "SALES_MANAGER" },
@@ -45,6 +46,18 @@ async function seedDemo() {
         update: { role: account.role, status: "ACTIVE" },
       });
     }
+    // Platform demo access is created only by this seed, which is guarded to local development.
+    // No organisation membership is needed for a platform admin.
+    const platformUser = await tx.user.upsert({
+      where: { emailNormalized: demoSuperAdmin.email },
+      create: { ...demoSuperAdmin, emailNormalized: demoSuperAdmin.email, passwordHash, emailVerifiedAt: now },
+      update: { email: demoSuperAdmin.email, emailNormalized: demoSuperAdmin.email, fullName: demoSuperAdmin.fullName, passwordHash, emailVerifiedAt: now, disabledAt: null, deletedAt: null },
+    });
+    await tx.platformAdmin.upsert({
+      where: { userId: platformUser.id },
+      create: { userId: platformUser.id, superAdmin: true, status: "ACTIVE" },
+      update: { superAdmin: true, status: "ACTIVE", roleId: null },
+    });
     const user = { id: ids.user };
     await tx.branch.upsert({
       where: { organisationId_id: { organisationId: ids.organisation, id: ids.branch } },
@@ -91,7 +104,7 @@ async function seedDemo() {
       update: { title: "Call back about website enquiry", status: "OPEN", completedAt: null, dueAt: new Date(now.getTime() + 60 * 60 * 1000) },
     });
   }));
-  process.stdout.write(`Demo accounts ready (organisation: Zyva Demo Clinic, password: ${demoPassword})\n${accounts.map((a) => `  ${a.email}  ${a.role}`).join("\n")}\n`);
+  process.stdout.write(`Demo accounts ready (organisation: Zyva Demo Clinic, password: ${demoPassword})\n${accounts.map((a) => `  ${a.email}  ${a.role}`).join("\n")}\n  ${demoSuperAdmin.email}  super admin (platform login)\n`);
 }
 
 seedDemo().finally(async () => { await prisma.$disconnect(); });

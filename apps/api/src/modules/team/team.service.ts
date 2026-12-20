@@ -1,14 +1,16 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, UnauthorizedException } from "@nestjs/common";
-import * as argon2 from "argon2";
+import { hashPassword } from "../core/password.js";
 import { runAsSystem, type MembershipRole, type Prisma } from "@zyva/database";
 import { z } from "zod";
 import { EmailService } from "../auth/email.service.js";
 import { AuditService, changedFields } from "../core/audit.service.js";
 import { DatabaseService } from "../core/database.service.js";
+import { assertWithinLimit } from "../core/limits.js";
 import { BUILT_IN_ROLES, PERMISSIONS, PERMISSION_KEYS, isPermission, permissionsFor, type BuiltInRole, type Permission } from "../core/permissions.js";
 import type { Ctx } from "../core/request-context.js";
 import { hashToken, newToken } from "../core/tokens.js";
 import { parse } from "../core/validation.js";
+import { enqueue, sealToken } from "../jobs/jobs.js";
 
 const INVITE_DAYS = 7;
 const ROLE_VALUES = ["OWNER", "ADMIN", "MARKETING_MANAGER", "SALES_MANAGER", "SUPPORT_EXECUTIVE", "ANALYST", "CUSTOM"] as const;
@@ -62,9 +64,13 @@ export class TeamService {
 
   /** The signed-in member's own access, for showing or hiding controls in the UI. */
   async access(ctx: Ctx) {
-    const membership = await this.db.client.membership.findFirst({ where: { organisationId: ctx.organisationId, id: ctx.membershipId }, include: { customRole: { select: { name: true } } } });
+    // A platform admin who switched in has no membership here.
+    const membership = ctx.membershipId
+      ? await this.db.client.membership.findFirst({ where: { organisationId: ctx.organisationId, id: ctx.membershipId }, include: { customRole: { select: { name: true } } } })
+      : null;
     const role = (ctx.role ?? "ANALYST") as MembershipRole;
-    return { membershipId: ctx.membershipId, role, roleName: role === "CUSTOM" ? membership?.customRole?.name ?? "Custom role" : BUILT_IN_ROLES[role as BuiltInRole].label, permissions: ctx.permissions ?? [] };
+    const roleName = ctx.platformAccess ? "Platform admin" : role === "CUSTOM" ? membership?.customRole?.name ?? "Custom role" : BUILT_IN_ROLES[role as BuiltInRole].label;
+    return { membershipId: ctx.membershipId ?? null, role, roleName, permissions: ctx.permissions ?? [], features: ctx.features ?? null, platformAccess: Boolean(ctx.platformAccess) };
   }
 
   /** Everything the Team page shows, in one request. */
@@ -110,15 +116,17 @@ export class TeamService {
     await this.checkReferences(ctx.organisationId, data);
 
     const existingUser = await this.db.client.user.findUnique({ where: { emailNormalized: data.email } });
-    if (existingUser?.disabledAt) throw new BadRequestException("This account has been disabled");
+    if (existingUser?.disabledAt || existingUser?.deletedAt) throw new BadRequestException("This account has been disabled");
     if (existingUser) {
       const existing = await this.db.client.membership.findFirst({ where: { organisationId: ctx.organisationId, userId: existingUser.id }, select: { status: true } });
       if (existing) throw new ConflictException(existing.status === "INVITED" ? "This person already has a pending invitation. Resend it from their row." : "This person is already a member of this organisation");
     }
     // Placeholder password nobody knows; the person sets their own when they accept.
-    const placeholderHash = existingUser ? null : await argon2.hash(newToken().token, { type: argon2.argon2id });
+    const placeholderHash = existingUser ? null : await hashPassword(newToken().token);
     const { token, tokenHash } = newToken();
+    const developmentLink = this.developmentInviteLink(token);
     const membership = await this.db.client.$transaction(async (tx) => {
+      await assertWithinLimit(tx, ctx.organisationId, "users");
       const user = existingUser ?? await tx.user.create({ data: { email: data.email, emailNormalized: data.email, fullName: data.fullName, passwordHash: placeholderHash! } });
       const created = await tx.membership.create({ data: {
         organisationId: ctx.organisationId, userId: user.id, role: data.role, customRoleId: access.customRoleId,
@@ -127,9 +135,10 @@ export class TeamService {
       } });
       if (data.shiftIds?.length) await tx.shiftAssignment.createMany({ data: data.shiftIds.map((shiftId) => ({ organisationId: ctx.organisationId, shiftId, membershipId: created.id })) });
       await this.audit.record(ctx, { action: "team.member_invited", objectType: "Membership", objectId: created.id, metadata: { role: data.role } }, tx);
+      if (!developmentLink) await this.queueInvitation(tx, ctx.organisationId, created.id, token);
       return created;
     });
-    return { memberId: membership.id, ...await this.deliverInvitation(ctx, data.email, token) };
+    return { memberId: membership.id, ...(developmentLink ?? { inviteSent: true }) };
   }
 
   async resendInvite(ctx: Ctx, membershipId: string) {
@@ -137,9 +146,13 @@ export class TeamService {
     if (member.status !== "INVITED") throw new BadRequestException("This person has already joined");
     this.assertCanManage(ctx, member);
     const { token, tokenHash } = newToken();
-    await this.db.client.membership.update({ where: { id: member.id }, data: { inviteTokenHash: tokenHash, inviteExpiresAt: this.inviteExpiry() } });
-    await this.audit.record(ctx, { action: "team.invite_resent", objectType: "Membership", objectId: member.id });
-    return this.deliverInvitation(ctx, member.user.email, token);
+    const developmentLink = this.developmentInviteLink(token);
+    await this.db.client.$transaction(async (tx) => {
+      await tx.membership.update({ where: { id: member.id }, data: { inviteTokenHash: tokenHash, inviteExpiresAt: this.inviteExpiry() } });
+      await this.audit.record(ctx, { action: "team.invite_resent", objectType: "Membership", objectId: member.id }, tx);
+      if (!developmentLink) await this.queueInvitation(tx, ctx.organisationId, member.id, token);
+    });
+    return developmentLink ?? { inviteSent: true };
   }
 
   async updateMember(ctx: Ctx, membershipId: string, input: unknown) {
@@ -313,7 +326,7 @@ export class TeamService {
       fullName: needsAccount ? z.string().trim().min(1).max(180) : z.unknown().optional(),
       password: needsAccount ? z.string().min(12, "Use at least 12 characters").max(128) : z.unknown().optional(),
     }), input);
-    const passwordHash = needsAccount ? await argon2.hash(String(data.password), { type: argon2.argon2id }) : null;
+    const passwordHash = needsAccount ? await hashPassword(String(data.password)) : null;
     // System context: the person is not signed in, so there is no tenant context yet.
     await runAsSystem(() => this.db.client.$transaction(async (tx) => {
       const claimed = await tx.membership.updateMany({
@@ -321,12 +334,21 @@ export class TeamService {
         data: { status: "ACTIVE", inviteTokenHash: null, inviteExpiresAt: null },
       });
       if (!claimed.count) throw new UnauthorizedException("This invitation link is invalid or has expired");
-      // Opening the emailed link proves the address, so it counts as verified.
-      await tx.user.update({ where: { id: invitation.userId }, data: {
-        ...(invitation.user.emailVerifiedAt ? {} : { emailVerifiedAt: new Date() }),
-        ...(passwordHash ? { passwordHash, fullName: String(data.fullName) } : {}),
-      } });
-      if (passwordHash) await tx.session.deleteMany({ where: { userId: invitation.userId } });
+      if (passwordHash) {
+        // Opening the emailed link proves the address. An account nobody had proved it for may have been
+        // registered by someone else in advance ("pre-hijacking"), so the person who received the email
+        // sets the password, and anything else the earlier registrant could have set up is wiped.
+        const claimedAccount = await tx.user.updateMany({ where: { id: invitation.userId, emailVerifiedAt: null }, data: {
+          emailVerifiedAt: new Date(), passwordHash, fullName: String(data.fullName),
+          mfaEnabledAt: null, mfaSecretEnc: null, mfaLastStep: null, failedAuthCount: 0, authLockedUntil: null,
+        } });
+        if (!claimedAccount.count) throw new ConflictException("This account was confirmed meanwhile. Open the invitation link again.");
+        await tx.session.deleteMany({ where: { userId: invitation.userId } });
+        await tx.mfaRecoveryCode.deleteMany({ where: { userId: invitation.userId } });
+        await tx.mfaChallenge.deleteMany({ where: { userId: invitation.userId } });
+        await tx.verificationToken.deleteMany({ where: { userId: invitation.userId } });
+        await tx.passwordResetToken.deleteMany({ where: { userId: invitation.userId } });
+      }
       await this.audit.record({ organisationId: invitation.organisationId, userId: invitation.userId }, { action: "team.invite_accepted", objectType: "Membership", objectId: invitation.id }, tx);
     }));
     return { accepted: true, email: invitation.user.email, organisationName: invitation.organisation.name };
@@ -348,24 +370,30 @@ export class TeamService {
     return invitation;
   }
 
-  /** A new account that has never been claimed: accepting sets the person's name and password. */
-  private needsAccount(invitation: { inviteCreatedUser: boolean; user: { emailVerifiedAt: Date | null } }) {
-    return invitation.inviteCreatedUser && !invitation.user.emailVerifiedAt;
+  /**
+   * An account whose email address nobody has proved: accepting sets the person's name and password.
+   * This includes accounts registered (but never verified) before the invitation, which may not belong
+   * to the person who receives the invitation email.
+   */
+  private needsAccount(invitation: { user: { emailVerifiedAt: Date | null } }) {
+    return !invitation.user.emailVerifiedAt;
   }
 
   private inviteExpiry() { return new Date(Date.now() + INVITE_DAYS * 24 * 60 * 60 * 1000); }
 
-  private async deliverInvitation(ctx: Ctx, email: string, token: string) {
-    // Without an email provider in development, hand the link back so it can be copied manually.
-    if (process.env.NODE_ENV === "development" && !this.email.isConfigured()) {
-      return { inviteSent: false, inviteUrl: EmailService.invitationUrl(token) };
-    }
-    const [organisation, inviter] = await Promise.all([
-      this.db.client.organisation.findFirst({ where: { id: ctx.organisationId }, select: { name: true } }),
-      ctx.userId ? this.db.client.user.findUnique({ where: { id: ctx.userId }, select: { fullName: true } }) : null,
-    ]);
-    await this.email.sendInvitation(email, { organisationName: organisation?.name ?? "your organisation", inviterName: inviter?.fullName ?? "A colleague", token });
-    return { inviteSent: true };
+  /**
+   * Without an email provider in development, the link is handed back so it can be copied manually.
+   * Otherwise null, after checking that email is set up (before anything is saved).
+   */
+  private developmentInviteLink(token: string) {
+    if (process.env.NODE_ENV === "development" && !this.email.isConfigured()) return { inviteSent: false, inviteUrl: EmailService.invitationUrl(token) };
+    this.email.assertConfigured();
+    return null;
+  }
+
+  /** The worker sends the email (job email.invitation) once this transaction commits. */
+  private queueInvitation(tx: Prisma.TransactionClient, organisationId: string, membershipId: string, token: string) {
+    return enqueue(tx, [{ type: "email.invitation", organisationId, payload: { membershipId, tokenEnc: sealToken(token) } }]);
   }
 
   private async findMember(ctx: Ctx, membershipId: string) {

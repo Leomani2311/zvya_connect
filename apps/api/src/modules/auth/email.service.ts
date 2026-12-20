@@ -9,6 +9,11 @@ export class EmailService {
     return Boolean(process.env.EMAIL_FROM);
   }
 
+  /** Checked by the API before it queues an email, so a missing setup is reported instead of failing in the worker. */
+  assertConfigured() {
+    if (!this.isConfigured()) throw new ServiceUnavailableException("Email delivery is not configured. Set EMAIL_FROM and AWS credentials.");
+  }
+
   async sendVerification(to: string, token: string) {
     const from = process.env.EMAIL_FROM;
     if (!from) throw new ServiceUnavailableException("Email delivery is not configured. Set EMAIL_FROM and AWS credentials.");

@@ -1,0 +1,183 @@
+// Generates docs/openapi.yaml from the route table below: node scripts/generate-openapi.cjs
+// apps/api/test/openapi.test.ts fails when a controller route is missing from docs/openapi.yaml.
+const fs = require("node:fs");
+const path = require("node:path");
+const out = process.argv[2] ?? path.join(__dirname, "..", "docs", "openapi.yaml");
+
+// [method, path, auth, permission or scope, summary, request body fields (optional)]
+// auth: public | session | tenant (session + active membership) | apikey | meta
+const R = [
+  ["post", "/auth/register", "public", "", "Create an account and its first organisation (5/min per IP)", "fullName, email, password (12-128), organisationName"],
+  ["post", "/auth/verify-email", "public", "", "Confirm the email address with the emailed token", "token"],
+  ["post", "/auth/resend-verification", "public", "", "Send a new verification email (always 202; no account enumeration)", "email"],
+  ["post", "/auth/forgot-password", "public", "", "Email a 1-hour password reset link (always 202)", "email"],
+  ["post", "/auth/reset-password", "public", "", "Set a new password with a reset token; ends every session and lifts a lockout", "token, password"],
+  ["post", "/auth/login", "public", "", "Sign in (5/min per IP). Returns a session cookie, or `mfaRequired` + `mfaToken`. 5 failed attempts lock the account (1, 2, 4 … 30 min, answered 429)", "email, password"],
+  ["post", "/auth/mfa/verify", "public", "", "Second sign-in step: TOTP or recovery code. 5 codes per challenge; one session per challenge", "mfaToken, code"],
+  ["post", "/auth/mfa/setup", "session", "", "Start MFA setup: returns secret, otpauth URL and QR code"],
+  ["post", "/auth/mfa/enable", "session", "", "Turn MFA on with a code from the app; returns recovery codes once; ends other sessions", "code"],
+  ["post", "/auth/mfa/disable", "session", "", "Turn MFA off (password and a code required); ends other sessions", "password, code"],
+  ["post", "/auth/change-password", "session", "", "Change the password (current one required); ends every other session", "currentPassword, newPassword"],
+  ["get", "/auth/sessions", "session", "", "List the user's signed-in sessions (device, signed in, last active, current)"],
+  ["post", "/auth/sessions/revoke-others", "session", "", "Sign out every other session"],
+  ["delete", "/auth/sessions/{id}", "session", "", "Sign out one other session of the user"],
+  ["post", "/auth/logout", "public", "", "End the current session and clear the cookie"],
+  ["get", "/auth/me", "session", "", "Current user, MFA status and organisations"],
+  ["post", "/invitations/lookup", "public", "", "Describe an invitation from its token (organisation, email, whether a password must be set)", "token"],
+  ["post", "/invitations/accept", "public", "", "Accept an invitation. Accounts whose email was never verified must set a new password (pre-hijack protection)", "token, fullName?, password?"],
+
+  ["get", "/organisations/{organisationId}/access", "tenant", "", "The caller's role and permissions in this organisation"],
+  ["get", "/organisations/{organisationId}/settings", "tenant", "", "Organisation profile, public lead key and privacy notice"],
+  ["patch", "/organisations/{organisationId}/settings", "tenant", "settings.manage", "Update profile and privacy notice link/version", "name?, timezone?, industry?, gstin?, privacyNoticeUrl? (https), privacyNoticeVersion?"],
+  ["get", "/organisations/{organisationId}/members", "tenant", "", "Active members (for assignment pickers)"],
+  ["get", "/organisations/{organisationId}/branches", "tenant", "", "Branches"],
+  ["post", "/organisations/{organisationId}/branches", "tenant", "settings.manage", "Create a branch", "name, city?, timezone?"],
+  ["get", "/organisations/{organisationId}/analytics/dashboard", "tenant", "", "Dashboard figures"],
+
+  ["get", "/organisations/{organisationId}/customers", "tenant", "", "List customers (search, filters, cursor; limit ≤ 100). Readable by every member (decision recorded in docs/SECURITY.md)"],
+  ["post", "/organisations/{organisationId}/customers", "tenant", "records.write", "Create a customer. 409 with `existingCustomerId` if the phone or email already belongs to one", "fullName, phone?, email?, city?, source?, branchId?, assignedUserId?, customFields?"],
+  ["get", "/organisations/{organisationId}/customers/export", "tenant", "customers.export", "Download all customers as CSV (audited before streaming; interruptions audited)"],
+  ["get", "/organisations/{organisationId}/customers/duplicates", "tenant", "", "Groups of customers sharing a phone or email"],
+  ["post", "/organisations/{organisationId}/customers/merge", "tenant", "customers.merge", "Merge duplicates into one customer; consent rows stay where given (linked by mergedIntoId)", "primaryId, duplicateIds"],
+  ["post", "/organisations/{organisationId}/customers/import/preview", "tenant", "customers.import", "Validate a CSV (as JSON text, ≤ 3 MB) and preview the import", "csv, mapping"],
+  ["post", "/organisations/{organisationId}/customers/import", "tenant", "customers.import", "Import the previewed CSV", "csv, mapping"],
+  ["get", "/organisations/{organisationId}/customers/{customerId}", "tenant", "", "Customer profile with tags, consents (including merged customers'), leads and open tasks"],
+  ["patch", "/organisations/{organisationId}/customers/{customerId}", "tenant", "records.write", "Update a customer"],
+  ["delete", "/organisations/{organisationId}/customers/{customerId}", "tenant", "customers.delete", "Soft-delete a customer"],
+  ["get", "/organisations/{organisationId}/customers/{customerId}/consents", "tenant", "", "Consent history (append-only), including customers merged into this one"],
+  ["post", "/organisations/{organisationId}/customers/{customerId}/consents", "tenant", "records.write", "Record a consent grant or withdrawal (new row; never edits)", "channel, purpose, action, source, occurredAt, evidenceRef?, policyVersion?"],
+  ["get", "/organisations/{organisationId}/customers/{customerId}/messages", "tenant", "", "Messages sent to the customer"],
+
+  ["get", "/organisations/{organisationId}/leads", "tenant", "", "List leads (filters, cursor; limit ≤ 200)"],
+  ["post", "/organisations/{organisationId}/leads", "tenant", "records.write", "Create a lead for an existing customer"],
+  ["post", "/organisations/{organisationId}/leads/quick", "tenant", "records.write", "Create a lead, finding or creating the customer by phone/email (serialised per contact)", "fullName, phone? | email?, source, pipelineId?, priority?, branchId?, assignedUserId?, teamCategoryId?, customFields?"],
+  ["get", "/organisations/{organisationId}/leads/{leadId}", "tenant", "", "Lead with history"],
+  ["patch", "/organisations/{organisationId}/leads/{leadId}", "tenant", "records.write", "Move stage, assign, set priority, follow-up date or outcome", "stageId?, assignedUserId?, teamCategoryId?, priority?, followUpAt?, status?, lostReason?, customFields?"],
+  ["get", "/organisations/{organisationId}/tasks", "tenant", "", "Follow-up tasks (status, due range, limit)"],
+  ["post", "/organisations/{organisationId}/tasks", "tenant", "records.write", "Create a follow-up task"],
+  ["patch", "/organisations/{organisationId}/tasks/{taskId}", "tenant", "records.write", "Update or complete a task"],
+  ["get", "/organisations/{organisationId}/appointments", "tenant", "", "Appointments in a date range"],
+  ["get", "/organisations/{organisationId}/appointments/availability", "tenant", "", "Free slots for a staff member or branch"],
+  ["post", "/organisations/{organisationId}/appointments", "tenant", "records.write", "Book an appointment"],
+  ["patch", "/organisations/{organisationId}/appointments/{appointmentId}", "tenant", "records.write", "Reschedule, change status or notes"],
+
+  ["get", "/organisations/{organisationId}/stages", "tenant", "", "Stages of the default (or given) pipeline"],
+  ["get", "/organisations/{organisationId}/pipelines", "tenant", "", "Pipelines with stages"],
+  ["post", "/organisations/{organisationId}/pipelines", "tenant", "settings.manage", "Create a pipeline"],
+  ["patch", "/organisations/{organisationId}/pipelines/{pipelineId}", "tenant", "settings.manage", "Rename, archive or make default"],
+  ["post", "/organisations/{organisationId}/pipelines/{pipelineId}/stages", "tenant", "settings.manage", "Add a stage"],
+  ["put", "/organisations/{organisationId}/pipelines/{pipelineId}/stage-order", "tenant", "settings.manage", "Reorder stages"],
+  ["patch", "/organisations/{organisationId}/stages/{stageId}", "tenant", "settings.manage", "Rename or change a stage"],
+  ["delete", "/organisations/{organisationId}/stages/{stageId}", "tenant", "settings.manage", "Delete a stage; its leads move to moveToStageId (a pipeline keeps at least two stages and one open stage)"],
+  ["get", "/organisations/{organisationId}/lead-sources", "tenant", "", "Lead sources"],
+  ["post", "/organisations/{organisationId}/lead-sources", "tenant", "settings.manage", "Add a lead source"],
+  ["patch", "/organisations/{organisationId}/lead-sources/{sourceId}", "tenant", "settings.manage", "Rename or archive a lead source"],
+  ["get", "/organisations/{organisationId}/custom-fields", "tenant", "", "Custom field definitions"],
+  ["post", "/organisations/{organisationId}/custom-fields", "tenant", "settings.manage", "Define a custom field"],
+  ["patch", "/organisations/{organisationId}/custom-fields/{fieldId}", "tenant", "settings.manage", "Change or archive a custom field"],
+  ["get", "/organisations/{organisationId}/automations", "tenant", "", "Automation rules"],
+  ["post", "/organisations/{organisationId}/automations", "tenant", "settings.manage", "Create an automation rule"],
+  ["patch", "/organisations/{organisationId}/automations/{ruleId}", "tenant", "settings.manage", "Change or pause a rule"],
+  ["delete", "/organisations/{organisationId}/automations/{ruleId}", "tenant", "settings.manage", "Delete a rule"],
+
+  ["get", "/organisations/{organisationId}/team", "tenant", "", "Members, invitations, roles, categories, shifts and the permission catalogue"],
+  ["post", "/organisations/{organisationId}/team/members", "tenant", "team.manage", "Invite a person (cannot grant more than the caller holds)", "fullName, email, role, customRoleId?, teamCategoryId?, branchId?, shiftIds?"],
+  ["post", "/organisations/{organisationId}/team/members/{membershipId}/resend-invite", "tenant", "team.manage", "Send a new invitation link (the old one stops working)"],
+  ["patch", "/organisations/{organisationId}/team/members/{membershipId}", "tenant", "team.manage", "Change a member's role, category, branch or shifts"],
+  ["delete", "/organisations/{organisationId}/team/members/{membershipId}", "tenant", "team.manage", "Remove a member or cancel an invitation"],
+  ["post", "/organisations/{organisationId}/team/roles", "tenant", "owner", "Create a custom role (owner only)"],
+  ["patch", "/organisations/{organisationId}/team/roles/{roleId}", "tenant", "owner", "Change a custom role (owner only)"],
+  ["delete", "/organisations/{organisationId}/team/roles/{roleId}", "tenant", "owner", "Delete a custom role nobody holds (owner only)"],
+  ["post", "/organisations/{organisationId}/team/categories", "tenant", "team.manage", "Create a team category"],
+  ["patch", "/organisations/{organisationId}/team/categories/{categoryId}", "tenant", "team.manage", "Change a team category"],
+  ["delete", "/organisations/{organisationId}/team/categories/{categoryId}", "tenant", "team.manage", "Delete a team category"],
+  ["post", "/organisations/{organisationId}/team/shifts", "tenant", "team.manage", "Create a shift"],
+  ["patch", "/organisations/{organisationId}/team/shifts/{shiftId}", "tenant", "team.manage", "Change a shift"],
+  ["delete", "/organisations/{organisationId}/team/shifts/{shiftId}", "tenant", "team.manage", "Delete a shift"],
+  ["get", "/organisations/{organisationId}/audit-logs", "tenant", "audit.view", "Audit log (append-only), newest first"],
+
+  ["get", "/organisations/{organisationId}/reports/summary", "tenant", "", "Report figures for a date range (≤ 400 days): sources, funnel (SQL), team, response time, appointments, follow-ups"],
+  ["get", "/organisations/{organisationId}/reports/lead-scores", "tenant", "", "Scores for up to 500 open leads"],
+  ["get", "/organisations/{organisationId}/reports/spend", "tenant", "", "Marketing spend per source and month"],
+  ["put", "/organisations/{organisationId}/reports/spend", "tenant", "reports.spend", "Set one source's spend for one month", "source, month (YYYY-MM), amount"],
+  ["post", "/organisations/{organisationId}/reports/insights", "tenant", "reports.insights", "AI insights from aggregates only (5/min per IP; AI_INSIGHTS_DAILY_LIMIT per organisation per UTC day, then 429)", "from?, to?, pipelineId?"],
+
+  ["get", "/organisations/{organisationId}/messaging/channels", "tenant", "", "Messaging channels (credentials never returned)"],
+  ["put", "/organisations/{organisationId}/messaging/channels", "tenant", "integrations.manage", "Configure a channel; credentials are encrypted at rest"],
+  ["get", "/organisations/{organisationId}/messaging/templates", "tenant", "", "Message templates"],
+  ["post", "/organisations/{organisationId}/messaging/templates", "tenant", "campaigns.manage", "Create a template"],
+  ["delete", "/organisations/{organisationId}/messaging/templates/{templateId}", "tenant", "campaigns.manage", "Archive a template"],
+  ["post", "/organisations/{organisationId}/messages", "tenant", "records.write", "Send one message (consent checked; blocked messages are recorded)"],
+  ["get", "/organisations/{organisationId}/campaigns", "tenant", "", "Campaigns"],
+  ["post", "/organisations/{organisationId}/campaigns/preview", "tenant", "campaigns.manage", "Count matched and consent-eligible recipients", "templateId, audience"],
+  ["post", "/organisations/{organisationId}/campaigns", "tenant", "campaigns.manage", "Start a campaign to eligible recipients"],
+
+  ["get", "/organisations/{organisationId}/integrations/api-keys", "tenant", "integrations.manage", "API keys (prefix only)"],
+  ["post", "/organisations/{organisationId}/integrations/api-keys", "tenant", "integrations.manage", "Create an API key; the key is shown once and stored hashed", "name, scopes"],
+  ["delete", "/organisations/{organisationId}/integrations/api-keys/{keyId}", "tenant", "integrations.manage", "Revoke an API key"],
+  ["get", "/organisations/{organisationId}/integrations/webhooks", "tenant", "integrations.manage", "Outbound webhook endpoints"],
+  ["post", "/organisations/{organisationId}/integrations/webhooks", "tenant", "integrations.manage", "Add an endpoint (https, public addresses only); the signing secret is shown once", "url, events"],
+  ["post", "/organisations/{organisationId}/integrations/webhooks/{webhookId}/test", "tenant", "integrations.manage", "Send a signed test event"],
+  ["delete", "/organisations/{organisationId}/integrations/webhooks/{webhookId}", "tenant", "integrations.manage", "Remove an endpoint"],
+
+  ["post", "/public-api/v1/leads", "apikey", "leads:write", "Create a lead (120/min per IP)"],
+  ["get", "/public-api/v1/leads", "apikey", "leads:read", "List leads"],
+  ["get", "/public-api/v1/customers", "apikey", "customers:read", "List customers"],
+  ["get", "/public/lead-capture/{key}", "public", "", "What the public enquiry form shows: organisation name, purpose, consent wording, privacy notice link (30/min per IP)"],
+  ["post", "/public/lead-capture/{key}", "public", "", "Submit the public enquiry form (8/min per IP; body ≤ 16 KB; optional unticked consent box)", "fullName, phone? | email?, city?, contactConsent?, website (honeypot)"],
+  ["get", "/webhooks/meta/whatsapp", "meta", "", "Meta subscription verification (hub.verify_token)"],
+  ["post", "/webhooks/meta/whatsapp", "meta", "", "Delivery statuses and STOP replies; X-Hub-Signature-256 required; each event applied once, atomically"],
+];
+
+const security = { public: "[]", session: "\n        - session: []", tenant: "\n        - session: []", apikey: "\n        - apiKey: []", meta: "\n        - metaSignature: []" };
+const q = (s) => JSON.stringify(s);
+const paths = new Map();
+for (const [method, path, auth, perm, summary, body] of R) {
+  if (!paths.has(path)) paths.set(path, []);
+  const params = [...path.matchAll(/\{(\w+)\}/g)].map((m) => m[1]);
+  let op = `    ${method}:\n      summary: ${q(summary)}\n      tags: [${q(path.split("/")[1] === "organisations" ? (path.split("/")[3] ?? "organisation") : path.split("/")[1])}]\n`;
+  op += `      security: ${auth === "public" ? "[]" : security[auth]}\n`;
+  const notes = [];
+  if (auth === "tenant") notes.push(`Requires an active membership.${perm === "owner" ? " Owner only." : perm ? ` Permission: \`${perm}\`.` : method === "get" ? "" : " Read-only roles are refused."}`);
+  if (auth === "apikey") notes.push(`API key scope: \`${perm}\`.`);
+  if (body) notes.push(`Body (JSON): ${body}.`);
+  if (notes.length) op += `      description: ${q(notes.join(" "))}\n`;
+  if (params.length) op += `      parameters:\n${params.map((p) => `        - { name: ${p}, in: path, required: true, schema: { type: string } }`).join("\n")}\n`;
+  if (body) op += `      requestBody:\n        required: true\n        content:\n          application/json:\n            schema: { type: object }\n`;
+  op += `      responses:\n        "2XX": { description: OK }\n        "4XX": { $ref: "#/components/responses/Error" }\n`;
+  paths.get(path).push(op);
+}
+const yaml = `# Generated by scripts/generate-openapi.cjs; do not edit by hand (apps/api/test/openapi.test.ts fails when a
+# route is missing here). Request and response bodies are summarised in each description; the zod
+# schemas in apps/api/src are the authority on fields and limits.
+openapi: 3.1.0
+info:
+  title: Zyva Connect API
+  version: 0.2.0
+  description: |
+    All paths are under /api/v1. Browser clients authenticate with the httpOnly \`zyva_session\` cookie
+    (SameSite=Lax; cross-site Origins are refused). Every route is rate limited per client IP
+    (RATE_LIMIT_PER_MINUTE, default 600/min) with lower limits where noted. Errors are JSON
+    \`{ statusCode, message }\`; validation errors add \`issues\`. Tenant isolation is enforced by
+    PostgreSQL row-level security in addition to the membership check.
+servers:
+  - url: /api/v1
+components:
+  securitySchemes:
+    session: { type: apiKey, in: cookie, name: zyva_session }
+    apiKey: { type: http, scheme: bearer, bearerFormat: "zk_<prefix>_<secret>" }
+    metaSignature: { type: apiKey, in: header, name: X-Hub-Signature-256, description: "sha256=HMAC-SHA256(META_APP_SECRET, raw body)" }
+  responses:
+    Error:
+      description: Error (400 validation, 401 not signed in, 403 not allowed, 404 not found, 409 conflict, 413 too large, 429 rate limited or locked)
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              statusCode: { type: integer }
+              message: { oneOf: [{ type: string }, { type: array, items: { type: string } }] }
+paths:
+${[...paths.entries()].map(([p, ops]) => `  ${p}:\n${ops.join("")}`).join("")}`;
+fs.writeFileSync(out, yaml);
+console.log(`wrote ${R.length} operations on ${paths.size} paths`);

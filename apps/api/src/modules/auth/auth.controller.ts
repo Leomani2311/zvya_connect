@@ -1,9 +1,10 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Post, Req, Res, UseGuards } from "@nestjs/common";
-import { Throttle, ThrottlerGuard } from "@nestjs/throttler";
+import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, Post, Req, Res, UseGuards } from "@nestjs/common";
+import { Throttle } from "@nestjs/throttler";
 import type { Request, Response } from "express";
 import { AuthService } from "./auth.service.js";
 import { SessionGuard } from "../core/session.guard.js";
 import type { AuthenticatedRequest } from "../core/request-context.js";
+import { clientIp } from "../core/throttle.js";
 
 function withSessionCookie<T extends { token: string }>(response: Response, result: T) {
   response.cookie("zyva_session", result.token, {
@@ -14,8 +15,10 @@ function withSessionCookie<T extends { token: string }>(response: Response, resu
   return publicResult;
 }
 
+export const sessionInfo = (request: Request) => ({ userAgent: request.get("user-agent"), ip: clientIp(request) });
+
 @Controller("auth")
-@UseGuards(ThrottlerGuard)
+@Throttle({ default: { limit: 60, ttl: 60_000 } })
 export class AuthController {
   constructor(private readonly auth: AuthService) {}
 
@@ -45,17 +48,17 @@ export class AuthController {
 
   @Post("login")
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
-  async login(@Body() body: unknown, @Res({ passthrough: true }) response: Response) {
-    const result = await this.auth.login(body);
-    if ("mfaRequired" in result) return result; // no session yet; client must call /auth/mfa/verify
+  async login(@Body() body: unknown, @Req() request: Request, @Res({ passthrough: true }) response: Response) {
+    const result = await this.auth.login(body, sessionInfo(request));
+    if (!("token" in result)) return result; // no session yet; client must call /auth/mfa/verify
     return withSessionCookie(response, result);
   }
 
   @Post("mfa/verify")
   @HttpCode(HttpStatus.OK)
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
-  async verifyMfa(@Body() body: unknown, @Res({ passthrough: true }) response: Response) {
-    return withSessionCookie(response, await this.auth.verifyMfaLogin(body));
+  async verifyMfa(@Body() body: unknown, @Req() request: Request, @Res({ passthrough: true }) response: Response) {
+    return withSessionCookie(response, await this.auth.verifyMfaLogin(body, sessionInfo(request)));
   }
 
   @Post("mfa/setup")
@@ -67,13 +70,32 @@ export class AuthController {
   @HttpCode(HttpStatus.OK)
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @UseGuards(SessionGuard)
-  enableMfa(@Req() request: AuthenticatedRequest, @Body() body: unknown) { return this.auth.enableMfa(request.userId!, body); }
+  enableMfa(@Req() request: AuthenticatedRequest, @Body() body: unknown) { return this.auth.enableMfa(request.userId!, request.sessionId!, body); }
 
   @Post("mfa/disable")
   @HttpCode(HttpStatus.OK)
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @UseGuards(SessionGuard)
-  disableMfa(@Req() request: AuthenticatedRequest, @Body() body: unknown) { return this.auth.disableMfa(request.userId!, body); }
+  disableMfa(@Req() request: AuthenticatedRequest, @Body() body: unknown) { return this.auth.disableMfa(request.userId!, request.sessionId!, body); }
+
+  @Post("change-password")
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @UseGuards(SessionGuard)
+  changePassword(@Req() request: AuthenticatedRequest, @Body() body: unknown) { return this.auth.changePassword(request.userId!, request.sessionId!, body); }
+
+  @Get("sessions")
+  @UseGuards(SessionGuard)
+  sessions(@Req() request: AuthenticatedRequest) { return this.auth.listSessions(request.userId!, request.sessionId!); }
+
+  @Post("sessions/revoke-others")
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(SessionGuard)
+  revokeOtherSessions(@Req() request: AuthenticatedRequest) { return this.auth.revokeOtherSessions(request.userId!, request.sessionId!); }
+
+  @Delete("sessions/:id")
+  @UseGuards(SessionGuard)
+  revokeSession(@Req() request: AuthenticatedRequest, @Param("id") id: string) { return this.auth.revokeSession(request.userId!, request.sessionId!, id); }
 
   @Post("logout")
   @HttpCode(HttpStatus.NO_CONTENT)
@@ -84,5 +106,5 @@ export class AuthController {
 
   @Get("me")
   @UseGuards(SessionGuard)
-  current(@Req() request: AuthenticatedRequest) { return this.auth.current(request.userId!); }
+  current(@Req() request: AuthenticatedRequest) { return this.auth.current(request.userId!, request.accessGrant); }
 }

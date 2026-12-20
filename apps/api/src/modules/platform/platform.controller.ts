@@ -1,0 +1,136 @@
+import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Module, Param, Patch, Post, Query, Req, Res, UseGuards } from "@nestjs/common";
+import { Throttle } from "@nestjs/throttler";
+import type { Request, Response } from "express";
+import { AuthModule } from "../auth/auth.module.js";
+import { AuthService } from "../auth/auth.service.js";
+import { hashToken } from "../core/tokens.js";
+import { DatabaseService } from "../core/database.service.js";
+import { runAsSystem } from "@zyva/database";
+import { ADMIN_COOKIE, ADMIN_COOKIE_PATH, idleMinutes, RequirePlatform } from "./platform-access.js";
+import { PlatformAdminsService } from "./platform-admins.service.js";
+import { recordPlatformAudit } from "./platform-audit.js";
+import { assertAdminNetwork, PlatformGuard, type PlatformRequest } from "./platform.guard.js";
+import { PlatformService, type Admin } from "./platform.service.js";
+
+const secure = () => process.env.NODE_ENV === "production";
+/** Browser-session cookie (no maxAge): closing the browser ends it; the server also expires it. */
+const adminCookie = { httpOnly: true, sameSite: "strict" as const, path: ADMIN_COOKIE_PATH };
+const info = (request: Request, ip: string) => ({ userAgent: request.get("user-agent"), ip });
+
+function admin(request: PlatformRequest): Admin {
+  const p = request.platform!;
+  return { userId: p.userId, superAdmin: p.superAdmin, permissions: p.permissions, ip: p.ip, userAgent: request.get("user-agent") ?? null };
+}
+
+/** Admin console sign-in: password, then a second factor that is always required (set up here if needed). */
+@Controller("platform/auth")
+@Throttle({ default: { limit: 10, ttl: 60_000 } })
+export class PlatformAuthController {
+  constructor(private readonly auth: AuthService, private readonly db: DatabaseService) {}
+
+  @Post("login") @HttpCode(HttpStatus.OK) @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  login(@Body() body: unknown, @Req() request: Request) {
+    const ip = assertAdminNetwork(request);
+    return this.auth.login(body, info(request, ip), true);
+  }
+
+  @Post("mfa/setup") @HttpCode(HttpStatus.OK)
+  setupMfa(@Body() body: unknown, @Req() request: Request) {
+    assertAdminNetwork(request);
+    return this.auth.platformMfaSetup(body);
+  }
+
+  @Post("mfa/enable") @HttpCode(HttpStatus.OK)
+  async enableMfa(@Body() body: unknown, @Req() request: Request, @Res({ passthrough: true }) response: Response) {
+    const ip = assertAdminNetwork(request);
+    const { token, ...result } = await this.auth.platformMfaEnable(body, info(request, ip));
+    response.cookie(ADMIN_COOKIE, token, { ...adminCookie, secure: secure() });
+    return result;
+  }
+
+  @Post("mfa/verify") @HttpCode(HttpStatus.OK)
+  async verify(@Body() body: unknown, @Req() request: Request, @Res({ passthrough: true }) response: Response) {
+    const ip = assertAdminNetwork(request);
+    const { token, ...result } = await this.auth.verifyMfaLogin(body, info(request, ip), true);
+    response.cookie(ADMIN_COOKIE, token, { ...adminCookie, secure: secure() });
+    return result;
+  }
+
+  @Post("logout") @HttpCode(HttpStatus.NO_CONTENT)
+  async logout(@Req() request: Request, @Res({ passthrough: true }) response: Response) {
+    const token = request.cookies?.[ADMIN_COOKIE] as string | undefined;
+    if (token) {
+      const session = await runAsSystem(() => this.db.client.session.findUnique({ where: { tokenHash: hashToken(token) }, select: { id: true, userId: true, platform: true } }));
+      if (session?.platform) {
+        await runAsSystem(() => this.db.client.session.deleteMany({ where: { id: session.id } }));
+        await recordPlatformAudit({ userId: session.userId, ip: request.ip ?? null, userAgent: request.get("user-agent") ?? null }, { action: "platform.signed_out", targetType: "User", targetId: session.userId });
+      }
+    }
+    response.clearCookie(ADMIN_COOKIE, { ...adminCookie, secure: secure() });
+  }
+
+  @Get("me") @UseGuards(PlatformGuard)
+  async me(@Req() request: PlatformRequest) {
+    const p = request.platform!;
+    const user = await this.db.client.user.findUniqueOrThrow({ where: { id: p.userId }, select: { id: true, fullName: true, email: true } });
+    return { user, superAdmin: p.superAdmin, permissions: p.permissions, session: { expiresAt: p.expiresAt, idleMinutes: idleMinutes() } };
+  }
+}
+
+@Controller("platform")
+@UseGuards(PlatformGuard)
+@Throttle({ default: { limit: 120, ttl: 60_000 } })
+export class PlatformController {
+  constructor(private readonly platform: PlatformService, private readonly admins: PlatformAdminsService) {}
+
+  @Get("dashboard") dashboard() { return this.platform.dashboard(); }
+  @Get("health") @RequirePlatform("system.view") health() { return this.platform.health(); }
+
+  // Organisations
+  @Get("tenants") @RequirePlatform("tenants.view") tenants(@Query() query: Record<string, string>) { return this.platform.listTenants(query); }
+  @Get("tenants/:id") @RequirePlatform("tenants.view") tenant(@Param("id") id: string) { return this.platform.tenant(id); }
+  @Post("tenants") @RequirePlatform("tenants.manage") createTenant(@Req() r: PlatformRequest, @Body() body: unknown) { return this.platform.createTenant(admin(r), body); }
+  @Patch("tenants/:id") @RequirePlatform("tenants.manage") updateTenant(@Req() r: PlatformRequest, @Param("id") id: string, @Body() body: unknown) { return this.platform.updateTenant(admin(r), id, body); }
+
+  /** Switch into an organisation: sets the workspace session cookie for the limited access. */
+  @Post("tenants/:id/access") @RequirePlatform("tenants.enter") @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  async enter(@Req() r: PlatformRequest, @Param("id") id: string, @Body() body: unknown, @Res({ passthrough: true }) response: Response) {
+    const { token, ...result } = await this.platform.enterTenant(admin(r), id, body);
+    response.cookie("zyva_session", token, { httpOnly: true, secure: secure(), sameSite: "lax", path: "/", maxAge: result.expiresAt.getTime() - Date.now() });
+    return result;
+  }
+  @Post("tenants/:id/access/:grantId/end") @HttpCode(HttpStatus.OK) @RequirePlatform("tenants.enter")
+  endAccess(@Req() r: PlatformRequest, @Param("id") id: string, @Param("grantId") grantId: string) { return this.platform.endAccess(admin(r), id, grantId); }
+
+  // Users
+  @Get("users") @RequirePlatform("users.view") users(@Query() query: Record<string, string>) { return this.platform.listUsers(query); }
+  @Get("users/:id") @RequirePlatform("users.view") user(@Param("id") id: string) { return this.platform.user(id); }
+  @Post("users/:id/:action") @HttpCode(HttpStatus.OK) @RequirePlatform("users.manage")
+  userAction(@Req() r: PlatformRequest, @Param("id") id: string, @Param("action") action: string) { return this.platform.userAction(admin(r), id, action); }
+
+  // Platform admins and roles (super admins only)
+  @Get("admins") @RequirePlatform("super") adminsOverview() { return this.admins.overview(); }
+  @Post("admins") @RequirePlatform("super") addAdmin(@Req() r: PlatformRequest, @Body() body: unknown) { return this.admins.create(admin(r), body); }
+  @Patch("admins/:id") @RequirePlatform("super") updateAdmin(@Req() r: PlatformRequest, @Param("id") id: string, @Body() body: unknown) { return this.admins.update(admin(r), id, body); }
+  @Delete("admins/:id") @HttpCode(HttpStatus.NO_CONTENT) @RequirePlatform("super") async removeAdmin(@Req() r: PlatformRequest, @Param("id") id: string) { await this.admins.remove(admin(r), id); }
+  @Post("roles") @RequirePlatform("super") createRole(@Req() r: PlatformRequest, @Body() body: unknown) { return this.admins.createRole(admin(r), body); }
+  @Patch("roles/:id") @RequirePlatform("super") updateRole(@Req() r: PlatformRequest, @Param("id") id: string, @Body() body: unknown) { return this.admins.updateRole(admin(r), id, body); }
+  @Delete("roles/:id") @HttpCode(HttpStatus.NO_CONTENT) @RequirePlatform("super") async deleteRole(@Req() r: PlatformRequest, @Param("id") id: string) { await this.admins.deleteRole(admin(r), id); }
+
+  // Plans and platform settings
+  @Get("settings") @RequirePlatform("tenants.view") settings() { return this.platform.settings(); }
+  @Patch("settings") @RequirePlatform("settings.manage") updateSettings(@Req() r: PlatformRequest, @Body() body: unknown) { return this.platform.updateSettings(admin(r), body); }
+  @Post("plans") @RequirePlatform("plans.manage") createPlan(@Req() r: PlatformRequest, @Body() body: unknown) { return this.platform.createPlan(admin(r), body); }
+  @Patch("plans/:id") @RequirePlatform("plans.manage") updatePlan(@Req() r: PlatformRequest, @Param("id") id: string, @Body() body: unknown) { return this.platform.updatePlan(admin(r), id, body); }
+
+  // Audit
+  @Get("audit") @RequirePlatform("audit.view") audit(@Query() query: Record<string, string>) { return this.platform.auditLog(query); }
+  @Get("logins") @RequirePlatform("audit.view") logins(@Query() query: Record<string, string>) { return this.platform.logins(query); }
+}
+
+@Module({
+  imports: [AuthModule],
+  controllers: [PlatformAuthController, PlatformController],
+  providers: [PlatformService, PlatformAdminsService, PlatformGuard],
+})
+export class PlatformModule {}

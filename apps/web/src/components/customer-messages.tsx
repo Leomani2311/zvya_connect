@@ -21,6 +21,13 @@ export function CustomerMessages({ organisationId, customerId, onSent }: { organ
     setTemplates(t); setMessages(m); setTemplateId((id) => id || t[0]?.id || "");
   }, [organisationId, customerId]);
   useEffect(() => { void load().catch((e) => setError(e.message)); }, [load]);
+  // Messages are sent by the background worker: refresh while any is still waiting.
+  const waiting = messages.some((m) => m.status === "QUEUED");
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setInterval(() => { void load().catch(() => undefined); }, 3000);
+    return () => clearInterval(timer);
+  }, [waiting, load]);
 
   async function send() {
     setBusy(true); setError("");

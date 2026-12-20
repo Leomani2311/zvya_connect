@@ -2,9 +2,9 @@
   "name": "@zyva/web",
   "version": "0.1.0",
   "private": true,
-  "scripts": { "dev": "next dev", "build": "next build", "typecheck": "tsc --noEmit" },
+  "scripts": { "dev": "next dev", "build": "next build", "typecheck": "tsc --noEmit", "test": "node --test \"test/*.test.mjs\"", "check:export": "node scripts/check-export.mjs" },
   "dependencies": {
-    "next": "16.1.0",
+    "next": "16.5.0",
     "react": "19.2.0",
     "react-dom": "19.2.0",
     "lucide-react": "0.468.0"

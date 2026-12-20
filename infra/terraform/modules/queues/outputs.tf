@@ -1,0 +1,23 @@
+output "jobs_queue_url" {
+  value = aws_sqs_queue.jobs.id
+}
+
+output "jobs_queue_arn" {
+  value = aws_sqs_queue.jobs.arn
+}
+
+output "jobs_queue_name" {
+  value = aws_sqs_queue.jobs.name
+}
+
+output "dlq_url" {
+  value = aws_sqs_queue.dlq.id
+}
+
+output "dlq_arn" {
+  value = aws_sqs_queue.dlq.arn
+}
+
+output "dlq_name" {
+  value = aws_sqs_queue.dlq.name
+}

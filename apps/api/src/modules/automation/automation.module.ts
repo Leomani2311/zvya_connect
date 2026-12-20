@@ -1,11 +1,13 @@
 import { Body, Controller, Delete, Get, HttpCode, Module, Param, Patch, Post, UseGuards } from "@nestjs/common";
 import { RequirePermission } from "../core/roles.decorator.js";
+import { RequireFeature } from "../core/features.js";
 import { RequestCtx, type Ctx } from "../core/request-context.js";
 import { SessionGuard } from "../core/session.guard.js";
 import { TenantGuard } from "../core/tenant.guard.js";
 import { AutomationService } from "./automation.service.js";
 
 @UseGuards(SessionGuard, TenantGuard)
+@RequireFeature("automation")
 @Controller("organisations/:organisationId/automations")
 export class AutomationController {
   constructor(private readonly automation: AutomationService) {}

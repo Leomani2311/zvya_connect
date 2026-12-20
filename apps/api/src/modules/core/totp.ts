@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 
 // RFC 4648 base32 (authenticator apps expect secrets in this form).
 const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
@@ -53,26 +53,6 @@ export function verifyTotp(secretBase32: string, code: string, lastStep: number 
 export const newTotpSecret = () => base32Encode(randomBytes(20));
 export const otpauthUrl = (secret: string, account: string, issuer = "Zyva Connect") =>
   `otpauth://totp/${encodeURIComponent(`${issuer}:${account}`)}?secret=${secret}&issuer=${encodeURIComponent(issuer)}&algorithm=SHA1&digits=6&period=30`;
-
-// MFA secrets are encrypted at rest with a key derived from SESSION_SECRET.
-function key() {
-  const secret = process.env.SESSION_SECRET;
-  if (!secret || secret.length < 16) throw new Error("SESSION_SECRET (16+ characters) is required for MFA");
-  return createHash("sha256").update(`zyva-mfa:${secret}`).digest();
-}
-export function encryptSecret(plain: string) {
-  const iv = randomBytes(12);
-  const cipher = createCipheriv("aes-256-gcm", key(), iv);
-  const data = Buffer.concat([cipher.update(plain, "utf8"), cipher.final()]);
-  return [iv, cipher.getAuthTag(), data].map((part) => part.toString("base64url")).join(".");
-}
-export function decryptSecret(sealed: string) {
-  const [iv, tag, data] = sealed.split(".").map((part) => Buffer.from(part, "base64url"));
-  if (!iv || !tag || !data) throw new Error("Malformed MFA secret");
-  const decipher = createDecipheriv("aes-256-gcm", key(), iv);
-  decipher.setAuthTag(tag);
-  return Buffer.concat([decipher.update(data), decipher.final()]).toString("utf8");
-}
 
 /** Ten one-time recovery codes like "4f9k-2m7q", for when the authenticator is lost. */
 export function newRecoveryCodes(count = 10) {

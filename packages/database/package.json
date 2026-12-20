@@ -5,7 +5,16 @@
   "type": "module",
   "main": "./dist/src/index.js",
   "types": "./dist/src/index.d.ts",
-  "exports": { ".": { "types": "./dist/src/index.d.ts", "import": "./dist/src/index.js", "default": "./dist/src/index.js" } },
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/src/index.d.ts",
+      "import": "./dist/src/index.js",
+      "default": "./dist/src/index.js"
+    }
+  },
   "scripts": {
     "db:generate": "prisma generate --config prisma.config.ts",
     "db:migrate": "prisma migrate dev --config prisma.config.ts",
@@ -19,6 +28,7 @@
   },
   "devDependencies": {
     "@types/pg": "8.15.5",
+    "dotenv": "17.4.2",
     "prisma": "7.9.1",
     "tsx": "4.20.5",
     "typescript": "5.8.3"

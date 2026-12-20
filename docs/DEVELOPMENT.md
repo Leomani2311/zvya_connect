@@ -16,11 +16,13 @@
 5. Create/apply the initial development migration: `pnpm db:migrate`.
 6. Create the local demo account and sample workspace: `pnpm demo:seed`.
 7. Start web and API: `pnpm dev`.
-8. Open the URL printed by Next.js and use the demo credentials printed by the seed command.
+8. In a second terminal, start the background worker: `pnpm dev:worker`. It sends messages,
+   campaigns, webhooks and emails (docs/WORKER.md); without it they stay queued.
+9. Open the URL printed by Next.js and use the demo credentials printed by the seed command.
 
 When `NODE_ENV=development` and SES is not configured, local registration auto-verifies the account. With SES configured, it sends the normal email verification link. Production always requires email verification. Never use production customer data in a local workspace.
 
-The local seed creates two accounts with password `ZyvaDemo!2026`: `admin@zyvaconnect.com` (Owner) and `demo@zyvaconnect.com` (Sales Manager, which cannot delete customers, add branches, or change settings). **Fill demo admin** and **Fill demo staff** buttons appear on the login screen when `NEXT_PUBLIC_DEMO_LOGIN_ENABLED=true`. The seed and login helper are development-only.
+The local seed creates two workspace accounts with password `ZyvaDemo!2026`: `admin@zyvaconnect.com` (Owner) and `demo@zyvaconnect.com` (Sales Manager, which cannot delete customers, add branches, or change settings). It also creates `superadmin@zyvacare.com` with the same password. Set `DEMO_LOGIN_ENABLED=true` for the seed and `NEXT_PUBLIC_DEMO_LOGIN_ENABLED=true` for the web app to show the demo fill buttons and **Superadmin demo sign in** link. The superadmin sign-in is at `/platform-login` and requires setting up two-step verification. The seed and login helpers are development-only; never enable them in production.
 
 ### PostgreSQL shadow database permission
 
@@ -49,15 +51,16 @@ Every tenant-owned table has a PostgreSQL row-level security policy (migration `
 
 - `app.organisation_id` — set by `TenantGuard` (and `ApiKeyGuard`, website lead capture) for the request's organisation.
 - `app.user_id` — set by `SessionGuard`; lets a user list their own memberships and organisations across tenants.
-- `app.rls_bypass` — only inside `runAsSystem(...)`, for work that is cross-tenant by nature: sign-up, API-key lookup, Meta webhooks, the demo seed, and audit entries written to all of a user's organisations.
+- `app.rls_bypass` — only inside `runAsSystem(...)`, for work that is cross-tenant by nature: sign-up, API-key lookup, Meta webhooks, the demo seed, and audit entries written to all of a user's organisations. In production this setting is ignored: with role separation on (`packages/database/sql/roles.sql`), `runAsSystem` work runs on a second connection pool that logs in as `zyva_system` (`DATABASE_SYSTEM_URL`), the only role the policies let through. See [DATABASE_ROLES.md](DATABASE_ROLES.md).
 
 With no context, tenant tables read as empty and reject writes, so a missing context fails closed. Code outside an HTTP request (scripts, future background jobs) must wrap its work in `runForTenant(organisationId, …)` or, deliberately, `runAsSystem(…)`. Identity tables (`User`, `Session`, tokens, MFA) are not tenant-owned and have no policies.
 
 Rules for new code:
 
 - A new table with an `organisationId` column needs `ENABLE`/`FORCE ROW LEVEL SECURITY` and a `tenant_isolation` policy in its migration. `pnpm test` fails until it has one.
-- A data migration that must touch every tenant starts with `SET LOCAL app.rls_bypass = 'on';`.
-- Superusers and roles with `BYPASSRLS` ignore all policies. The API logs a warning at startup with such a role and refuses to start in production. The Docker Compose `zyva` user is a superuser; to enforce RLS locally, connect as an ordinary role that owns the database (as `.github/workflows/ci.yml` does).
+- A data migration that must touch every tenant starts with `SET LOCAL app.rls_bypass = 'on';` and, for databases with role separation on, `SET LOCAL ROLE zyva_system;` (the owner role is a member).
+- `AuditLog` and `ConsentRecord` are append-only (trigger `zyva_append_only`): record a new row (for example a `WITHDRAWN` consent) instead of changing one. Customer merges link the merged customer (`Customer.mergedIntoId`) instead of moving consent rows; consent checks follow that link. Only the table owner can lift the rule, inside one transaction, with `withAppendOnlyLifted(tx, …)` (retention purges, test and demo-data cleanup).
+- Superusers and roles with `BYPASSRLS` ignore all policies. At startup the API checks every tenant table (`rowLevelSecurityProblems()`, backed by the `zyva_rls_report()` SQL function), logs each problem as a warning in development, and refuses to start in production, where it also requires role separation, a runtime role that owns no tables and cannot change audit or consent records. The Docker Compose `zyva` user is a superuser; to enforce RLS locally, connect as an ordinary role that owns the database (as `.github/workflows/ci.yml` does).
 - Prisma Client internals are patched so that queries Prisma batches together keep the context of the request that made them (`keepRequestContextThroughBatching` in `packages/database/src/index.ts`). It checks the internals it relies on at startup; re-run `pnpm test` when upgrading Prisma.
 
 ## Roles, permissions and team management
@@ -89,7 +92,9 @@ Access is checked by permission, not by role name. `apps/api/src/modules/core/pe
 - [x] Automation rules (round-robin, follow-up tasks, priority) and reports (funnel, trend, source cost, team, response time, show-up rate)
 - [x] Messaging (WhatsApp Cloud API, MSG91 SMS, SES email) with a consent gate, templates, campaigns, STOP opt-out webhook; signed outgoing webhooks; API keys + open API; lead scores; AI insights (Claude, aggregates only)
 - [x] PostgreSQL row-level security on every tenant-owned table; tenant isolation tests (database-level and API-level) in CI
-- [ ] Invitations, the full role permission matrix, broader automated tests (beyond tenant isolation), and real-provider verification (needs your Meta/MSG91/SES/Anthropic accounts)
+- [x] Invitations and invitation acceptance; built-in and custom role permissions with privilege limits
+- [x] Automated coverage beyond tenant isolation (auth, team permissions, jobs, integrations, platform, OpenAPI, and web origin)
+- [ ] Verify real-provider delivery and callbacks with configured Meta, MSG91, SES, and Anthropic accounts
 
 ### Provider setup (Phase 4)
 
@@ -107,4 +112,4 @@ Phone numbers are matched by a canonical key that defaults to India (+91): `+91 
 
 ## Current gaps before pilot use
 
-This is the start of implementation, not a launch-ready product. Email verification and password recovery require SES; invitations, branch/team administration, a full role permission matrix, append-only audit coverage, import/export, date-filtered analytics, and provider integrations remain to be built. Customer and lead notes do not exist in this slice, which helps avoid collecting clinical details accidentally. Authentication throttling currently uses process-local storage and needs shared storage or an edge limit before running multiple API instances.
+This is the start of implementation, not a launch-ready product. Email verification, password recovery, and invitations require SES in deployed environments. Real-provider delivery and callbacks still need verification using the organisation's Meta, MSG91, SES, and Anthropic accounts. Billing, the automated personal-data retention purge, support access, and production deployment remain open; see [ROADMAP.md](ROADMAP.md), [DATA_RETENTION.md](DATA_RETENTION.md), and [TERRAFORM.md](TERRAFORM.md). Customer and lead notes do not exist, which helps avoid collecting clinical details accidentally.

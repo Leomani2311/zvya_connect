@@ -6,13 +6,27 @@
   "engines": { "node": ">=22.12" },
   "scripts": {
     "dev": "pnpm db:generate && pnpm --filter @zyva/database build && dotenv -e .env -- pnpm --parallel --filter @zyva/api --filter @zyva/web dev",
+    "dev:worker": "pnpm --filter @zyva/database build && dotenv -e .env -- pnpm --filter @zyva/api worker",
     "build": "pnpm db:generate && pnpm --filter @zyva/database build && pnpm -r build",
     "typecheck": "pnpm db:generate && pnpm --filter @zyva/database build && pnpm -r typecheck",
-    "test": "pnpm db:generate && pnpm --filter @zyva/database build && dotenv -e .env -- pnpm --filter @zyva/api test",
+    "test": "pnpm db:generate && pnpm --filter @zyva/database build && dotenv -e .env -- pnpm --filter @zyva/api test && pnpm --filter @zyva/web test",
     "db:generate": "dotenv -e .env -- pnpm --filter @zyva/database db:generate",
     "db:migrate": "dotenv -e .env -- pnpm --filter @zyva/database db:migrate",
     "demo:seed": "pnpm db:generate && pnpm --filter @zyva/database build && dotenv -e .env -- pnpm --filter @zyva/api demo:seed",
-    "demo:seed:bulk": "pnpm db:generate && pnpm --filter @zyva/database build && dotenv -e .env -- pnpm --filter @zyva/api demo:seed:bulk"
+    "demo:seed:bulk": "pnpm db:generate && pnpm --filter @zyva/database build && dotenv -e .env -- pnpm --filter @zyva/api demo:seed:bulk",
+    "secrets:reencrypt": "pnpm --filter @zyva/database build && dotenv -e .env -- pnpm --filter @zyva/api secrets:reencrypt",
+    "superadmin": "pnpm --filter @zyva/database build && dotenv -e .env -- pnpm --filter @zyva/api superadmin"
+  },
+  "pnpm": {
+    "overrides": {
+      "fast-xml-parser@<5.12.1": "^5.12.1",
+      "postcss@<8.5.23": "^8.5.23",
+      "sharp@<0.35.5": "^0.35.5",
+      "zod@<4.6.6": "^4.6.6",
+      "effect@<3.22.1": "^3.22.1",
+      "deepmerge-ts@<8.0.0": "^8.0.0",
+      "mysql2@<3.23.1": "^3.23.1"
+    }
   },
   "devDependencies": {
     "dotenv-cli": "8.0.0",

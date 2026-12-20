@@ -1,6 +1,8 @@
-import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from "@nestjs/common";
 import { z } from "zod";
 import { runAsSystem, setDbContext, type LeadStatus, type Prisma, type StageOutcome } from "@zyva/database";
+import { effectiveFeatures } from "../core/features.js";
+import { assertWithinLimit } from "../core/limits.js";
 import { resolveCustomFields } from "../core/custom-fields.js";
 import { AutomationService } from "../automation/automation.service.js";
 import { AuditService, changedFields } from "../core/audit.service.js";
@@ -60,6 +62,27 @@ function requireUuid(value: string) {
  * Canonical phone key for duplicate matching, defaulting to India (+91).
  * "+91 98765 43210", "098765 43210", "0091-9876543210" and "9876543210" all map to "919876543210".
  */
+/**
+ * Serializes work on one contact (phone and/or email) within an organisation, so two simultaneous
+ * requests cannot both miss the duplicate check and create two customers. Used by every path that
+ * creates customers: website capture, quick lead and the customer form. Keys are sorted, so
+ * transactions always lock in the same order (no deadlocks). Released when the transaction ends.
+ *
+ * There is deliberately no unique index on phone or email: merged customers keep their contact
+ * details (soft-deleted, linked by mergedIntoId), and imports may hold legitimate duplicates to merge.
+ */
+const SETTINGS_FIELDS = { id: true, name: true, timezone: true, industry: true, gstin: true, publicLeadKey: true, privacyNoticeUrl: true, privacyNoticeVersion: true } as const;
+/** Shown on the public form; the version is stored with each consent, so the wording given can be proved later. Change the version whenever the text changes. */
+export const CAPTURE_CONSENT_VERSION = "capture-consent-v1";
+export const CAPTURE_PURPOSE = (organisation: string) => `${organisation} uses these details only to reply to your enquiry and arrange your visit.`;
+export const CAPTURE_CONSENT_TEXT = (organisation: string) => `I would also like to receive offers and reminders from ${organisation} by WhatsApp, SMS or email at the details above. I can stop at any time by replying STOP.`;
+
+export async function lockContact(tx: Prisma.TransactionClient, organisationId: string, phoneNormalized: string | null, email: string | null) {
+  const keys = [phoneNormalized && `phone:${phoneNormalized}`, email && `email:${email}`]
+    .filter((key): key is string => Boolean(key)).map((key) => `${organisationId}:${key}`).sort();
+  for (const key of keys) await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`;
+}
+
 export function normalizePhone(phone: string | null | undefined): string | null {
   if (!phone) return null;
   let digits = phone.replace(/\D/g, "");
@@ -95,10 +118,25 @@ export class CrmService {
   async getOrganisationSettings(organisationId: string) {
     const organisation = await this.db.client.organisation.findFirst({
       where: { id: organisationId, status: "ACTIVE" },
-      select: { id: true, name: true, timezone: true, industry: true, gstin: true, publicLeadKey: true },
+      select: SETTINGS_FIELDS,
     });
     if (!organisation) throw new NotFoundException();
     return organisation;
+  }
+
+  /** What the public enquiry form shows before anything is submitted: who receives it, why, and the privacy notice. */
+  async captureFormInfo(publicKey: string) {
+    if (!z.uuid().safeParse(publicKey).success) throw new NotFoundException();
+    // System context: the public key is what identifies the organisation.
+    const organisation = await runAsSystem(() => this.db.client.organisation.findFirst({
+      where: { publicLeadKey: publicKey, status: "ACTIVE", deletedAt: null },
+      select: { name: true, privacyNoticeUrl: true, privacyNoticeVersion: true, featureOverrides: true },
+    }));
+    if (!organisation) throw new NotFoundException();
+    // A form that is switched off looks like one that does not exist.
+    if (!(await effectiveFeatures(organisation.featureOverrides)).leadCapture) throw new NotFoundException();
+    const { featureOverrides: _features, ...details } = organisation;
+    return { ...details, purpose: CAPTURE_PURPOSE(organisation.name), consentText: CAPTURE_CONSENT_TEXT(organisation.name), consentTextVersion: CAPTURE_CONSENT_VERSION };
   }
 
   /** Caller needs the route's permission (see @RequirePermission), enforced by TenantGuard. */
@@ -108,10 +146,12 @@ export class CrmService {
       timezone: z.string().trim().min(1).max(64).optional(),
       industry: z.string().trim().max(80).nullable().optional(),
       gstin: z.string().trim().max(15).nullable().optional(),
+      privacyNoticeUrl: z.url({ protocol: /^https$/, error: "Enter the full https:// link to your privacy notice" }).trim().max(500).nullable().optional(),
+      privacyNoticeVersion: z.string().trim().min(1).max(40).nullable().optional(),
     }), input);
     return this.db.client.$transaction(async (tx) => {
       const updated = await tx.organisation.update({ where: { id: ctx.organisationId }, data,
-        select: { id: true, name: true, timezone: true, industry: true, gstin: true, publicLeadKey: true },
+        select: SETTINGS_FIELDS,
       });
       await this.audit.record(ctx, { action: "organisation.settings_updated", objectType: "Organisation", objectId: ctx.organisationId, metadata: { fields: changedFields(data) } }, tx);
       return updated;
@@ -123,28 +163,36 @@ export class CrmService {
       fullName: z.string().trim().min(1).max(180), phone: z.string().trim().max(32).optional(),
       email: z.email().trim().max(320).optional(), city: z.string().trim().max(100).optional(),
       website: z.string().max(200).optional(),
+      // Optional, unticked by default on the form: permission to send messages, recorded as consent evidence.
+      contactConsent: z.boolean().optional(),
     }).refine((value) => Boolean(value.phone || value.email), { message: "Add a phone number or email address" });
     const data = parse(schema, input);
     if (data.website) return { accepted: true };
     if (!z.uuid().safeParse(publicKey).success) throw new NotFoundException();
     // System context: the public key is what identifies the organisation.
     const organisation = await runAsSystem(() => this.db.client.organisation.findFirst({
-      where: { publicLeadKey: publicKey, status: "ACTIVE", deletedAt: null }, select: { id: true },
+      where: { publicLeadKey: publicKey, status: "ACTIVE", deletedAt: null }, select: { id: true, name: true, privacyNoticeUrl: true, privacyNoticeVersion: true, featureOverrides: true },
     }));
-    if (!organisation) throw new NotFoundException();
+    if (!organisation || !(await effectiveFeatures(organisation.featureOverrides)).leadCapture) throw new NotFoundException();
     const organisationId = organisation.id;
+    /** Consent for each channel the person gave details for, with what they were shown. */
+    const recordConsent = async (tx: Prisma.TransactionClient, customerId: string, leadId: string | null) => {
+      if (!data.contactConsent) return;
+      const channels = [...(email ? ["EMAIL" as const] : []), ...(phoneNormalized ? ["WHATSAPP" as const, "SMS" as const] : [])];
+      const evidenceRef = [`form=${CAPTURE_CONSENT_VERSION}`, leadId && `lead=${leadId}`, organisation.privacyNoticeUrl && `notice=${organisation.privacyNoticeUrl}`].filter(Boolean).join(";").slice(0, 500);
+      await tx.consentRecord.createMany({ data: channels.map((channel) => ({
+        organisationId, customerId, channel, purpose: "Marketing messages", action: "GRANTED" as const, source: "Website enquiry form",
+        evidenceRef, policyVersion: organisation.privacyNoticeVersion ?? "no-notice", occurredAt: now,
+      })) });
+      await this.audit.record({ organisationId, userId: null }, { action: "consent.granted", objectType: "Customer", objectId: customerId, metadata: { channels, via: "website form" } }, tx);
+    };
     setDbContext({ organisationId });
     const phone = data.phone ?? null;
     const phoneNormalized = normalizePhone(phone);
     const email = data.email?.toLowerCase() ?? null;
     const now = new Date();
-    // Serialize concurrent submissions for the same contact so two simultaneous
-    // requests cannot both miss the duplicate check and create two customers.
-    // Keys are sorted so transactions always lock in the same order (no deadlocks).
-    const lockKeys = [phoneNormalized && `phone:${phoneNormalized}`, email && `email:${email}`]
-      .filter((key): key is string => Boolean(key)).map((key) => `${organisationId}:${key}`).sort();
     const result = await this.db.client.$transaction(async (tx) => {
-      for (const key of lockKeys) await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`;
+      await lockContact(tx, organisationId, phoneNormalized, email);
       const customer = await tx.customer.findFirst({ where: {
         organisationId, deletedAt: null,
         OR: [
@@ -157,7 +205,7 @@ export class CrmService {
           where: { organisationId, customerId: customer.id, source: "Website", createdAt: { gte: new Date(now.getTime() - 2 * 60 * 1000) } },
           select: { id: true },
         });
-        if (recent) return { accepted: true };
+        if (recent) { await recordConsent(tx, customer.id, recent.id); return { accepted: true }; }
       }
       const [stage, branch, owner] = await Promise.all([
         tx.leadStage.findFirst({ where: { organisationId, outcome: "OPEN", pipeline: { isDefault: true } }, orderBy: { position: "asc" } }),
@@ -165,6 +213,7 @@ export class CrmService {
         tx.membership.findFirst({ where: { organisationId, role: "OWNER", status: "ACTIVE" }, select: { userId: true } }),
       ]);
       if (!stage) throw new BadRequestException("This organisation has no active lead stage");
+      if (!customer) await assertWithinLimit(tx, organisationId, "customers");
       const contact = customer ?? await tx.customer.create({ data: {
         organisationId, branchId: branch?.id, assignedUserId: owner?.userId,
         fullName: data.fullName, phone, phoneNormalized, email, emailNormalized: email,
@@ -175,21 +224,22 @@ export class CrmService {
         source: "Website", priority: "NORMAL", status: "OPEN",
       } });
       await tx.leadEvent.create({ data: { organisationId, leadId: lead.id, eventType: "CREATED", toValue: stage.id } });
+      await recordConsent(tx, contact.id, lead.id);
       // Automation rules (e.g. round-robin) get the first chance to assign; otherwise the owner gets it.
       const after = await this.automation.run(tx, { organisationId, userId: null }, "LEAD_CREATED", { ...lead, pipelineId: stage.pipelineId });
       if (!after.assignedUserId && owner) await tx.lead.update({ where: { id: lead.id }, data: { assignedUserId: owner.userId } });
       await this.audit.record({ organisationId, userId: null }, { action: "lead.captured", objectType: "Lead", objectId: lead.id, metadata: { source: "Website", newCustomer: !customer } }, tx);
-      return { accepted: true, created: { lead: { ...lead, assignedUserId: after.assignedUserId ?? owner?.userId ?? null }, customer: contact, newCustomer: !customer } };
+      await this.emitLeadCreated(tx, organisationId, { ...lead, assignedUserId: after.assignedUserId ?? owner?.userId ?? null }, contact, !customer);
+      return { accepted: true };
     });
-    if ("created" in result && result.created) this.emitLeadCreated(organisationId, result.created.lead, result.created.customer, result.created.newCustomer);
-    return { accepted: true };
+    return result;
   }
 
-  /** Webhook payloads: identifiers and contact fields only; never called inside a transaction. */
-  private emitLeadCreated(organisationId: string, lead: { id: string; customerId: string; source: string; status: string; stageId: string; priority: string; assignedUserId: string | null; createdAt: Date }, customer: { id: string; fullName: string; phone: string | null; email: string | null; city: string | null; source: string | null }, newCustomer: boolean) {
+  /** Webhook payloads: identifiers and contact fields only; written in the transaction that creates the lead. */
+  private async emitLeadCreated(tx: Prisma.TransactionClient, organisationId: string, lead: { id: string; customerId: string; source: string; status: string; stageId: string; priority: string; assignedUserId: string | null; createdAt: Date }, customer: { id: string; fullName: string; phone: string | null; email: string | null; city: string | null; source: string | null }, newCustomer: boolean) {
     const c = { id: customer.id, fullName: customer.fullName, phone: customer.phone, email: customer.email, city: customer.city, source: customer.source };
-    if (newCustomer) this.webhooks.emit(organisationId, "customer.created", { customer: c });
-    this.webhooks.emit(organisationId, "lead.created", { lead: { id: lead.id, customerId: lead.customerId, source: lead.source, status: lead.status, stageId: lead.stageId, priority: lead.priority, assignedUserId: lead.assignedUserId, createdAt: lead.createdAt }, customer: c });
+    if (newCustomer) await this.webhooks.emit(tx, organisationId, "customer.created", { customer: c });
+    await this.webhooks.emit(tx, organisationId, "lead.created", { lead: { id: lead.id, customerId: lead.customerId, source: lead.source, status: lead.status, stageId: lead.stageId, priority: lead.priority, assignedUserId: lead.assignedUserId, createdAt: lead.createdAt }, customer: c });
   }
 
   /** Stages of one pipeline (default pipeline if none given), in order. */
@@ -218,7 +268,9 @@ export class CrmService {
   async listConsents(organisationId: string, customerId: string) {
     requireUuid(customerId);
     await this.assertCustomer(organisationId, customerId, NotFoundException);
-    return this.db.client.consentRecord.findMany({ where: { organisationId, customerId }, orderBy: { occurredAt: "desc" } });
+    // Includes consents given by customers later merged into this one (they keep their own customerId).
+    const merged = await this.db.client.customer.findMany({ where: { organisationId, mergedIntoId: customerId }, select: { id: true } });
+    return this.db.client.consentRecord.findMany({ where: { organisationId, customerId: { in: [customerId, ...merged.map((c) => c.id)] } }, orderBy: { occurredAt: "desc" } });
   }
 
   async recordConsent(ctx: Ctx, customerId: string, input: unknown) {
@@ -280,16 +332,23 @@ export class CrmService {
       data.assignedUserId && this.assertMember(organisationId, data.assignedUserId),
     ]);
     const phone = data.phone ?? null;
+    const phoneNormalized = normalizePhone(phone);
     const email = data.email?.toLowerCase() ?? null;
     return this.db.client.$transaction(async (tx) => {
+      await lockContact(tx, organisationId, phoneNormalized, email);
+      if (phoneNormalized || email) {
+        const existing = await tx.customer.findFirst({ where: { organisationId, deletedAt: null, OR: [
+          ...(phoneNormalized ? [{ phoneNormalized }] : []), ...(email ? [{ emailNormalized: email }] : []),
+        ] }, select: { id: true, fullName: true } });
+        if (existing) throw new ConflictException({ message: `${existing.fullName} already has this phone number or email.`, existingCustomerId: existing.id });
+      }
+      await assertWithinLimit(tx, organisationId, "customers");
       const customer = await tx.customer.create({ data: {
-        organisationId, ...data, phone, phoneNormalized: normalizePhone(phone),
+        organisationId, ...data, phone, phoneNormalized,
         email, emailNormalized: email, ...(customFields ? { customFields } : {}),
       } });
       await this.audit.record(ctx, { action: "customer.created", objectType: "Customer", objectId: customer.id }, tx);
-      return customer;
-    }).then((customer) => {
-      this.webhooks.emit(organisationId, "customer.created", { customer: { id: customer.id, fullName: customer.fullName, phone: customer.phone, email: customer.email, city: customer.city, source: customer.source } });
+      await this.webhooks.emit(tx, organisationId, "customer.created", { customer: { id: customer.id, fullName: customer.fullName, phone: customer.phone, email: customer.email, city: customer.city, source: customer.source } });
       return customer;
     });
   }
@@ -298,6 +357,9 @@ export class CrmService {
     requireUuid(id);
     const customer = await this.db.client.customer.findFirst({ where: { organisationId, id, deletedAt: null }, include: { tagAssignments: { include: { tag: true } }, consents: { orderBy: { occurredAt: "desc" } }, leads: { where: { deletedAt: null }, orderBy: [...NEWEST_FIRST], take: 20 }, tasks: { where: { status: "OPEN" }, orderBy: { dueAt: "asc" }, take: 20 } } });
     if (!customer) throw new NotFoundException();
+    // Consents given by customers merged into this one stay on their own rows (append-only evidence).
+    const merged = await this.db.client.consentRecord.findMany({ where: { organisationId, customer: { mergedIntoId: id } }, orderBy: { occurredAt: "desc" } });
+    if (merged.length) customer.consents = [...customer.consents, ...merged].sort((x, y) => +y.occurredAt - +x.occurredAt);
     return customer;
   }
 
@@ -380,10 +442,12 @@ export class CrmService {
       data.assignedUserId && this.assertMember(organisationId, data.assignedUserId),
       data.teamCategoryId && this.assertCategory(organisationId, data.teamCategoryId),
     ]);
-    const lead = await this.db.client.$transaction((tx) => this.insertLead(tx, ctx, { ...rest, ...(customFields ? { customFields } : {}) }, stage));
-    const customer = await this.db.client.customer.findUnique({ where: { id: lead.customerId } });
-    if (customer) this.emitLeadCreated(organisationId, lead, customer, false);
-    return lead;
+    return this.db.client.$transaction(async (tx) => {
+      const lead = await this.insertLead(tx, ctx, { ...rest, ...(customFields ? { customFields } : {}) }, stage);
+      const customer = await tx.customer.findUnique({ where: { id: lead.customerId } });
+      if (customer) await this.emitLeadCreated(tx, organisationId, lead, customer, false);
+      return lead;
+    });
   }
 
   /** Shared lead insert: derives status from the stage, writes the CREATED event and audit entry. */
@@ -419,11 +483,13 @@ export class CrmService {
     ]);
     if (!stage) throw new BadRequestException("That pipeline has no open stage");
     const created = await this.db.client.$transaction(async (tx) => {
+      await lockContact(tx, organisationId, phoneNormalized, email);
       let customer = await tx.customer.findFirst({ where: { organisationId, deletedAt: null, OR: [
         ...(phoneNormalized ? [{ phoneNormalized }] : []), ...(email ? [{ emailNormalized: email }] : []),
       ] } });
       const existingCustomer = Boolean(customer);
       if (!customer) {
+        await assertWithinLimit(tx, organisationId, "customers");
         customer = await tx.customer.create({ data: {
           organisationId, fullName: data.fullName, phone: data.phone ?? null, phoneNormalized, email, emailNormalized: email,
           city: data.city ?? null, source: data.source, branchId: data.branchId ?? null, assignedUserId: data.assignedUserId ?? null,
@@ -434,9 +500,9 @@ export class CrmService {
         customerId: customer.id, source: data.source, priority: data.priority,
         branchId: data.branchId ?? null, assignedUserId: data.assignedUserId ?? null, teamCategoryId: data.teamCategoryId ?? null, ...(customFields ? { customFields } : {}),
       }, stage);
+      await this.emitLeadCreated(tx, organisationId, lead, customer, !existingCustomer);
       return { lead, customer, existingCustomer };
     });
-    this.emitLeadCreated(organisationId, created.lead, created.customer, !created.existingCustomer);
     return created;
   }
 
@@ -488,11 +554,11 @@ export class CrmService {
         Object.assign(updated, { assignedUserId: after.assignedUserId, priority: after.priority, teamCategoryId: after.teamCategoryId });
       }
       await this.audit.record(ctx, { action: "lead.updated", objectType: "Lead", objectId: id, metadata: { fields: changedFields({ ...data, stageId: stage.id !== current.stageId ? stage.id : undefined, status: status !== current.status ? status : undefined }) } }, tx);
+      if (stage.id !== current.stageId) {
+        await this.webhooks.emit(tx, organisationId, "lead.stage_changed", { lead: { id, customerId: updated.customerId, fromStageId: current.stageId, toStageId: stage.id, toStageName: stage.name, status: updated.status, assignedUserId: updated.assignedUserId } });
+      }
       return updated;
     });
-    if (stage.id !== current.stageId) {
-      this.webhooks.emit(organisationId, "lead.stage_changed", { lead: { id, customerId: result.customerId, fromStageId: current.stageId, toStageId: stage.id, toStageName: stage.name, status: result.status, assignedUserId: result.assignedUserId } });
-    }
     return result;
   }
 

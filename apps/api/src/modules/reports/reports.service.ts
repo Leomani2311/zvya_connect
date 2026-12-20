@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, ServiceUnavailableException } from "@nestjs/common";
+import { BadRequestException, HttpException, HttpStatus, Injectable, ServiceUnavailableException } from "@nestjs/common";
 import Anthropic from "@anthropic-ai/sdk";
 import { generateInsights } from "./ai-insights.js";
 import { scoreLead } from "./scoring.js";
@@ -9,6 +9,8 @@ import type { Ctx } from "../core/request-context.js";
 import { parse } from "../core/validation.js";
 
 const DAY = 86_400_000;
+/** AI insight requests allowed per organisation per UTC day (each one is a paid model call). */
+export const aiDailyLimit = () => Math.max(0, Number(process.env.AI_INSIGHTS_DAILY_LIMIT ?? 20) || 0);
 const pct = (num: number, den: number) => (den ? Math.round((num / den) * 1000) / 10 : null);
 /** Median of a numeric array (sorts a copy: O(n log n)). */
 function median(values: number[]) {
@@ -37,7 +39,7 @@ export class ReportsService {
     const created = { gte: from, lt: to };
     const leadWhere = { organisationId, deletedAt: null, createdAt: created };
 
-    const [bySourceStatus, byOwnerStatus, spends, apptByStatus, taskStats, pipelineLeads, daily, firstContact] = await Promise.all([
+    const [bySourceStatus, byOwnerStatus, spends, apptByStatus, taskStats, funnelRows, daily, firstContact] = await Promise.all([
       this.db.client.lead.groupBy({ by: ["source", "status"], where: leadWhere, _count: { _all: true } }),
       this.db.client.lead.groupBy({ by: ["assignedUserId", "status"], where: leadWhere, _count: { _all: true } }),
       this.db.client.sourceSpend.findMany({ where: { organisationId, month: { gte: new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth(), 1)), lt: to } } }),
@@ -47,7 +49,27 @@ export class ReportsService {
                count(*) FILTER (WHERE status = 'COMPLETED' AND "completedAt" >= ${from} AND "completedAt" < ${to} AND "completedAt" <= "dueAt") AS on_time,
                count(*) FILTER (WHERE status = 'OPEN' AND "dueAt" < now()) AS overdue_open
         FROM "FollowUpTask" WHERE "organisationId" = ${organisationId}::uuid`,
-      this.db.client.lead.findMany({ where: { ...leadWhere, stage: { pipelineId: pipeline.id } }, select: { id: true, stageId: true, events: { where: { eventType: { in: ["CREATED", "STAGE_CHANGED"] } }, select: { toValue: true } } } }),
+      // Funnel, computed in the database: for each lead of the period in this pipeline, the furthest
+      // non-lost stage it ever reached (stage history plus current stage), counted per stage position.
+      this.db.client.$queryRaw<Array<{ pos: number | null; leads: bigint; lost: bigint }>>`
+        WITH stages AS (
+          SELECT id, outcome, (row_number() OVER (ORDER BY position) - 1)::int AS pos
+          FROM "LeadStage" WHERE "pipelineId" = ${pipeline.id}::uuid AND outcome <> 'LOST'
+        ), period_leads AS (
+          SELECT l.id, l."stageId", s.outcome = 'LOST' AS lost
+          FROM "Lead" l JOIN "LeadStage" s ON s.id = l."stageId"
+          WHERE l."organisationId" = ${organisationId}::uuid AND l."deletedAt" IS NULL
+            AND l."createdAt" >= ${from} AND l."createdAt" < ${to} AND s."pipelineId" = ${pipeline.id}::uuid
+        ), furthest AS (
+          SELECT pl.id, pl.lost, (
+            SELECT max(st.pos) FROM stages st
+            WHERE st.id = pl."stageId" OR st.id::text IN (
+              SELECT e."toValue" FROM "LeadEvent" e
+              WHERE e."organisationId" = ${organisationId}::uuid AND e."leadId" = pl.id AND e."eventType" IN ('CREATED', 'STAGE_CHANGED'))
+          ) AS pos
+          FROM period_leads pl
+        )
+        SELECT pos, count(*) AS leads, count(*) FILTER (WHERE lost) AS lost FROM furthest GROUP BY pos`,
       // Daily counts bucketed in the organisation's timezone (timestamps are stored in UTC).
       this.db.client.$queryRaw<Array<{ day: Date; leads: bigint; converted: bigint }>>`
         SELECT date_trunc('day', ("createdAt" AT TIME ZONE 'UTC') AT TIME ZONE ${org.timezone}) AS day,
@@ -84,16 +106,11 @@ export class ReportsService {
 
     // ---- Funnel: furthest non-lost stage each lead reached (from its stage history), then suffix sums.
     const funnelStages = pipeline.stages.filter((s) => s.outcome !== "LOST");
-    const posOf = new Map(funnelStages.map((s, i) => [s.id, i]));
     const reachedCount = new Array<number>(funnelStages.length).fill(0);
     let lostInPipeline = 0;
-    const lostIds = new Set(pipeline.stages.filter((s) => s.outcome === "LOST").map((s) => s.id));
-    for (const lead of pipelineLeads) {
-      let max = -1;
-      for (const e of lead.events) { const p = e.toValue ? posOf.get(e.toValue) : undefined; if (p !== undefined && p > max) max = p; }
-      const nowPos = posOf.get(lead.stageId); if (nowPos !== undefined && nowPos > max) max = nowPos;
-      if (lostIds.has(lead.stageId)) lostInPipeline++;
-      if (max >= 0) reachedCount[max]!++;
+    for (const row of funnelRows) {
+      lostInPipeline += Number(row.lost);
+      if (row.pos !== null && row.pos < reachedCount.length) reachedCount[row.pos]! += Number(row.leads);
     }
     for (let i = reachedCount.length - 2; i >= 0; i--) reachedCount[i]! += reachedCount[i + 1]!;
     const funnel = funnelStages.map((s, i) => ({ stageId: s.id, name: s.name, outcome: s.outcome, reached: reachedCount[i]!, ofFirst: pct(reachedCount[i]!, reachedCount[0] ?? 0) }));
@@ -177,8 +194,10 @@ export class ReportsService {
    * AI insights from the report numbers. Only aggregates are sent to Claude: no customer
    * names, phone numbers or emails, and team members are anonymised as "Team member A, B…".
    */
-  async insights(organisationId: string, query: Record<string, string | undefined>) {
+  async insights(ctx: Ctx, query: Record<string, string | undefined>) {
+    const { organisationId } = ctx;
     const summary = await this.summary(organisationId, query);
+    await this.claimAiQuota(ctx);
     const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
     const anonymised = {
       period: { from: summary.range.from, to: summary.range.to },
@@ -197,6 +216,26 @@ export class ReportsService {
       // e.g. no credentials found at all (client construction)
       if (e instanceof Anthropic.AnthropicError) throw new ServiceUnavailableException("AI insights are not set up: add ANTHROPIC_API_KEY to the API server's environment.");
       throw e;
+    }
+  }
+
+  /**
+   * Counts this request against the organisation's daily AI quota, or refuses it. The count is the
+   * day's "report.insights_requested" audit entries, read and written under a per-organisation lock,
+   * so parallel requests cannot exceed the limit. A request counts even if the model call then fails.
+   */
+  private async claimAiQuota(ctx: Ctx) {
+    const limit = aiDailyLimit();
+    const dayStart = new Date(); dayStart.setUTCHours(0, 0, 0, 0);
+    const used = await this.db.client.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`${ctx.organisationId}:ai-quota`}, 0))`;
+      const count = await tx.auditLog.count({ where: { organisationId: ctx.organisationId, action: "report.insights_requested", createdAt: { gte: dayStart } } });
+      if (count >= limit) return count;
+      await this.audit.record(ctx, { action: "report.insights_requested", objectType: "Organisation", objectId: ctx.organisationId, metadata: { dailyLimit: limit } }, tx);
+      return count;
+    });
+    if (used >= limit) {
+      throw new HttpException(limit ? `Your organisation has used today's ${limit} AI insight requests. The limit resets at midnight UTC.` : "AI insights are turned off for this server.", HttpStatus.TOO_MANY_REQUESTS);
     }
   }
 

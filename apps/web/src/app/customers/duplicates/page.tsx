@@ -48,7 +48,7 @@ export default function DuplicatesPage() {
         <div className="table-wrap"><table><thead><tr><th>Keep</th><th>Name</th><th>Phone</th><th>Email</th><th>City</th><th>Leads</th><th>Added</th></tr></thead><tbody>
           {group.customers.map((c, i) => <tr key={c.id}>
             <td><input type="radio" name={`keep-${index}`} aria-label={`Keep ${c.fullName}`} checked={(keep[index] ?? group.customers[0]!.id) === c.id} onChange={() => setKeep({ ...keep, [index]: c.id })} /></td>
-            <td><Link href={`/customers/${c.id}`} className="customer-link">{c.fullName}</Link>{i === 0 && <span className="badge" style={{ marginLeft: 6 }}>oldest</span>}</td>
+            <td><Link href={`/customers/view?id=${encodeURIComponent(c.id)}`} className="customer-link">{c.fullName}</Link>{i === 0 && <span className="badge" style={{ marginLeft: 6 }}>oldest</span>}</td>
             <td>{c.phone || "—"}</td><td>{c.email || "—"}</td><td>{c.city || "—"}</td><td>{c.leadCount}</td>
             <td>{new Date(c.createdAt).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}</td>
           </tr>)}

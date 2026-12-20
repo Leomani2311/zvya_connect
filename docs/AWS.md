@@ -1,5 +1,10 @@
 # AWS Deployment Architecture and Cost Model
 
+> **Superseded for the first customer by [TERRAFORM.md](TERRAFORM.md)**, which is what is built:
+> ECS on one EC2 host (not Fargate), single-AZ RDS, no NAT gateway, an ALB, and a cost estimate of
+> about USD 105-120 a month. This page is the earlier planning model, kept for the multi-tenant
+> SaaS direction.
+
 ## Proposed pilot topology
 
 - Region: ap-south-1 (Mumbai), subject to legal/vendor review and recovery requirements.

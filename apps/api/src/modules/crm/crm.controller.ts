@@ -1,5 +1,5 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query, UseGuards } from "@nestjs/common";
-import { Throttle, ThrottlerGuard } from "@nestjs/throttler";
+import { Throttle } from "@nestjs/throttler";
 import { SessionGuard } from "../core/session.guard.js";
 import { TenantGuard } from "../core/tenant.guard.js";
 import { RequirePermission } from "../core/roles.decorator.js";
@@ -41,10 +41,13 @@ export class CrmMetadataController {
   @Patch("settings") @RequirePermission("settings.manage") updateSettings(@RequestCtx() ctx: Ctx, @Body() body: unknown) { return this.crm.updateOrganisationSettings(ctx, body); }
 }
 
-@UseGuards(ThrottlerGuard)
 @Controller("public/lead-capture")
 export class PublicLeadCaptureController {
   constructor(private readonly crm: CrmService) {}
+  @Get(":key")
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  info(@Param("key") key: string) { return this.crm.captureFormInfo(key); }
+
   @Post(":key")
   @Throttle({ default: { limit: 8, ttl: 60_000 } })
   capture(@Param("key") key: string, @Body() body: unknown) { return this.crm.captureWebsiteLead(key, body); }

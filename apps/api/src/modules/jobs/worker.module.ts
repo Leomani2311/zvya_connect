@@ -1,0 +1,41 @@
+import { Inject, Injectable, Logger, Module, type BeforeApplicationShutdown } from "@nestjs/common";
+import { EmailService } from "../auth/email.service.js";
+import { CoreModule } from "../core/core.module.js";
+import { ShutdownService } from "../core/lifecycle.js";
+import { MessagingService } from "../messaging/messaging.service.js";
+import { EmailJobs } from "./email-jobs.js";
+import { OutboxRelay } from "./relay.js";
+import { JOB_QUEUE } from "./tokens.js";
+import { createQueue } from "./transport.js";
+import { JobWorker } from "./worker.service.js";
+
+/** Runs the relay and the job loops, and stops both on shutdown before the database pools close. */
+@Injectable()
+export class WorkerRunner implements BeforeApplicationShutdown {
+  private readonly log = new Logger("WorkerRunner");
+  private readonly relayStop = new AbortController();
+  private relay: Promise<void> | null = null;
+  constructor(private readonly worker: JobWorker, private readonly outbox: OutboxRelay, @Inject(JOB_QUEUE) private readonly queue: { name: string }) {}
+
+  start() {
+    this.relay = this.outbox.run(this.relayStop.signal);
+    this.worker.start();
+  }
+
+  async beforeApplicationShutdown(signal?: string) {
+    this.log.log({ msg: "stopping: no new jobs; waiting for running jobs", signal, queue: this.queue.name });
+    this.relayStop.abort();
+    await Promise.all([this.worker.stop(), this.relay]);
+    this.log.log({ msg: "worker stopped", ...this.worker.stats });
+  }
+}
+
+/** The worker process (src/worker.ts): no HTTP server, only the services jobs need. */
+@Module({
+  imports: [CoreModule],
+  providers: [
+    { provide: JOB_QUEUE, useFactory: () => createQueue() },
+    EmailService, EmailJobs, MessagingService, OutboxRelay, JobWorker, WorkerRunner, ShutdownService,
+  ],
+})
+export class WorkerModule {}

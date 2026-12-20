@@ -1,12 +1,23 @@
 node_modules/
 .pnpm-store/
 .next/
+apps/web/out/
 dist/
 test-dist/
 coverage/
 .env
 .env.*
 !.env.example
+!.env.*.example
 packages/database/generated/
 *.log
 *.tsbuildinfo
+
+# Terraform: state and plans stay out of git; the provider lock file is committed.
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log
+terraform.tfvars
+backend.hcl

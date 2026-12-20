@@ -105,9 +105,10 @@ export class AppointmentsService {
       } });
       const reminderTaskId = await this.syncReminder(tx, appointment, customer.fullName);
       await this.audit.record(ctx, { action: "appointment.created", objectType: "Appointment", objectId: appointment.id }, tx);
-      return reminderTaskId ? tx.appointment.update({ where: { id: appointment.id }, data: { reminderTaskId } }) : appointment;
+      const saved = reminderTaskId ? await tx.appointment.update({ where: { id: appointment.id }, data: { reminderTaskId } }) : appointment;
+      await this.webhooks.emit(tx, organisationId, "appointment.created", hookPayload(saved));
+      return saved;
     });
-    this.webhooks.emit(organisationId, "appointment.created", hookPayload(created));
     return created;
   }
 
@@ -142,9 +143,9 @@ export class AppointmentsService {
         } });
       }
       await this.audit.record(ctx, { action: data.status && data.status !== current.status ? `appointment.${data.status.toLowerCase()}` : "appointment.updated", objectType: "Appointment", objectId: id, metadata: { fields: changedFields({ ...data, allowOverlap: undefined, allowOffShift: undefined }) } }, tx);
+      await this.webhooks.emit(tx, organisationId, "appointment.updated", hookPayload(updated));
       return updated;
     });
-    this.webhooks.emit(organisationId, "appointment.updated", hookPayload(result));
     return result;
   }
 

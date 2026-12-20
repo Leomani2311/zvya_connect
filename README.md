@@ -1,26 +1,80 @@
 # Zyva Connect
 
-Zyva Connect is a healthcare marketing CRM for Indian clinics and healthcare organisations. It handles customer relationships, leads, consent records, and follow-ups; it is not a clinical records or hospital management system.
+Zyva Connect is a healthcare marketing CRM for Indian clinics and healthcare organisations. It
+handles customers, leads, appointments, follow-ups, consent and patient messaging. It is not a
+clinical records or hospital management system.
 
 ## Documentation
 
 - [PRD](docs/PRD.md) · [Architecture](docs/ARCHITECTURE.md) · [Database model](docs/DATABASE.md)
-- [Prisma schema](packages/database/prisma/schema.prisma) · [OpenAPI contract](docs/openapi.yaml)
-- [UI inventory](docs/UI_UX.md) · [AWS plan](docs/AWS.md) · [Security checklist](docs/SECURITY.md)
-- [Roadmap and risks](docs/ROADMAP.md) · [Local development](docs/DEVELOPMENT.md)
+- [Prisma schema](packages/database/prisma/schema.prisma) · [OpenAPI contract](docs/openapi.yaml) (generated; checked by tests)
+- [Security](docs/SECURITY.md) · [Database roles](docs/DATABASE_ROLES.md) · [Encryption keys and sign-in protection](docs/SECURITY_KEYS.md) · [Data retention](docs/DATA_RETENTION.md) · [Web app on S3 + CloudFront](docs/DEPLOY_WEB.md) · [API container](docs/CONTAINER.md) · [Background worker](docs/WORKER.md)
+- [UI inventory](docs/UI_UX.md) · [AWS plan](docs/AWS.md) · [Roadmap and risks](docs/ROADMAP.md) · [Local development](docs/DEVELOPMENT.md)
 
-## Current development slice
+## What is built
 
-- TypeScript monorepo with Next.js web app, NestJS REST API, and Prisma/PostgreSQL package.
-- Email/password registration with Argon2id, email verification and password recovery through AWS SES, hashed opaque sessions in HttpOnly cookies, and authentication throttling.
-- Tenant membership checks on organisation-scoped customer, lead, follow-up, stage, branch, and dashboard endpoints.
-- Initial web flows for sign-in/recovery, registration, customer entry/search/consent history, lead creation/stage movement, follow-up creation/completion, and a live dashboard.
-- Integrations, campaigns, billing, imports, full permission matrix, audit coverage, RLS, invitations, and production operations are not implemented yet.
+- **Stack:** TypeScript monorepo. Next.js 16 web app, NestJS 12 REST API, Prisma 7 with PostgreSQL 16.
+- **Accounts:**
+  - Registration with email verification.
+  - Password reset.
+  - Optional two-step verification (TOTP plus recovery codes).
+  - Account lockout.
+  - Signed-in sessions that users can review and revoke.
+- **Organisations:**
+  - Branches.
+  - Team invitations.
+  - Built-in and custom roles.
+  - Team categories and shifts.
+- **CRM:**
+  - Customers with custom fields, tags and consent history.
+  - Leads across configurable pipelines and stages, with lead sources.
+  - Quick capture.
+  - Appointments with availability.
+  - Follow-up tasks.
+  - Automation rules (for example round-robin assignment).
+  - Duplicate detection and merging.
+  - CSV import and export.
+- **Messaging:**
+  - WhatsApp (Meta Cloud API), SMS (MSG91) and email (SES) channels.
+  - Templates.
+  - Campaigns that check consent per channel and purpose.
+  - Opt-out by STOP reply.
+- **Reports:**
+  - Sources and spend.
+  - Funnel.
+  - Team performance and response time.
+  - Appointments and follow-ups.
+  - Lead scores.
+  - AI insights built from aggregates only, with a daily quota per organisation.
+- **Integrations:**
+  - A public website enquiry form, with privacy notice and optional consent.
+  - A scoped public API with API keys.
+  - Signed outbound webhooks.
+- **Security:** see [docs/SECURITY.md](docs/SECURITY.md).
+  - PostgreSQL row-level security on every tenant table, plus role separation for production.
+  - Append-only audit and consent records.
+  - Encrypted secrets with key rotation.
+  - Rate limits on every route.
+- **Not built yet:**
+  - Billing.
+  - The retention purge job.
+  - Support access.
+  - Production deployment (AWS). The web app is ready as a static export (docs/DEPLOY_WEB.md); the
+    API container (docs/CONTAINER.md) and background worker (docs/WORKER.md) are ready; AWS
+    resources and pipelines are Phases 5–6.
 
 ## Demo login
 
-Run `pnpm demo:seed` after migrations to create the local demo workspace and two sign-in accounts, both with password `ZyvaDemo!2026`: `admin@zyvaconnect.com` (Owner) and `demo@zyvaconnect.com` (Sales Manager). The seed and visible login helper are restricted to local development and must never be enabled in production.
+Run `pnpm demo:seed` after migrations. It creates the local demo workspace and two workspace
+accounts, both with password `ZyvaDemo!2026`:
+- `admin@zyvaconnect.com` (Owner)
+- `demo@zyvaconnect.com` (Sales Manager)
+It also creates `superadmin@zyvacare.com` (platform Super Admin), with the same password. The
+superadmin demo can sign in at `/platform-login` and must set up two-step verification.
+
+`pnpm demo:seed:bulk` adds 1,000 customers, leads and appointments. The seeds and the visible
+login helper are for local development only and must never be enabled in production.
 
 ## Start locally
 
-See [Local development](docs/DEVELOPMENT.md).
+See [Local development](docs/DEVELOPMENT.md). Tests: `pnpm test` (needs a migrated database).

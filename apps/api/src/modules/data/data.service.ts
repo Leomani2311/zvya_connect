@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { Prisma } from "@zyva/database";
 import { AuditService } from "../core/audit.service.js";
 import { DatabaseService } from "../core/database.service.js";
+import { assertWithinLimit } from "../core/limits.js";
 import type { Ctx } from "../core/request-context.js";
 import { parse } from "../core/validation.js";
 import { normalizePhone } from "../crm/crm.service.js";
@@ -130,6 +131,7 @@ export class DataService {
     const preview = await this.previewImport(ctx.organisationId, input);
     if (!preview.ready.length) throw new BadRequestException("No rows are ready to import");
     const created = await this.db.client.$transaction(async (tx) => {
+      await assertWithinLimit(tx, ctx.organisationId, "customers", preview.ready.length);
       const result = await tx.customer.createMany({ data: preview.ready });
       await this.audit.record(ctx, { action: "customer.imported", objectType: "Customer", metadata: { created: result.count, ...preview.summary } }, tx);
       return result.count;
@@ -137,10 +139,21 @@ export class DataService {
     return { created, summary: preview.summary };
   }
 
+  /**
+   * Starts a customer export. The audit entry is written first, before any row leaves the server,
+   * so an export is on record even if the download is interrupted (which is recorded too).
+   */
+  async beginExport(ctx: Ctx) {
+    const rows = await this.db.client.customer.count({ where: { organisationId: ctx.organisationId, deletedAt: null } });
+    await this.audit.record(ctx, { action: "customer.exported", objectType: "Customer", metadata: { rows } });
+    return this.exportCustomers(ctx);
+  }
+
   /** Streams customers as CSV in pages of 1,000 so large directories never load into memory at once. */
-  async *exportCustomers(ctx: Ctx): AsyncGenerator<string> {
+  private async *exportCustomers(ctx: Ctx): AsyncGenerator<string> {
+    let cursor: string | undefined, count = 0, finished = false;
+    try {
     yield csvRow(["Name", "Phone", "Email", "City", "Source", "Status", "Preferred channel", "Created"]);
-    let cursor: string | undefined, count = 0;
     for (;;) {
       const page = await this.db.client.customer.findMany({
         where: { organisationId: ctx.organisationId, deletedAt: null }, orderBy: { id: "asc" }, take: 1000,
@@ -152,7 +165,11 @@ export class DataService {
       if (page.length < 1000) break;
       cursor = page.at(-1)!.id;
     }
-    await this.audit.record(ctx, { action: "customer.exported", objectType: "Customer", metadata: { rows: count } });
+    finished = true;
+    } finally {
+      // The client went away (or the database failed) part-way: record how far it got.
+      if (!finished) await this.audit.record(ctx, { action: "customer.export_interrupted", objectType: "Customer", metadata: { rowsSent: count } }).catch(() => undefined);
+    }
   }
 
   /** Groups of customers linked by a shared phone or email (transitively: A~B by phone, B~C by email => {A,B,C}). */
@@ -189,7 +206,7 @@ export class DataService {
     }));
   }
 
-  /** Moves leads, tasks, consents and tags onto the kept customer, fills its blank fields, and soft-deletes the rest. */
+  /** Moves leads, tasks and tags onto the kept customer, fills its blank fields, soft-deletes the rest and links them to the kept one (consents stay where they were given). */
   async mergeCustomers(ctx: Ctx, input: unknown) {
     const { primaryId, duplicateIds } = parse(z.object({ primaryId: z.uuid(), duplicateIds: z.array(z.uuid()).min(1).max(20) }), input);
     if (duplicateIds.includes(primaryId)) throw new BadRequestException("The kept customer cannot also be merged away");
@@ -206,10 +223,12 @@ export class DataService {
       if (fill.phone !== undefined) fill.phoneNormalized = normalizePhone(fill.phone as string);
       if (fill.email !== undefined) fill.emailNormalized = (fill.email as string).toLowerCase();
       const where = { organisationId, customerId: { in: duplicateIds } };
+      // Consent records are evidence and append-only: they stay with the customer who gave them.
+      // The merged customers point at the kept one (mergedIntoId), and consent checks follow that link.
       const [leads, tasks, consents] = await Promise.all([
         tx.lead.updateMany({ where, data: { customerId: primaryId } }),
         tx.followUpTask.updateMany({ where, data: { customerId: primaryId } }),
-        tx.consentRecord.updateMany({ where, data: { customerId: primaryId } }),
+        tx.consentRecord.count({ where }),
       ]);
       const tags = await tx.customerTag.findMany({ where });
       if (tags.length) {
@@ -217,9 +236,11 @@ export class DataService {
         await tx.customerTag.deleteMany({ where });
       }
       if (Object.keys(fill).length) await tx.customer.update({ where: { id: primaryId }, data: fill });
-      await tx.customer.updateMany({ where: { organisationId, id: { in: duplicateIds } }, data: { deletedAt: new Date() } });
-      await this.audit.record(ctx, { action: "customer.merged", objectType: "Customer", objectId: primaryId, metadata: { mergedIds: duplicateIds, leadsMoved: leads.count, tasksMoved: tasks.count, consentsMoved: consents.count, fieldsFilled: Object.keys(fill) } }, tx);
-      return { primaryId, merged: duplicateIds.length, leadsMoved: leads.count, tasksMoved: tasks.count, consentsMoved: consents.count };
+      await tx.customer.updateMany({ where: { organisationId, id: { in: duplicateIds } }, data: { deletedAt: new Date(), mergedIntoId: primaryId } });
+      // Customers merged earlier into one of these now count for the kept customer directly.
+      await tx.customer.updateMany({ where: { organisationId, mergedIntoId: { in: duplicateIds } }, data: { mergedIntoId: primaryId } });
+      await this.audit.record(ctx, { action: "customer.merged", objectType: "Customer", objectId: primaryId, metadata: { mergedIds: duplicateIds, leadsMoved: leads.count, tasksMoved: tasks.count, consentsLinked: consents, fieldsFilled: Object.keys(fill) } }, tx);
+      return { primaryId, merged: duplicateIds.length, leadsMoved: leads.count, tasksMoved: tasks.count, consentsLinked: consents };
     });
   }
 

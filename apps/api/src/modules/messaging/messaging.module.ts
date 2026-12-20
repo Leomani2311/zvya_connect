@@ -2,13 +2,16 @@ import { Body, Controller, Delete, ForbiddenException, Get, HttpCode, Module, Pa
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type { Request } from "express";
 import { RequirePermission } from "../core/roles.decorator.js";
+import { RequireFeature } from "../core/features.js";
 import { RequestCtx, type Ctx } from "../core/request-context.js";
 import { SessionGuard } from "../core/session.guard.js";
 import { TenantGuard } from "../core/tenant.guard.js";
+import { SkipThrottle } from "@nestjs/throttler";
 import { MessagingService } from "./messaging.service.js";
 
 
 @UseGuards(SessionGuard, TenantGuard)
+@RequireFeature("messaging")
 @Controller("organisations/:organisationId")
 export class MessagingController {
   constructor(private readonly messaging: MessagingService) {}
@@ -19,19 +22,22 @@ export class MessagingController {
   @Delete("messaging/templates/:templateId") @RequirePermission("campaigns.manage") @HttpCode(204) async archive(@RequestCtx() ctx: Ctx, @Param("templateId") id: string) { await this.messaging.archiveTemplate(ctx, id); }
   @Post("messages") send(@RequestCtx() ctx: Ctx, @Body() body: unknown) { return this.messaging.sendOne(ctx, body); }
   @Get("customers/:customerId/messages") history(@RequestCtx() ctx: Ctx, @Param("customerId") id: string) { return this.messaging.listForCustomer(ctx.organisationId, id); }
-  @Get("campaigns") campaigns(@RequestCtx() ctx: Ctx) { return this.messaging.listCampaigns(ctx.organisationId); }
-  @Post("campaigns/preview") @HttpCode(200) @RequirePermission("campaigns.manage") preview(@RequestCtx() ctx: Ctx, @Body() body: unknown) { return this.messaging.previewAudience(ctx.organisationId, body); }
-  @Post("campaigns") @RequirePermission("campaigns.manage") start(@RequestCtx() ctx: Ctx, @Body() body: unknown) { return this.messaging.startCampaign(ctx, body); }
+  @Get("campaigns") @RequireFeature("campaigns") campaigns(@RequestCtx() ctx: Ctx) { return this.messaging.listCampaigns(ctx.organisationId); }
+  @Post("campaigns/preview") @HttpCode(200) @RequirePermission("campaigns.manage") @RequireFeature("campaigns") preview(@RequestCtx() ctx: Ctx, @Body() body: unknown) { return this.messaging.previewAudience(ctx.organisationId, body); }
+  @Post("campaigns") @RequirePermission("campaigns.manage") @RequireFeature("campaigns") start(@RequestCtx() ctx: Ctx, @Body() body: unknown) { return this.messaging.startCampaign(ctx, body); }
 }
 
 /** Meta WhatsApp Cloud API webhook (configure the callback URL and verify token in the Meta app dashboard). */
+// Not rate limited: every request is signed by Meta, and campaigns can produce bursts of status updates.
+@SkipThrottle()
 @Controller("webhooks/meta/whatsapp")
 export class MetaWebhookController {
   constructor(private readonly messaging: MessagingService) {}
 
   @Get() verify(@Query("hub.mode") mode: string, @Query("hub.verify_token") token: string, @Query("hub.challenge") challenge: string) {
     const expected = process.env.META_WEBHOOK_VERIFY_TOKEN;
-    if (!expected || mode !== "subscribe" || token !== expected) throw new ForbiddenException();
+    const same = (x: string, y: string) => timingSafeEqual(createHmac("sha256", "verify").update(x).digest(), createHmac("sha256", "verify").update(y).digest());
+    if (!expected || mode !== "subscribe" || typeof token !== "string" || !same(token, expected)) throw new ForbiddenException();
     return challenge;
   }
 

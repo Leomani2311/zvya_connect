@@ -21,11 +21,15 @@ export default function TasksPage() {
   const load = useCallback(async () => {
     if (!orgId) return;
     try {
-      const [taskPage, customerPage] = await Promise.all([
-        api<Page<Task>>(`/organisations/${orgId}/tasks?limit=100`),
+      // Open follow-ups first (oldest due first), then those completed in the last 7 days, so old
+      // completed tasks never push open ones off the list.
+      const recent = new Date(Date.now() - 7 * 86_400_000).toISOString();
+      const [openPage, donePage, customerPage] = await Promise.all([
+        api<Page<Task>>(`/organisations/${orgId}/tasks?status=OPEN&limit=100`),
+        api<Page<Task>>(`/organisations/${orgId}/tasks?status=COMPLETED&dueAfter=${encodeURIComponent(recent)}&limit=50`),
         api<Page<Customer>>(`/organisations/${orgId}/customers?limit=100`),
       ]);
-      setTasks(taskPage.data); setCustomers(customerPage.data);
+      setTasks([...openPage.data, ...donePage.data.reverse()]); setCustomers(customerPage.data);
       setForm((previous) => ({ ...previous, customerId: previous.customerId || customerPage.data[0]?.id || "" }));
     } catch (e) { setError(e instanceof Error ? e.message : "Unable to load follow-ups"); }
   }, [orgId]);

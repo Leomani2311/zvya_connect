@@ -1,0 +1,19 @@
+# Copy to terraform.tfvars (git-ignored) and fill in. No secrets belong here.
+aws_account_id    = "123456789012"
+customer          = "pilot"
+domain            = "example.com"
+github_repository = "your-org/zyva-connect"
+state_bucket_name = "zyva-tfstate-123456789012"
+
+# Commit SHA of images already in ECR (see docs/TERRAFORM.md, "First run").
+image_tag = "0000000"
+
+# First apply only: 0 until the images, secrets and database roles exist.
+api_desired_count    = 0
+worker_desired_count = 0
+
+# create_hosted_zone = true   # if the domain has no Route 53 zone yet
+# alerts_email       = "ops@example.com"
+# dmarc_report_email = "dmarc@example.com"
+# manage_dmarc       = false  # if the domain already publishes a DMARC record
+# waf_mode           = "block" # after reviewing a week of WAF counts

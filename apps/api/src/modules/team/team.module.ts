@@ -1,5 +1,5 @@
 import { Body, Controller, Delete, Get, HttpCode, Module, Param, Patch, Post, UseGuards } from "@nestjs/common";
-import { Throttle, ThrottlerGuard, ThrottlerModule } from "@nestjs/throttler";
+import { Throttle } from "@nestjs/throttler";
 import { AuthModule } from "../auth/auth.module.js";
 import { RequestCtx, type Ctx } from "../core/request-context.js";
 import { RequirePermission } from "../core/roles.decorator.js";
@@ -35,7 +35,6 @@ export class TeamController {
 
 /** Public: the invitation token in the emailed link is the credential. */
 @Controller("invitations")
-@UseGuards(ThrottlerGuard)
 export class InvitationController {
   constructor(private readonly team: TeamService) {}
 
@@ -44,7 +43,7 @@ export class InvitationController {
 }
 
 @Module({
-  imports: [ThrottlerModule.forRoot([{ ttl: 60_000, limit: 60 }]), AuthModule],
+  imports: [AuthModule],
   controllers: [TeamController, InvitationController],
   providers: [TeamService],
 })

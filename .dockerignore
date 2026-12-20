@@ -1,0 +1,32 @@
+# Keep the build context small and free of secrets and local builds.
+.git
+**/node_modules
+**/dist
+**/test-dist
+**/.next
+apps/web/out
+packages/database/generated
+coverage
+*.log
+*.tsbuildinfo
+.pnpm-store
+
+# Secrets and local settings: never in an image.
+.env
+.env.*
+!.env.example
+**/.env
+**/.env.*
+!**/.env.*.example
+.claude
+.vscode
+.idea
+
+# Not needed to build the API.
+docs
+infra
+scripts
+.github
+apps/web/src
+apps/web/public
+apps/web/test

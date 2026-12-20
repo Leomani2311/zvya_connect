@@ -1,5 +1,9 @@
 import { MiddlewareConsumer, Module, NestModule, RequestMethod } from "@nestjs/common";
+import { APP_GUARD } from "@nestjs/core";
+import { ThrottlerModule } from "@nestjs/throttler";
+import { ClientThrottlerGuard, DEFAULT_REQUESTS_PER_MINUTE } from "./core/throttle.js";
 import { DbContextMiddleware } from "./core/db-context.middleware.js";
+import { HealthController, ShutdownService } from "./core/lifecycle.js";
 import { AppointmentsController } from "./appointments/appointments.controller.js";
 import { AppointmentsService } from "./appointments/appointments.service.js";
 import { AuthModule } from "./auth/auth.module.js";
@@ -13,13 +17,15 @@ import { DataModule } from "./data/data.module.js";
 import { SetupController } from "./setup/setup.controller.js";
 import { SetupService } from "./setup/setup.service.js";
 import { TeamModule } from "./team/team.module.js";
+import { PlatformModule } from "./platform/platform.controller.js";
 
 // DataModule is listed before CrmModule so its fixed paths (/customers/export,
 // /customers/duplicates, /customers/import) register before /customers/:customerId.
 @Module({
-  imports: [AuthModule, CoreModule, DataModule, CrmModule, AutomationModule, ReportsModule, MessagingModule, IntegrationsModule, TeamModule],
-  controllers: [SetupController, AppointmentsController],
-  providers: [SetupService, AppointmentsService],
+  // One rate limiter for the whole API, on every route; routes with sensitive actions set lower limits with @Throttle.
+  imports: [ThrottlerModule.forRoot([{ ttl: 60_000, limit: DEFAULT_REQUESTS_PER_MINUTE() }]), AuthModule, CoreModule, DataModule, CrmModule, AutomationModule, ReportsModule, MessagingModule, IntegrationsModule, TeamModule, PlatformModule],
+  controllers: [HealthController, SetupController, AppointmentsController],
+  providers: [ShutdownService, SetupService, AppointmentsService, { provide: APP_GUARD, useClass: ClientThrottlerGuard }],
 })
 export class AppModule implements NestModule {
   configure(consumer: MiddlewareConsumer) {

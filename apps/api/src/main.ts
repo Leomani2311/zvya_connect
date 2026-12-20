@@ -1,16 +1,38 @@
 import "reflect-metadata";
 import { Logger } from "@nestjs/common";
-import { rowLevelSecurityProblem } from "@zyva/database";
+import { rowLevelSecurityProblems } from "@zyva/database";
 import { createApp } from "./app.js";
+import { encryptionConfigProblem } from "./modules/core/crypto.js";
+import { webOriginProblem } from "./modules/core/web-origin.js";
+import { markStarted } from "./modules/core/lifecycle.js";
+import { JsonLogger, jsonLogsEnabled } from "./modules/core/logging.js";
 
 async function bootstrap() {
-  const rlsProblem = await rowLevelSecurityProblem();
-  if (rlsProblem) {
-    if (process.env.NODE_ENV === "production") throw new Error(rlsProblem);
-    new Logger("Database").warn(`${rlsProblem} Tenant isolation then relies on application filters only.`);
+  // Production refuses to start unless PostgreSQL itself enforces tenant isolation (docs/DATABASE_ROLES.md).
+  const production = process.env.NODE_ENV === "production";
+  if (jsonLogsEnabled()) Logger.overrideLogger(new JsonLogger());
+  const keyProblem = encryptionConfigProblem();
+  if (keyProblem) throw new Error(`Refusing to start: ${keyProblem}`);
+  const originProblem = webOriginProblem();
+  if (originProblem) throw new Error(`Refusing to start: ${originProblem}`);
+  const problems = await rowLevelSecurityProblems({ strict: production });
+  if (problems.length) {
+    if (production) throw new Error(`Refusing to start: database security checks failed:\n- ${problems.join("\n- ")}`);
+    const log = new Logger("Database");
+    for (const problem of problems) log.warn(problem);
+    log.warn("Tenant isolation may then rely on application filters only.");
   }
   const app = await createApp();
+  // SIGTERM (ECS stopping the task) and SIGINT: readiness turns 503, requests in progress finish,
+  // then the database pools close (modules/core/lifecycle.ts).
+  app.enableShutdownHooks(["SIGTERM", "SIGINT"]);
   await app.listen(Number(process.env.API_PORT ?? 4000), "0.0.0.0");
+  markStarted({ ownsDatabase: true });
 }
 
-void bootstrap();
+bootstrap().catch((error: Error) => {
+  // Start-up failures are logged in the same format as everything else, then the process exits.
+  if (jsonLogsEnabled()) new JsonLogger().fatal(error, "Bootstrap");
+  else console.error(error);
+  process.exit(1);
+});

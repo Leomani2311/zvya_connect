@@ -65,18 +65,32 @@ function settingsFor(context: DbContext | undefined) {
 
 const appliedSettings = new WeakMap<pg.PoolClient, string>();
 
+/** Name of the database role that cross-tenant work runs as, when role separation is set up. */
+export const SYSTEM_ROLE = "zyva_system";
+
 /**
  * A pg pool that applies the caller's DbContext to each connection as it is checked out, before
  * Prisma runs anything on it. A transaction holds one connection, so the context is fixed for
  * the whole transaction. The settings are skipped when the connection already has them.
+ *
+ * With `systemConnectionString` (DATABASE_SYSTEM_URL), system-context work is sent to a second
+ * pool that logs in as the zyva_system role. Once role separation is on for the database
+ * (sql/roles.sql), that is the only role the policies let through, and the runtime role is not a
+ * member of it, so nothing running on the main pool, not even injected SQL, can switch the
+ * policies off. Without it (local development, CI) the app.rls_bypass setting is used, which the
+ * policies accept only while role separation is off.
  */
-function createTenantAwarePool(connectionString: string | undefined) {
+function createTenantAwarePool(connectionString: string | undefined, systemConnectionString: string | undefined) {
   const pool = new pg.Pool({ connectionString });
-  const checkout = pool.connect.bind(pool) as () => Promise<pg.PoolClient>;
+  const systemPool = systemConnectionString
+    ? new pg.Pool({ connectionString: systemConnectionString, max: Number(process.env.DATABASE_SYSTEM_POOL_MAX ?? 5) })
+    : null;
+  const checkoutApp = pool.connect.bind(pool) as () => Promise<pg.PoolClient>;
+  const checkoutSystem = systemPool ? systemPool.connect.bind(systemPool) as () => Promise<pg.PoolClient> : null;
 
   async function connectFor(context: DbContext | undefined) {
     const settings = settingsFor(context);
-    const client = await checkout();
+    const client = await (context?.system && checkoutSystem ? checkoutSystem() : checkoutApp());
     const key = settings.join("|");
     if (appliedSettings.get(client) === key) return client;
     try {
@@ -103,6 +117,15 @@ function createTenantAwarePool(connectionString: string | undefined) {
     );
     return undefined;
   } as typeof pool.connect;
+  if (systemPool) {
+    const endApp = pool.end.bind(pool) as () => Promise<void>;
+    pool.end = function end(callback?: () => void) {
+      const done = Promise.all([endApp(), systemPool.end()]).then(() => undefined);
+      if (!callback) return done;
+      void done.then(callback, callback);
+      return undefined;
+    } as typeof pool.end;
+  }
   return pool;
 }
 
@@ -143,34 +166,134 @@ function keepRequestContextThroughBatching(client: PrismaClient) {
 
 function createClient() {
   // Same pg runtime as the adapter (it checks `instanceof pg.Pool`); only the @types/pg versions differ.
-  const pool = createTenantAwarePool(process.env.DATABASE_URL) as unknown as ConstructorParameters<typeof PrismaPg>[0];
-  const client = new PrismaClient({ adapter: new PrismaPg(pool) });
+  const pool = createTenantAwarePool(process.env.DATABASE_URL, process.env.DATABASE_SYSTEM_URL || undefined);
+  const client = new PrismaClient({ adapter: new PrismaPg(pool as unknown as ConstructorParameters<typeof PrismaPg>[0]) });
   keepRequestContextThroughBatching(client);
-  return client;
+  return { client, pool };
 }
 
-const globalForPrisma = globalThis as unknown as { zyvaPrisma?: PrismaClient };
+const globalForPrisma = globalThis as unknown as { zyvaPrisma?: PrismaClient; zyvaPool?: pg.Pool };
 
-export const prisma = globalForPrisma.zyvaPrisma ?? createClient();
+const created = globalForPrisma.zyvaPrisma && globalForPrisma.zyvaPool ? null : createClient();
+export const prisma = globalForPrisma.zyvaPrisma ?? created!.client;
+const pool = globalForPrisma.zyvaPool ?? created!.pool;
 
-if (process.env.NODE_ENV !== "production") globalForPrisma.zyvaPrisma = prisma;
+if (process.env.NODE_ENV !== "production") { globalForPrisma.zyvaPrisma = prisma; globalForPrisma.zyvaPool = pool; }
+
+let closing: Promise<void> | null = null;
+/**
+ * Ends Prisma and both connection pools (runtime and zyva_system), waiting for queries in progress.
+ * Called once on shutdown, after the HTTP server has stopped (apps/api/src/modules/core/lifecycle.ts).
+ */
+export function closeDatabase(): Promise<void> {
+  closing ??= (async () => { await prisma.$disconnect(); await pool.end(); })();
+  return closing;
+}
+
+/** True when a trivial query answers within timeoutMs (the readiness probe). Never throws. */
+export async function pingDatabase(timeoutMs = 2000): Promise<boolean> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    const timeout = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("timeout")), timeoutMs); });
+    await Promise.race([prisma.$queryRaw`SELECT 1`, timeout]);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+type RoleFacts = { name: string; rolsuper: boolean; rolbypassrls: boolean; ownsTenantTables: number; canChangeEvidence: boolean; inSystemRole: boolean };
+
+/** Facts about the role a pool connects as (the context decides which pool answers). */
+const roleFacts = () => prisma.$queryRaw<RoleFacts[]>`
+  SELECT current_user AS name, r.rolsuper, r.rolbypassrls,
+    (SELECT count(*)::int FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+      WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p') AND pg_catalog.pg_has_role(current_user, c.relowner, 'USAGE')) AS "ownsTenantTables",
+    (SELECT bool_or(pg_catalog.has_table_privilege(current_user, format('%I.%I', current_schema(), t), p))
+      FROM unnest(ARRAY['AuditLog', 'ConsentRecord', 'PlatformAuditLog', 'LoginEvent']) AS t, unnest(ARRAY['UPDATE', 'DELETE', 'TRUNCATE']) AS p) AS "canChangeEvidence",
+    (EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = ${SYSTEM_ROLE}) AND pg_catalog.pg_has_role(current_user, ${SYSTEM_ROLE}::name, 'MEMBER')) AS "inSystemRole"
+  FROM pg_catalog.pg_roles r WHERE r.rolname = current_user`;
 
 /**
- * Row-level security is ignored for superusers and roles with BYPASSRLS. Returns a problem
- * description when the configured database role would not be held to the tenant policies.
+ * Checks that PostgreSQL will hold the API to the tenant policies. Returns one message per
+ * problem (empty when all is well).
+ *
+ * Always checked: the runtime role is not a superuser and has no BYPASSRLS; every table with an
+ * organisationId column, plus Organisation and Membership, has row-level security enabled and
+ * forced with at least one policy; AuditLog and ConsentRecord have their append-only triggers;
+ * if role separation is on for the database, system work connects as zyva_system
+ * (DATABASE_SYSTEM_URL); the runtime role is never a member of zyva_system.
+ *
+ * `strict` (production) also requires: role separation on (sql/roles.sql and
+ * DATABASE_SYSTEM_URL), and that neither the runtime nor the system role owns the tables or can
+ * update, delete or truncate audit and consent records. See docs/DATABASE_ROLES.md.
  */
-export async function rowLevelSecurityProblem(): Promise<string | null> {
-  const [role] = await runAsSystem(() => prisma.$queryRaw<Array<{ name: string; rolsuper: boolean; rolbypassrls: boolean }>>`
-    SELECT current_user AS name, rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user`);
-  if (!role) return "Could not read the database role";
-  if (role.rolsuper || role.rolbypassrls) {
-    return `Database role "${role.name}" is a superuser or has BYPASSRLS, so tenant row-level security is not enforced. Connect as a role without these attributes (see docs/DEVELOPMENT.md).`;
+export async function rowLevelSecurityProblems({ strict = false }: { strict?: boolean } = {}): Promise<string[]> {
+  const problems: string[] = [];
+  const systemUrl = Boolean(process.env.DATABASE_SYSTEM_URL);
+  const [app] = await runWithDbContext({}, roleFacts);
+  if (!app) return ["Could not read the database role"];
+  if (app.rolsuper || app.rolbypassrls) {
+    problems.push(`Database role "${app.name}" is a superuser or has BYPASSRLS, so tenant row-level security is not enforced. Connect as a role without these attributes (see docs/DATABASE_ROLES.md).`);
   }
-  const [policies] = await runAsSystem(() => prisma.$queryRaw<Array<{ missing: bigint }>>`
-    SELECT count(*) AS missing FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-    WHERE n.nspname = current_schema() AND c.relkind = 'r' AND c.relname = 'Customer' AND NOT (c.relrowsecurity AND c.relforcerowsecurity)`);
-  if (Number(policies?.missing ?? 0) > 0) return "Row-level security is not enabled: run the database migrations (pnpm db:migrate)";
-  return null;
+  try {
+    const report = await runWithDbContext({}, () => prisma.$queryRaw<Array<{ problem: string }>>`SELECT problem FROM zyva_rls_report()`);
+    problems.push(...report.map((r) => `Row-level security: ${r.problem}. Run the database migrations (pnpm db:migrate).`));
+  } catch {
+    problems.push("Row-level security self-check is missing: run the database migrations (pnpm db:migrate)");
+  }
+  // Role separation is switched on per database by the marker function that sql/roles.sql creates.
+  const [{ separated } = { separated: false }] = await runWithDbContext({}, () =>
+    prisma.$queryRaw<Array<{ separated: boolean }>>`SELECT to_regprocedure('zyva_role_separation()') IS NOT NULL AS separated`);
+  if (app.inSystemRole) {
+    problems.push(`Runtime role "${app.name}" is a member of ${SYSTEM_ROLE}, so any query could switch tenant isolation off. Revoke the membership (docs/DATABASE_ROLES.md).`);
+  }
+  if (separated && !systemUrl) {
+    problems.push(`Role separation is on for this database, so cross-tenant work must connect as ${SYSTEM_ROLE}: set DATABASE_SYSTEM_URL (docs/DATABASE_ROLES.md).`);
+  }
+  if (systemUrl) {
+    const [system] = await runAsSystem(roleFacts);
+    if (!separated) problems.push(`DATABASE_SYSTEM_URL is set but role separation is not on for this database: run packages/database/sql/roles.sql (docs/DATABASE_ROLES.md).`);
+    else if (system?.name !== SYSTEM_ROLE) problems.push(`DATABASE_SYSTEM_URL must connect as ${SYSTEM_ROLE}, not "${system?.name}".`);
+    if (system && (system.rolsuper || system.rolbypassrls)) problems.push(`${SYSTEM_ROLE} must not be a superuser or have BYPASSRLS; the policies let it through by name.`);
+    if (strict && system && system.ownsTenantTables > 0) problems.push(`${SYSTEM_ROLE} owns database tables; tables must belong to the migration role.`);
+    if (strict && system?.canChangeEvidence) problems.push(`${SYSTEM_ROLE} can update, delete or truncate AuditLog or ConsentRecord; revoke those privileges.`);
+  }
+  if (strict) {
+    if (!separated || !systemUrl) problems.push(`Production requires role separation: run packages/database/sql/roles.sql and set DATABASE_SYSTEM_URL (docs/DATABASE_ROLES.md).`);
+    if (app.ownsTenantTables > 0) problems.push(`Runtime role "${app.name}" owns ${app.ownsTenantTables} tables; connect as a role that does not own the schema (docs/DATABASE_ROLES.md).`);
+    if (app.canChangeEvidence) problems.push(`Runtime role "${app.name}" can update, delete or truncate AuditLog or ConsentRecord; revoke those privileges.`);
+  }
+  return problems;
+}
+
+/** First problem from {@link rowLevelSecurityProblems} (non-strict), or null. Kept for existing callers. */
+export async function rowLevelSecurityProblem(): Promise<string | null> {
+  return (await rowLevelSecurityProblems())[0] ?? null;
+}
+
+/** Evidence tables: rows can be added and read, never changed or removed (zyva_append_only trigger). */
+export const APPEND_ONLY_TABLES = ["AuditLog", "ConsentRecord", "PlatformAuditLog", "LoginEvent"] as const;
+
+/**
+ * Runs `fn` with the append-only triggers on the evidence tables switched off, inside the
+ * given transaction only (the DDL is transactional, so other sessions never see it off). Only the
+ * table owner can do this: use it for retention purges and test or demo-data cleanup, never in
+ * request handling.
+ */
+export async function withAppendOnlyLifted<T>(tx: { $executeRawUnsafe: (sql: string) => Promise<number> }, fn: () => Promise<T>): Promise<T> {
+  const toggle = async (on: boolean) => {
+    const verb = on ? "ENABLE" : "DISABLE";
+    for (const table of APPEND_ONLY_TABLES) {
+      await tx.$executeRawUnsafe(`ALTER TABLE "${table}" ${verb} TRIGGER zyva_append_only, ${verb} TRIGGER zyva_append_only_truncate`);
+    }
+  };
+  await toggle(false);
+  const result = await fn();
+  await toggle(true);
+  return result;
 }
 
 export * from "../generated/client/client.js";

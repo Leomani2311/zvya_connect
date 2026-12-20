@@ -1,6 +1,6 @@
 import "reflect-metadata";
 import * as argon2 from "argon2";
-import { prisma, runAsSystem, type Prisma } from "@zyva/database";
+import { prisma, runAsSystem, withAppendOnlyLifted, type Prisma } from "@zyva/database";
 
 /**
  * Bulk demo data for the "Zyva Demo Clinic" (run `pnpm demo:seed` first): 4 branches, 6 team
@@ -344,7 +344,8 @@ async function removePreviousSeed(tx: Prisma.TransactionClient) {
   await run(`DELETE FROM "FollowUpTask" WHERE "organisationId" = $1::uuid AND ${attached}`);
   await run(`DELETE FROM "Appointment" WHERE "organisationId" = $1::uuid AND ${attached}`);
   await run(`DELETE FROM "Message" WHERE "organisationId" = $1::uuid AND ${seeded("customerId")}`);
-  await run(`DELETE FROM "ConsentRecord" WHERE "organisationId" = $1::uuid AND (${seeded("customerId")} OR ${seeded()})`);
+  // Consent rows are append-only; the development role owns the tables and may lift that for demo data only.
+  await withAppendOnlyLifted(tx, () => run(`DELETE FROM "ConsentRecord" WHERE "organisationId" = $1::uuid AND (${seeded("customerId")} OR ${seeded()})`));
   await run(`DELETE FROM "CustomerTag" WHERE "organisationId" = $1::uuid AND (${seeded("customerId")} OR ${seeded("tagId")})`);
   await run(`DELETE FROM "Lead" WHERE "organisationId" = $1::uuid AND (${seeded("customerId")} OR ${seeded()})`);
   await run(`DELETE FROM "Customer" WHERE "organisationId" = $1::uuid AND ${seeded()}`);

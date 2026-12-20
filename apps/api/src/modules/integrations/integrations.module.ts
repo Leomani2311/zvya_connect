@@ -1,17 +1,18 @@
 import { BadRequestException, Body, CanActivate, Controller, Delete, ExecutionContext, ForbiddenException, Get, HttpCode, Injectable, Module, NotFoundException, Param, Post, Query, SetMetadata, UnauthorizedException, UseGuards } from "@nestjs/common";
 import { Reflector } from "@nestjs/core";
-import { Throttle, ThrottlerGuard, ThrottlerModule } from "@nestjs/throttler";
+import { Throttle } from "@nestjs/throttler";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import { runAsSystem, setDbContext } from "@zyva/database";
 import { AuditService } from "../core/audit.service.js";
 import { DatabaseService } from "../core/database.service.js";
+import { assertFeature } from "../core/features.js";
 import { RequirePermission } from "../core/roles.decorator.js";
 import { RequestCtx, type AuthenticatedRequest, type Ctx } from "../core/request-context.js";
 import { SessionGuard } from "../core/session.guard.js";
 import { TenantGuard } from "../core/tenant.guard.js";
 import { hashToken } from "../core/tokens.js";
-import { encryptSecret } from "../core/totp.js";
+import { decryptSecret, encryptSecret } from "../core/crypto.js";
 import { parse } from "../core/validation.js";
 import { WEBHOOK_EVENTS, WebhooksService, assertSafeWebhookUrl, newWebhookSecret } from "../core/webhooks.service.js";
 import { CrmModule } from "../crm/crm.module.js";
@@ -61,7 +62,7 @@ export class IntegrationsController {
     const data = parse(z.object({ url: z.string().trim().max(500), events: z.array(z.enum(WEBHOOK_EVENTS)).min(1) }), body);
     const url = (await assertSafeWebhookUrl(data.url)).toString();
     const secret = newWebhookSecret();
-    const row = await this.db.client.webhookEndpoint.create({ data: { organisationId: ctx.organisationId, url, secretEnc: encryptSecret(secret), events: [...new Set(data.events)] } });
+    const row = await this.db.client.webhookEndpoint.create({ data: { organisationId: ctx.organisationId, url, secretEnc: encryptSecret("webhook-secret", secret), events: [...new Set(data.events)] } });
     await this.audit.record(ctx, { action: "webhook.created", objectType: "WebhookEndpoint", objectId: row.id, metadata: { events: row.events } });
     return { id: row.id, url, events: row.events, secret };
   }
@@ -70,9 +71,8 @@ export class IntegrationsController {
   async testWebhook(@RequestCtx() ctx: Ctx, @Param("webhookId") id: string) {
     const ep = await this.db.client.webhookEndpoint.findFirst({ where: { organisationId: ctx.organisationId, id } });
     if (!ep) throw new NotFoundException();
-    const { decryptSecret } = await import("../core/totp.js");
     const body = JSON.stringify({ id: `evt_test_${randomBytes(6).toString("hex")}`, type: "test", createdAt: new Date().toISOString(), organisationId: ctx.organisationId, data: { message: "Test delivery from Zyva Connect" } });
-    return this.webhooks.deliver(ep.id, ep.url, decryptSecret(ep.secretEnc), body);
+    return this.webhooks.deliver(ep.id, ep.url, decryptSecret("webhook-secret", ep.secretEnc), body);
   }
 
   @Delete("webhooks/:webhookId") @RequirePermission("integrations.manage") @HttpCode(204)
@@ -97,8 +97,9 @@ export class ApiKeyGuard implements CanActivate {
     const token = /^Bearer\s+(zk_[A-Za-z0-9_-]{20,})$/.exec(req.get("authorization") ?? "")?.[1];
     if (!token) throw new UnauthorizedException("Send an API key: Authorization: Bearer zk_…");
     // System context: the key itself tells us which organisation this is.
-    const key = await runAsSystem(() => this.db.client.apiKey.findUnique({ where: { keyHash: hashToken(token) }, include: { organisation: { select: { status: true } } } }));
+    const key = await runAsSystem(() => this.db.client.apiKey.findUnique({ where: { keyHash: hashToken(token) }, include: { organisation: { select: { status: true, featureOverrides: true } } } }));
     if (!key || key.revokedAt || key.organisation.status !== "ACTIVE") throw new UnauthorizedException("Invalid or revoked API key");
+    await assertFeature(key.organisation.featureOverrides, "openApi");
     const scope = this.reflector.get<Scope>("apiScope", context.getHandler());
     if (scope && !key.scopes.includes(scope)) throw new ForbiddenException(`This key does not have the ${scope} scope`);
     req.organisationId = key.organisationId;
@@ -110,7 +111,7 @@ export class ApiKeyGuard implements CanActivate {
   }
 }
 
-@UseGuards(ThrottlerGuard, ApiKeyGuard)
+@UseGuards(ApiKeyGuard)
 @Throttle({ default: { limit: 120, ttl: 60_000 } })
 @Controller("public-api/v1")
 export class PublicApiController {
@@ -131,5 +132,5 @@ export class PublicApiController {
   customers(@RequestCtx() ctx: Ctx, @Query() query: Record<string, string>) { return this.crm.listCustomers(ctx.organisationId, query); }
 }
 
-@Module({ imports: [CrmModule, ThrottlerModule.forRoot([{ ttl: 60_000, limit: 120 }])], controllers: [IntegrationsController, PublicApiController], providers: [ApiKeyGuard] })
+@Module({ imports: [CrmModule], controllers: [IntegrationsController, PublicApiController], providers: [ApiKeyGuard] })
 export class IntegrationsModule {}

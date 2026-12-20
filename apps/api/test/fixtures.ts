@@ -1,7 +1,7 @@
 ﻿// Test fixtures. Run with `pnpm test` (root). Tests are compiled with tsc together with src/
 // (into test-dist/) because Nest's dependency injection needs tsc's decorator metadata.
 import { randomUUID } from "node:crypto";
-import { prisma, runAsSystem, type MembershipRole } from "@zyva/database";
+import { prisma, runAsSystem, withAppendOnlyLifted, type MembershipRole } from "@zyva/database";
 import { createOrganisationDefaults } from "../src/modules/core/defaults.js";
 import { newToken } from "../src/modules/core/tokens.js";
 
@@ -14,7 +14,9 @@ export type Tenant = {
   cookie: string;
 };
 
-const created = { organisationIds: new Set<string>(), userIds: new Set<string>() };
+const created = { organisationIds: new Set<string>(), userIds: new Set<string>(), planIds: new Set<string>(), roleIds: new Set<string>() };
+export function trackPlan(planId: string) { created.planIds.add(planId); }
+export function trackPlatformRole(roleId: string) { created.roleIds.add(roleId); }
 
 /** An organisation with an owner who has a signed-in session, plus default pipeline, stages and sources. */
 export async function createTenant(label: string): Promise<Tenant> {
@@ -50,9 +52,49 @@ export async function createMember(tenant: Tenant, role: MembershipRole, customR
 export function trackOrganisation(organisationId: string) { created.organisationIds.add(organisationId); }
 export function trackUser(userId: string) { created.userIds.add(userId); }
 
+/**
+ * Puts at least one row in every tenant-owned table for the organisation (createTenant already
+ * adds the membership, branch, pipeline, stages and sources), so isolation can be checked table
+ * by table. Returns the customer it created.
+ */
+export async function populateEveryTable(tenant: Tenant) {
+  const o = tenant.organisationId;
+  const tag = randomUUID().slice(0, 8);
+  return runAsSystem(() => prisma.$transaction(async (tx) => {
+    const membership = await tx.membership.findFirstOrThrow({ where: { organisationId: o, userId: tenant.userId } });
+    const stage = await tx.leadStage.findFirstOrThrow({ where: { organisationId: o }, orderBy: { position: "asc" } });
+    await tx.role.create({ data: { organisationId: o, name: `Role ${tag}`, permissions: ["records.write"] } });
+    await tx.teamCategory.create({ data: { organisationId: o, name: `Team ${tag}` } });
+    const shift = await tx.shift.create({ data: { organisationId: o, name: `Shift ${tag}`, startTime: "09:00", endTime: "17:00", days: [1, 2, 3, 4, 5] } });
+    await tx.shiftAssignment.create({ data: { organisationId: o, shiftId: shift.id, membershipId: membership.id } });
+    const customer = await tx.customer.create({ data: { organisationId: o, fullName: `${tenant.label} Everything`, email: `every-${tag}@example.test`, emailNormalized: `every-${tag}@example.test` } });
+    const tagRow = await tx.tag.create({ data: { organisationId: o, name: `Tag ${tag}` } });
+    await tx.customerTag.create({ data: { organisationId: o, customerId: customer.id, tagId: tagRow.id } });
+    await tx.consentRecord.create({ data: { organisationId: o, customerId: customer.id, channel: "EMAIL", purpose: "Marketing messages", action: "GRANTED", source: "Test", occurredAt: new Date() } });
+    await tx.customFieldDefinition.create({ data: { organisationId: o, entity: "CUSTOMER", key: `k_${tag}`, label: "Test field", type: "TEXT" } });
+    await tx.appointment.create({ data: { organisationId: o, customerId: customer.id, title: "Test visit", startsAt: new Date(Date.now() + 86_400_000), endsAt: new Date(Date.now() + 88_200_000) } });
+    const lead = await tx.lead.create({ data: { organisationId: o, customerId: customer.id, stageId: stage.id, source: "Walk-in" } });
+    await tx.leadEvent.create({ data: { organisationId: o, leadId: lead.id, eventType: "CREATED" } });
+    await tx.followUpTask.create({ data: { organisationId: o, customerId: customer.id, title: "Test follow-up", dueAt: new Date(Date.now() + 3_600_000) } });
+    await tx.auditLog.create({ data: { organisationId: o, action: "test.populated", objectType: "Organisation" } });
+    await tx.integrationEvent.create({ data: { organisationId: o, provider: "META_WHATSAPP", providerEventId: `test-${randomUUID()}`, payloadDigest: "-" } });
+    await tx.automationRule.create({ data: { organisationId: o, name: `Rule ${tag}`, trigger: "LEAD_CREATED", actions: [] } });
+    await tx.sourceSpend.create({ data: { organisationId: o, source: "Google Ads", month: new Date(Date.UTC(2026, 0, 1)), amountPaise: 100n } });
+    await tx.channelConfig.create({ data: { organisationId: o, channel: "EMAIL", provider: "test", sender: `sender-${tag}@example.test` } });
+    const template = await tx.messageTemplate.create({ data: { organisationId: o, name: `Template ${tag}`, channel: "EMAIL", purpose: "SERVICE", body: "Hello" } });
+    await tx.message.create({ data: { organisationId: o, customerId: customer.id, channel: "EMAIL", purpose: "SERVICE", toAddress: customer.email!, body: "Hello" } });
+    await tx.campaign.create({ data: { organisationId: o, name: `Campaign ${tag}`, channel: "EMAIL", templateId: template.id } });
+    await tx.webhookEndpoint.create({ data: { organisationId: o, url: "https://example.test/hook", secretEnc: "test", events: [] } });
+    await tx.apiKey.create({ data: { organisationId: o, name: `Key ${tag}`, prefix: `zk_${tag}`, keyHash: randomUUID(), scopes: [] } });
+    await tx.outboxJob.create({ data: { organisationId: o, type: "message.send", payload: { messageId: randomUUID() }, completedAt: new Date() } });
+    await tx.tenantAccessGrant.create({ data: { organisationId: o, userId: tenant.userId, reason: "Test access (fixture)", expiresAt: new Date(Date.now() + 60_000), endedAt: new Date() } });
+    return customer;
+  }));
+}
+
 // Children before parents (foreign keys are ON DELETE RESTRICT).
 const TENANT_TABLES = [
-  "AuditLog", "LeadEvent", "Message", "Campaign", "MessageTemplate", "Appointment", "FollowUpTask",
+  "TenantAccessGrant", "OutboxJob", "AuditLog", "LeadEvent", "Message", "Campaign", "MessageTemplate", "Appointment", "FollowUpTask",
   "ConsentRecord", "CustomerTag", "Tag", "Lead", "Customer", "LeadStage", "Pipeline", "LeadSource",
   "CustomFieldDefinition", "AutomationRule", "SourceSpend", "ChannelConfig", "WebhookEndpoint", "ApiKey",
   "ShiftAssignment", "Shift", "Membership", "Role", "TeamCategory", "Branch", "IntegrationEvent",
@@ -61,17 +103,30 @@ const TENANT_TABLES = [
 /** Deletes everything the tests created, so they can run against a development database. */
 export async function cleanupTenants() {
   const userIds = [...created.userIds];
-  if (!created.organisationIds.size && !userIds.length) return;
+  if (!created.organisationIds.size && !userIds.length && !created.planIds.size) return;
   await runAsSystem(() => prisma.$transaction(async (tx) => {
     // Also organisations a test user created through the API, even if the test failed before tracking them.
     const memberships = await tx.membership.findMany({ where: { userId: { in: userIds }, role: "OWNER" }, select: { organisationId: true } });
     const organisationIds = [...new Set([...created.organisationIds, ...memberships.map((m) => m.organisationId)])];
-    for (const table of TENANT_TABLES) {
-      await tx.$executeRawUnsafe(`DELETE FROM "${table}" WHERE "organisationId" = ANY($1::uuid[])`, organisationIds);
-    }
+    // Audit and consent rows are append-only; the tests' role owns the tables, so it may lift that here.
+    await withAppendOnlyLifted(tx, async () => {
+      for (const table of TENANT_TABLES) {
+        await tx.$executeRawUnsafe(`DELETE FROM "${table}" WHERE "organisationId" = ANY($1::uuid[])`, organisationIds);
+      }
+      await tx.$executeRawUnsafe(`DELETE FROM "TenantAccessGrant" WHERE "userId" = ANY($1::uuid[])`, userIds);
+      await tx.$executeRawUnsafe(`DELETE FROM "PlatformAuditLog" WHERE "actorUserId" = ANY($1::uuid[]) OR "tenantId" = ANY($2::uuid[]) OR "targetId" = ANY($1::uuid[])`, userIds, organisationIds);
+      await tx.$executeRawUnsafe(`DELETE FROM "LoginEvent" WHERE "userId" = ANY($1::uuid[]) OR "email" LIKE 'rls-test+%'`, userIds);
+    });
+    await tx.$executeRawUnsafe(`DELETE FROM "PlatformAdmin" WHERE "userId" = ANY($1::uuid[])`, userIds);
+    await tx.$executeRawUnsafe(`DELETE FROM "PlatformRole" WHERE "id" = ANY($1::uuid[])`, [...created.roleIds]);
     await tx.$executeRawUnsafe(`DELETE FROM "Organisation" WHERE "id" = ANY($1::uuid[])`, organisationIds);
+    await tx.$executeRawUnsafe(`DELETE FROM "Plan" WHERE "id" = ANY($1::uuid[])`, [...created.planIds]);
+    // Account-email jobs belong to no organisation: they name the user in their payload.
+    await tx.$executeRawUnsafe(`DELETE FROM "OutboxJob" WHERE "organisationId" IS NULL AND payload->>'userId' = ANY($1::text[])`, userIds);
     await tx.$executeRawUnsafe(`DELETE FROM "User" WHERE "id" = ANY($1::uuid[])`, userIds);
   }, { timeout: 30_000 }));
   created.organisationIds.clear();
   created.userIds.clear();
+  created.planIds.clear();
+  created.roleIds.clear();
 }
