@@ -694,3 +694,25 @@ p.onb-hint { margin: 12px 0 0; }
 .admin-inline .select-control { max-width: 240px; }
 .select-control.narrow { width: 92px; }
 .muted { color: var(--text-3); }
+
+/* Admin console shell (components/platform-shell.tsx) */
+.platform-mark { background: linear-gradient(135deg, #312e81 0%, #4338ca 100%); }
+.platform-session { font-size: 12px; color: var(--text-3); white-space: nowrap; }
+.page-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.admin-search { display: flex; align-items: center; gap: 8px; padding: 0 12px; height: 38px; min-width: 240px; flex: 1; max-width: 420px; border-radius: 11px; border: 1px solid var(--line); background: rgb(255 255 255 / .8); color: var(--text-3); }
+.admin-search input { border: 0; outline: 0; background: none; font: inherit; font-size: 13px; color: var(--text); flex: 1; min-width: 0; }
+.admin-search:focus-within { box-shadow: var(--ring); border-color: rgb(14 165 233 / .55); }
+.admin-filters { display: flex; gap: 6px; flex-wrap: wrap; }
+.admin-filters .button { padding: 7px 12px; font-size: 12.5px; }
+.admin-alerts p { margin: 0 0 8px; }
+.admin-alerts p:last-child { margin: 0; }
+.danger-text { color: var(--danger) !important; }
+.badge.red { color: #b4232a; background: #ffeef0; }
+.audit-meta { max-width: 300px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; }
+.perm-grid { border: 0; padding: 0; margin: 0 0 14px; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px; }
+.perm-grid legend { font-size: 12.5px; font-weight: 600; margin-bottom: 8px; }
+.perm-item { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: #fff; cursor: pointer; }
+.perm-item input { margin-top: 3px; accent-color: var(--primary); }
+.perm-item span { display: grid; gap: 2px; }
+.perm-item strong { font-size: 13px; }
+.perm-item small { font-size: 11.5px; color: var(--text-2); }

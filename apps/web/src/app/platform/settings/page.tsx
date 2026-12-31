@@ -1,0 +1,68 @@
+"use client";
+
+import { FormEvent, useCallback, useEffect, useState } from "react";
+import { Plus } from "lucide-react";
+import { PlatformShell, can, rupees, usePlatformAdmin, useNotice } from "@/components/platform-shell";
+import { api } from "@/lib/api";
+
+type Plan = { id: string; code: string; name: string; priceMonthlyPaise: number; maxUsers: number | null; maxCustomers: number | null; active: boolean; organisations: number };
+type Settings = { features: Array<{ key: string; label: string; description: string; enabledByDefault: boolean }>; registrationOpen: boolean; plans: Plan[] };
+
+export default function SettingsPage() {
+  return <PlatformShell title="Plans & settings" eyebrow="Platform" permission="tenants.view"><PlatformSettings /></PlatformShell>;
+}
+
+function PlatformSettings() {
+  const admin = usePlatformAdmin();
+  const [data, setData] = useState<Settings | null>(null);
+  const [planForm, setPlanForm] = useState<null | { id: string; code: string; name: string; price: string; maxUsers: string; maxCustomers: string; active: boolean }>(null);
+  const { run, banner } = useNotice();
+  const load = useCallback(async () => setData(await api<Settings>("/platform/settings")), []);
+  useEffect(() => { void load().catch(() => undefined); }, [load]);
+  const settingsOk = can(admin, "settings.manage");
+  const plansOk = can(admin, "plans.manage");
+  const patch = (body: Record<string, unknown>, done: string) => run(async () => { await api("/platform/settings", { method: "PATCH", body: JSON.stringify(body) }); await load(); }, done);
+
+  async function savePlan(event: FormEvent) {
+    event.preventDefault(); if (!planForm) return;
+    const body = { code: planForm.code, name: planForm.name, priceMonthlyPaise: Math.round(Number(planForm.price) * 100), maxUsers: planForm.maxUsers ? Number(planForm.maxUsers) : null, maxCustomers: planForm.maxCustomers ? Number(planForm.maxCustomers) : null, active: planForm.active };
+    const okay = await run(async () => { await api(planForm.id ? `/platform/plans/${planForm.id}` : "/platform/plans", { method: planForm.id ? "PATCH" : "POST", body: JSON.stringify(body) }); await load(); }, `${planForm.name} saved.`);
+    if (okay) setPlanForm(null);
+  }
+
+  if (!data) return <div className="panel" role="status">Loading settings…</div>;
+  return <>
+    {banner}
+    <section className="content-grid">
+      <div className="panel">
+        <div className="panel-title">Sign-up</div>
+        <div className="mod-row"><span className="onb-option-text"><strong>New accounts and organisations</strong><small>When closed, nobody can sign up or create an organisation through onboarding. Invitations still work.</small></span>
+          <input type="checkbox" className="onb-switch" disabled={!settingsOk} checked={data.registrationOpen} onChange={() => void patch({ registrationOpen: !data.registrationOpen }, data.registrationOpen ? "Sign-up closed." : "Sign-up opened.")} aria-label="Sign-up open" /></div>
+      </div>
+      <div className="panel">
+        <div className="panel-title">Feature defaults</div>
+        <p className="panel-description">For every organisation, unless switched on or off for one organisation.</p>
+        <div className="mod-list">{data.features.map((f) => <div key={f.key} className="mod-row"><span className="onb-option-text"><strong>{f.label}</strong><small>{f.description}</small></span>
+          <input type="checkbox" className="onb-switch" disabled={!settingsOk} checked={f.enabledByDefault} onChange={() => { if (!f.enabledByDefault || window.confirm(`Switch ${f.label} off for every organisation that has no setting of its own?`)) void patch({ featureDefaults: { [f.key]: !f.enabledByDefault } }, `${f.label} ${f.enabledByDefault ? "off" : "on"} by default.`); }} aria-label={f.label} /></div>)}</div>
+      </div>
+    </section>
+    <section className="panel">
+      <div className="panel-heading"><div><div className="panel-title">Plans</div><div className="panel-description">Monthly list price and limits. Organisations over a limit can't add more until they move up. Subscriptions and invoicing come with Billing.</div></div>
+        {plansOk && <button className="button secondary" onClick={() => setPlanForm({ id: "", code: "", name: "", price: "0", maxUsers: "", maxCustomers: "", active: true })}><Plus size={14} /> New plan</button>}</div>
+      {planForm && <form onSubmit={savePlan} className="admin-form" style={{ alignItems: "end", marginBottom: 12 }}>
+        <label className="field"><span>Name</span><input required minLength={2} value={planForm.name} onChange={(e) => setPlanForm({ ...planForm, name: e.target.value })} /></label>
+        <label className="field"><span>Code</span><input required pattern="[a-z0-9][a-z0-9-]{1,39}" value={planForm.code} onChange={(e) => setPlanForm({ ...planForm, code: e.target.value.toLowerCase() })} /></label>
+        <label className="field"><span>Price per month (₹)</span><input required type="number" min={0} step="0.01" value={planForm.price} onChange={(e) => setPlanForm({ ...planForm, price: e.target.value })} /></label>
+        <label className="field"><span>Team members</span><input type="number" min={1} placeholder="No limit" value={planForm.maxUsers} onChange={(e) => setPlanForm({ ...planForm, maxUsers: e.target.value })} /></label>
+        <label className="field"><span>Customers</span><input type="number" min={1} placeholder="No limit" value={planForm.maxCustomers} onChange={(e) => setPlanForm({ ...planForm, maxCustomers: e.target.value })} /></label>
+        <label className="field"><span>Offered</span><select value={planForm.active ? "1" : "0"} onChange={(e) => setPlanForm({ ...planForm, active: e.target.value === "1" })}><option value="1">Yes</option><option value="0">No (existing organisations keep it)</option></select></label>
+        <div className="mod-actions" style={{ marginBottom: 16 }}><button className="button">Save plan</button><button type="button" className="button secondary" onClick={() => setPlanForm(null)}>Cancel</button></div>
+      </form>}
+      <div className="table-wrap"><table><thead><tr><th>Plan</th><th>Price / month</th><th>Team members</th><th>Customers</th><th>Organisations</th><th>Offered</th><th /></tr></thead><tbody>
+        {data.plans.map((p) => <tr key={p.id}><td><strong>{p.name}</strong><div className="muted" style={{ fontSize: 11 }}>{p.code}</div></td><td>{rupees(p.priceMonthlyPaise)}</td><td>{p.maxUsers ?? "No limit"}</td><td>{p.maxCustomers?.toLocaleString() ?? "No limit"}</td><td>{p.organisations}</td><td>{p.active ? "Yes" : "No"}</td>
+          <td>{plansOk && <button className="chip-button" onClick={() => setPlanForm({ id: p.id, code: p.code, name: p.name, price: String(p.priceMonthlyPaise / 100), maxUsers: p.maxUsers ? String(p.maxUsers) : "", maxCustomers: p.maxCustomers ? String(p.maxCustomers) : "", active: p.active })}>Edit</button>}</td></tr>)}
+        {!data.plans.length && <tr><td colSpan={7} className="muted">No plans yet.</td></tr>}
+      </tbody></table></div>
+    </section>
+  </>;
+}

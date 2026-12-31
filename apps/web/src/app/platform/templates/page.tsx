@@ -1,10 +1,10 @@
 "use client";
 
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ArrowLeft, Check, Eye, FilePlus2, Plus, Rocket, Save, Trash2 } from "lucide-react";
 import { api } from "@/lib/api";
+import { PlatformShell } from "@/components/platform-shell";
 
 // ---------- Types (GET /platform/catalog) ----------
 
@@ -50,11 +50,8 @@ export default function PlatformTemplatesPage() {
     catch (e) { setError(e instanceof Error ? e.message : "That change could not be made"); return false; }
   }, [load]);
 
-  return <main className="admin-page">
-    <header className="page-head" style={{ alignItems: "center" }}>
-      <div><div className="eyebrow"><Link className="text-link" href="/platform">Platform</Link> · Onboarding</div><h1>Business templates</h1>
-        <p className="subhead">What new organisations are offered when they set up. Publishing a version affects new organisations only. Existing ones keep the configuration they started with.</p></div>
-    </header>
+  return <PlatformShell title="Business templates" eyebrow="Products" permission="templates.manage">
+    <p className="subhead" style={{ marginTop: -8, marginBottom: 16 }}>What new organisations are offered when they set up. Publishing a version affects new organisations only. Existing ones keep the configuration they started with.</p>
     <nav className="admin-tabs" role="tablist" aria-label="Template administration">{TABS.map(([key, label]) => <button key={key} role="tab" aria-selected={tab === key} className={tab === key ? "active" : ""} onClick={() => { setTab(key); setEditing(null); }}>{label}</button>)}</nav>
     {error && <div className="error-box" role="alert" style={{ marginBottom: 14 }}>{error}</div>}
     {notice && <div className="form-message success" role="status">{notice}</div>}
@@ -64,7 +61,7 @@ export default function PlatformTemplatesPage() {
       : tab === "directory" ? <DirectoryTab catalog={catalog} act={act} />
       : tab === "sizes" ? <SizesTab catalog={catalog} act={act} />
       : <ModulesTab catalog={catalog} act={act} />}
-  </main>;
+  </PlatformShell>;
 }
 
 type Act = (run: () => Promise<unknown>, done: string) => Promise<boolean>;

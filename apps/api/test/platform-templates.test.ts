@@ -109,6 +109,13 @@ after(async () => {
   await prisma.$disconnect();
 });
 
+describe("admin console session", () => {
+  test("every console page can ask who is signed in, beyond the sign-in rate limit", async () => {
+    const results = await Promise.all(Array.from({ length: 25 }, () => call(admin, "GET", "/platform/auth/me")));
+    assert.deepEqual([...new Set(results.map((r) => r.status))], [200]);
+  });
+});
+
 describe("template administration", () => {
   test("needs the templates.manage permission", async () => {
     const auditor = await adminWith({ superAdmin: false, permissions: ["tenants.view", "audit.view"] });

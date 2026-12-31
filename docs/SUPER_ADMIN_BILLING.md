@@ -1,0 +1,333 @@
+# Super Administration, Subscription & Billing: Sprint 0 assessment
+
+**Status:** Sprint 0 (discovery) reviewed. Sprint 1 (admin console) done: see the progress
+log at the end. Sprints 2 to 8 not started.
+
+**Basis:** the codebase on branch `dev` at `2ef052a`, compared against the specification
+"ZyvaConnect — Super Administration, Subscription & Billing".
+
+---
+
+## 1. Current state
+
+### What exists and will be reused
+
+| Spec area | What already exists | Where |
+|---|---|---|
+| Internal admin identity | `PlatformAdmin`, linked to the normal `User`. Admin emails must be on one domain (`SUPER_ADMIN_EMAIL_DOMAIN`). | `platform-access.ts`, `platform-admins.service.ts` |
+| Separate admin sessions | Separate cookie (`zyva_admin_session`), sent only to `/api/v1/platform`. Idle timeout, maximum session length, optional IP allow-list. | `platform.guard.ts`, `platform.controller.ts` |
+| MFA for privileged accounts | Two-step verification is **always** required for the admin console, and admins without it are taken through setup. | `auth.service.ts` (`platformMfaSetup`, `verifyMfaLogin`) |
+| RBAC | `PlatformRole` with a fixed permission catalogue (`tenants.view/manage/enter`, `users.view/manage`, `plans.manage`, `settings.manage`, `templates.manage`, `audit.view`, `system.view`). The server enforces it with `@RequirePlatform`. | `platform-access.ts`, `platform.guard.ts` |
+| Platform-owner protection | At least one active super admin always remains, enforced under an advisory lock. Admins can't remove themselves. Suspension and demotion end sessions and organisation access at once. | `assertSuperAdminRemains`, `endPlatformAccess` |
+| Tenant management | List, detail with usage, create (sends an owner invitation), update, suspend and reactivate with a reason, per-organisation feature switches. | `platform.service.ts` |
+| Support access | `TenantAccessGrant`: time-limited, needs a reason, can be ended early, and appears in the organisation's own audit log. | `enterTenant`, `endAccess` |
+| User management | Search, suspend, delete, restore, sign out, send a password reset. | `platform.service.ts` `userAction` |
+| Audit | `PlatformAuditLog` (append-only trigger) and the per-organisation `AuditLog` (append-only), written in the same transaction as the change. | `platform-audit.ts`, `audit.service.ts` |
+| Product catalogue (functional) | `PlatformModule` (15 modules, dependencies, availability, `featureKeys`, `planCodes`), templates, industries and sizes. Managed in the admin console. | onboarding phases 1–3 |
+| Entitlement enforcement | Feature switches: platform default, then the organisation override, then enabled modules. `organisationFeatures()` is checked by the server on every guarded route. | `core/features.ts` |
+| Plans and limits | `Plan` (code, name, `priceMonthlyPaise`, `maxUsers`, `maxCustomers`) and `Organisation.planId`. `assertWithinLimit()` returns HTTP 402 when a limit is exceeded. | `schema.prisma`, `core/limits.ts` |
+| Money convention | Integer paise already (`priceMonthlyPaise`). | `Plan` |
+| GSTIN | `Organisation.gstin` (stored, unused). | `schema.prisma` |
+| Reliable background work | Transactional outbox → SQS → worker, with retries. | `jobs/`, `WORKER.md` |
+| Webhook deduplication | `IntegrationEvent` (provider, provider event id, payload digest, status), used for Meta. | `schema.prisma` |
+| Usage signals | Messages per month, users and customers are counted on the tenant detail page. | `platform.service.ts` |
+
+### What exists but is too thin
+
+- **Admin console UI:** only the overview (`/platform`) and Business templates
+  (`/platform/templates`) exist. The API already serves tenants, users, admins and roles,
+  settings, plans, audit and sign-ins, but none of these has screens. That's the biggest gap
+  for "selling" the platform.
+- **Admin onboarding:** an admin can only be added once they already have a verified account.
+  There are no email invitations for admins.
+- **Permission granularity:** coarse keys such as `tenants.manage`. There are no scopes
+  (selected organisations, modules or records), no temporary admin access, and no
+  `export`/`approve` verbs.
+- **Plans:** one monthly price and two limits. There are no annual prices, effective dates,
+  currencies, versioning, bundles, add-ons or discounts.
+- **Organisation status:** `ACTIVE`, `SUSPENDED` and `DELETED` only. There's no status history
+  table; the audit log covers it.
+
+### What does not exist
+
+There are no subscriptions, checkout, payment provider, payment webhooks, invoices, credit notes,
+refunds, tax calculation, usage metering, overage, approval workflows, revenue analytics, or a
+customer billing portal. The roadmap lists "Razorpay or equivalent" as an undecided dependency.
+
+---
+
+## 2. Design proposal
+
+### 2.1 Bounded contexts inside the existing modular monolith
+
+No new services. Each context is a NestJS module with its own service boundary:
+
+| Context | Module | Builds on |
+|---|---|---|
+| Internal administration and RBAC | `platform` (extend) | `PlatformAdmin`, `PlatformRole`, `PlatformGuard` |
+| Tenant management | `platform` (extend) | existing tenant routes, `TenantAccessGrant` |
+| Commercial catalogue | `billing/catalog` (new) | `PlatformModule` (functional modules), `Plan` (migrated) |
+| Subscriptions | `billing/subscriptions` (new) | the catalogue |
+| Entitlements | `core/features.ts` + `billing/entitlements` (new) | feature switches and modules (extend, not replace) |
+| Payments | `billing/payments` (new) | outbox/worker, webhook inbox pattern |
+| Invoicing and tax | `billing/invoices` (new) | |
+| Usage metering | `billing/usage` (new) | messaging, AI insights, automation |
+| Approvals | `platform/approvals` (new) | platform audit |
+
+Contexts call each other through service interfaces and outbox events
+(`subscription.activated`, `payment.captured`, `invoice.issued`, `usage.recorded`, and so on).
+They never write each other's tables.
+
+### 2.2 Entitlements are separate from billing
+
+Today's `organisationFeatures()` stays the single place that decides access. It gains one more
+input:
+
+```text
+feature on = platform default
+           AND organisation override
+           AND (no template profile OR an enabled module governs it)
+           AND (no subscription OR the effective entitlements include it)   ← new
+```
+
+The `Entitlement` rows are derived from the **effective** subscription state by the entitlements
+service. That happens only after a verified payment event, or under an explicit trial or
+complimentary policy. Limits (seats, branches, customers, message and AI allowances) move from
+`Plan` columns into entitlement limits, and `assertWithinLimit()` reads them.
+
+**Backward compatibility:** organisations without a subscription keep today's behaviour.
+Organisations on a legacy `Plan` keep their limits until they are migrated to a subscription.
+
+### 2.3 Commercial catalogue versus functional modules
+
+`PlatformModule` remains the **functional** unit: what the code can switch on. The commercial
+catalogue sells those units:
+
+- **Product.** ZyvaConnect itself.
+- **Plan.** A base package. It includes modules and limits.
+- **Purchasable module.** Points to one or more `PlatformModule` keys. It can be bought on its
+  own.
+- **Bundle.** Several modules at one price.
+- **Add-on.** Capacity or a service: seats, branches, AI credits, messages, storage, premium
+  support.
+- **Price.** Belongs to one of the above. It has a currency (INR first), an interval (monthly
+  or annual), an amount in paise, whether tax is included, and effective dates.
+- **Discount or coupon.** Percentage or fixed amount, with a validity window and redemption
+  limits.
+
+Catalogue items have the states `DRAFT`, `ACTIVE` and `ARCHIVED`. Prices are never edited once
+used: a new price with a new effective date replaces them. Subscription items and invoice lines
+copy the price they were sold at, so historical invoices never change.
+
+**Duplicate charges:** when a checkout is priced, a module that the chosen plan or a chosen bundle
+already includes is removed from the cart and shown as "included". The server re-prices every
+cart and ignores any totals sent by the client.
+
+### 2.4 Subscription state machine
+
+```text
+TRIALING ─┬─> ACTIVE ─┬─> PAST_DUE ─> SUSPENDED ─> CANCELLED
+PENDING  ─┘           ├─> CANCELLED (at period end or immediately) ─> EXPIRED
+                      └─> (changes: upgrade now with proration / downgrade at renewal)
+```
+
+One active subscription per organisation. Every transition is a row in `SubscriptionChange`, with
+the actor, reason and effective date. Suspension and cancellation never delete customer data;
+they only reduce entitlements.
+
+**Proration policy (decided, B4):**
+- Upgrades and module additions take effect immediately and are charged pro rata by day for the
+  rest of the period.
+- Downgrades and removals take effect at renewal.
+- No refunds for unused time, except when a Billing Admin issues one through an approval.
+
+### 2.5 Payments
+
+- **Provider: Razorpay** is proposed. It's the one the roadmap names, it suits Indian customers,
+  supports UPI, cards and netbanking, and has a subscriptions API. This is a decision to confirm.
+- **Behind an interface:** a `PaymentProvider` interface sits between the billing code and the
+  provider. A provider for tests implements it too, so every flow can be tested without real
+  money.
+- **Checkout:** the server creates the order or subscription and the browser opens Razorpay
+  Checkout. The server verifies the payment signature, and the webhook confirms it. Only the
+  verified event activates entitlements.
+- **Webhooks:**
+  - checked against the raw body's HMAC
+  - recorded once, keyed by provider event id (`PaymentProviderEvent`, like `IntegrationEvent`)
+  - processed by the worker idempotently
+- **Stored data:** only provider references are stored, never card data.
+- **Reconciliation:** a daily job compares provider records with ours and opens exceptions.
+
+### 2.6 Invoices and GST
+
+- **Invoice numbers:** sequential per financial year (for example `ZC/2026-27/000123`),
+  allocated in the issuing transaction from a counter table.
+- **Lines:** each line keeps its own HSN/SAC code (SaaS: 998314, to be confirmed),
+  price snapshot and tax amounts.
+- **Tax split:**
+  - CGST and SGST when the customer's state matches Zyva's registered state; otherwise IGST.
+  - The rate is configurable, 18% proposed.
+  - Prices can be tax-inclusive or tax-exclusive.
+- **Credit notes and refunds:** these are new documents. Issued invoices are never edited.
+- **PDF:** generated by the worker and stored in private S3, downloaded through short-lived signed
+  URLs.
+- **Professional review:** a finance or tax professional must review the tax rules before
+  production. Tests prove the arithmetic, not compliance.
+
+### 2.7 Usage metering
+
+- **Meters:** `ai_credits`, `whatsapp_messages`, `sms`, `email`, `api_calls`,
+  `automation_runs`, `storage_mb`. Seats and branches are counted live.
+- **Recording:** usage is written in the same transaction as the action, keyed by source event
+  id, so it can't be counted twice. A daily job rolls it up into `UsageSummary`.
+- **Allowances:** allowances come from entitlements. Warnings go out at configurable thresholds
+  (for example 80% and 100%).
+- **Overage:** blocked unless the organisation has explicitly accepted overage pricing.
+- **Recommendations:** add-ons and bundles are suggested but never bought without an explicit
+  checkout.
+
+### 2.8 Approvals
+
+An `ApprovalRequest` is created for configured action types:
+- refunds above a threshold
+- discounts above a percentage
+- suspending an organisation
+- making someone a super admin
+- price changes on an active plan
+
+The action runs only once the required approvers have approved. Nobody can approve their own
+request. Approvals, rejections and their reasons are all audited.
+
+### 2.9 RBAC extension
+
+Keep `PlatformRole` and add:
+
+- **More permission keys** in the same `resource.verb` format: `billing.view`, `billing.manage`,
+  `catalog.manage`, `subscriptions.manage`, `payments.refund`, `invoices.issue`,
+  `approvals.decide`, `admins.manage`, `analytics.view`, `exports.run`.
+- **Scopes.** `PlatformAdminScope` rows limit an admin to selected organisations, or to selected
+  modules for catalogue work. With no scope rows, access is global. The guard and the services
+  check scope; list endpoints filter by it.
+- **Temporary access.** `PlatformAdmin.accessExpiresAt`.
+- **No self-escalation.** An admin can grant only permissions they hold. Only super admins can
+  create or change super admins, and that can require approval.
+- **Admin invitations.** Admins can be invited by email with a token that expires in 7 days and
+  can be used once. The invitation creates the account if needed. It reuses the invitation token
+  pattern from `Membership`.
+
+---
+
+## 3. Proposed data model (new tables)
+
+All money is in integer paise. Every table that belongs to an organisation has `organisationId`
+and gets tenant row-level security. Catalogue tables are platform-only, like the template
+catalogue.
+
+| Context | Tables |
+|---|---|
+| Admin | `PlatformAdminInvitation`, `PlatformAdminScope`; columns `PlatformAdmin.accessExpiresAt` and `PlatformAdmin.lastActiveAt` |
+| Catalogue | `BillingProduct`, `BillingPlan` (with `BillingPlanModule` and `BillingPlanLimit`), `BillingModule` (links to `PlatformModule` keys), `BillingBundle` with `BillingBundleItem`, `BillingAddon`, `BillingPrice`, `BillingDiscount` |
+| Subscription | `BillingCustomer` (per organisation: billing name, GSTIN, state, email), `Subscription`, `SubscriptionItem` (with a price snapshot), `SubscriptionChange`, `Entitlement` |
+| Payments | `PaymentTransaction`, `PaymentProviderEvent`, `PaymentMethodReference`, `RefundRecord`, `ReconciliationException` |
+| Invoicing | `Invoice`, `InvoiceLine`, `CreditNote`, `CreditNoteLine`, `DocumentSequence`, `TaxSetting` (platform: GSTIN, state, rates, SAC) |
+| Usage | `UsageMeter`, `UsageRecord` (unique per source event), `UsageSummary` |
+| Approvals | `ApprovalPolicy`, `ApprovalRequest`, `ApprovalAction` |
+
+**`Plan` migration:** existing `Plan` rows become `BillingPlan` rows with a monthly price.
+`Organisation.planId` stays readable for one release ("expand, then contract").
+
+---
+
+## 4. Admin console structure
+
+Built as a proper shell under `/platform` with a sidebar, using the same design system. The spec's
+navigation is adapted to what will exist:
+
+```text
+Overview
+Organisations ─ All · Suspended · Support access
+Admin team    ─ Directory · Invitations · Roles & permissions
+Products      ─ Modules · Business templates (exists)
+Billing       ─ Plans & pricing · Bundles · Add-ons · Discounts · Subscriptions ·
+                Payments · Invoices & credit notes · Usage
+Approvals
+Security & audit ─ Platform audit · Sign-ins
+Analytics     ─ Revenue (MRR, ARR, churn, collections) · Customers
+Settings      ─ Feature defaults · Sign-up · Tax
+```
+
+Customer organisations get **Settings → Plan & billing**: current plan, modules, usage, invoices,
+upgrades and add-ons with itemised pricing, and checkout.
+
+---
+
+## 5. Sprint plan
+
+Sizes are relative: S is about one working session, M two or three, L four or more.
+
+| Sprint | Content | Size | Depends on |
+|---|---|---|---|
+| 1 | Admin console shell and navigation. Screens for organisations, users, admins and roles, audit and sign-ins (APIs exist). New permission keys. | M | none |
+| 2 | Admin invitations, scopes, temporary access, no-self-escalation rules, access history. | M | 1 |
+| 3 | Organisation management: filters, subscription summary, status history, support assignment, scope-aware lists. | S–M | 2 |
+| 4 | Commercial catalogue: plans, modules, bundles, add-ons, prices, discounts, versioning, duplicate-charge rules. Migrate `Plan`. | L | 1 |
+| 5 | Subscriptions, entitlements, customer billing portal, test provider, state machine, proration. | L | 4 |
+| 6 | Razorpay checkout, webhooks, reconciliation, invoices, GST, credit notes, refunds, PDF. | L | 5 and **decisions B1–B3** |
+| 7 | Usage metering, allowances and overage, approvals, revenue analytics, recommendations. | L | 5, 6 |
+| 8 | End-to-end and security review, release checklist, runbooks, feature-flagged pilot. | M | all |
+
+Sprints 1 to 5 can be built and fully tested without a payment account. Sprint 6 needs one.
+
+---
+
+## 6. Risks
+
+| Risk | Mitigation |
+|---|---|
+| GST rules applied wrongly | Configurable rates and state logic, tests for each case, review by a tax professional before go-live (a blocking item). |
+| Paid access granted without payment | Entitlements change only from verified webhook events or an explicit trial or complimentary policy. Tests cover forged and repeated events. |
+| Duplicate charges or invoices | Idempotency keys on checkout. Webhooks are unique per provider event id, and invoice sequences are allocated in a transaction. |
+| Existing organisations lose access | No subscription means today's behaviour. Migration is opt-in per organisation. |
+| Admin privilege escalation | Grants limited to the granter's own permissions, super-admin changes protected, approvals, tests for each boundary. |
+| Scope creep | Ship sprint by sprint behind the `billing` feature flag (a platform setting), off by default. |
+
+## 7. Rollback approach
+
+Each sprint is one additive migration with a tested rollback script in
+`packages/database/sql/rollback/`, like the onboarding migration. Billing stays behind a platform
+switch: turning it off restores today's behaviour without touching data. Financial tables are
+append-only once in use; rolling back the schema of a live billing system means restoring a
+snapshot, never dropping tables.
+
+---
+
+## 8. Decisions and inputs needed
+
+| # | Decision | Needed for |
+|---|---|---|
+| B1 | Payment provider: Razorpay (proposed), or another. **Decided: later.** Sprints 1–5 are built against the provider interface and the test provider. | Sprint 6 |
+| B2 | Razorpay test-mode key id, secret and webhook secret (in `.env`, never in code) | Sprint 6 |
+| B3 | Zyva's GSTIN, registered state, SAC code and rate, and the legal name and address on invoices | Sprint 6 |
+| B4 | Proration and refund policy. **Decided:** upgrades and added modules take effect now, charged pro rata by day; downgrades and removals take effect at renewal; refunds only through an approved Billing Admin action. | Sprint 5 |
+| B5 | Trial: length, and whether a card is needed | Sprint 5 |
+| B6 | Initial plans and prices (they can also be entered later in the console; nothing is hardcoded) | Sprint 4 |
+| B7 | Which actions need approval, and the thresholds | Sprint 7 |
+
+---
+
+## 9. Progress log
+
+### Sprint 1: admin console (done)
+
+- One console layout (`apps/web/src/components/platform-shell.tsx`) for every `/platform` page:
+  sidebar of the sections the admin's permissions allow, session expiry, sign-out, mobile menu.
+  Hiding a section is for clarity only; the API checks the same permission on every request.
+- Screens on existing APIs: overview, organisations (search, status filter, paging, create with
+  owner invitation, detail with usage, plan, features, suspend/reactivate with a reason, members,
+  time-limited support access), users (list, detail, account actions, sessions, sign-ins), admin
+  team and roles (super admins only), plans and settings, platform audit and sign-in history,
+  system health. Business templates moved into the same layout.
+- API change: `GET /platform/auth/me` allows 120 requests a minute (it was under the sign-in
+  limit, which every console page load counted against). Test added.
+- No new permission keys yet: the scoped keys (billing, finance, support) arrive with the
+  features they guard, starting in Sprint 2. No migrations in this sprint.

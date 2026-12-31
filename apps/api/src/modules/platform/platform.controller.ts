@@ -70,7 +70,9 @@ export class PlatformAuthController {
     response.clearCookie(ADMIN_COOKIE, { ...adminCookie, secure: secure() });
   }
 
-  @Get("me") @UseGuards(PlatformGuard)
+  // Every console page asks who is signed in: a session-guarded read, so the console's usual
+  // limit applies rather than the sign-in limit above.
+  @Get("me") @UseGuards(PlatformGuard) @Throttle({ default: { limit: 120, ttl: 60_000 } })
   async me(@Req() request: PlatformRequest) {
     const p = request.platform!;
     const user = await this.db.client.user.findUniqueOrThrow({ where: { id: p.userId }, select: { id: true, fullName: true, email: true } });
