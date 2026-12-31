@@ -58,7 +58,7 @@ export default function ReportsPage() {
 
   const maxSource = Math.max(1, ...(data?.bySource.map((s) => s.leads) ?? [1]));
   return <AppShell section="Reports">
-    <div className="page-head"><div><div className="eyebrow">Manage</div><h1>Reports</h1><p className="subhead">{data?.note ?? "Lead activity, conversion and team performance."}</p></div></div>
+    <div className="page-head"><div><div className="eyebrow">Performance</div><h1>Reports</h1><p className="subhead">{data?.note ?? "Lead activity, conversion and team performance."}</p></div></div>
     <div className="form-actions" style={{ flexWrap: "wrap", marginBottom: 14 }}>
       <select aria-label="Date range" className="select-control" value={days} onChange={(e) => setDays(Number(e.target.value))}>{RANGES.map(([d, l]) => <option key={d} value={d}>{l}</option>)}</select>
       <select aria-label="Pipeline for funnel" className="select-control" value={pipelineId} onChange={(e) => setPipelineId(e.target.value)}><option value="">Default pipeline</option>{pipelines.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>

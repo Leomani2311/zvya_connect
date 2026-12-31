@@ -27,6 +27,7 @@ function ScoreBadge({ s }: { s?: Score }) {
 }
 
 const OUTCOME_COLOR = { OPEN: "", WON: "green", LOST: "amber" } as const;
+const initialsOf = (name: string) => name.split(" ").map((part) => part[0]).slice(0, 2).join("").toUpperCase();
 const emptyQuick = { fullName: "", phone: "", email: "", source: "Walk-in", priority: "NORMAL", assignedUserId: "", teamCategoryId: "" };
 
 export default function LeadsPage() {
@@ -182,11 +183,17 @@ export default function LeadsPage() {
         return <section key={stage.id} className="kanban-col" onDragOver={(e) => e.preventDefault()} onDrop={onDrop(stage.id)} aria-label={stage.name}>
           <div className="kanban-head"><span>{stage.name}</span><span className={`badge ${OUTCOME_COLOR[stage.outcome]}`}>{items.length}</span></div>
           {items.map((lead) => <article key={lead.id} className={`kanban-card ${dragId === lead.id ? "dragging" : ""}`} draggable onDragStart={(e) => { setDragId(lead.id); e.dataTransfer.setData("text/plain", lead.id); }} onDragEnd={() => setDragId("")}>
-            <div style={{ display: "flex", justifyContent: "space-between", gap: 6, alignItems: "flex-start" }}><div className="person-name">{lead.customer.fullName}</div><ScoreBadge s={scores[lead.id]} /></div>
+            <div className="kanban-title"><div className="person-name" title={lead.customer.fullName}>{lead.customer.fullName}</div><ScoreBadge s={scores[lead.id]} /></div>
             <div className="person-meta">{lead.source} · {new Date(lead.createdAt).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}</div>
-            {lead.teamCategory && <span className={`category-chip ${lead.teamCategory.color}`} style={{ marginTop: 6 }}>{lead.teamCategory.name}</span>}
-            <div className="kanban-meta"><span className={`badge ${lead.priority === "URGENT" || lead.priority === "HIGH" ? "amber" : ""}`}>{lead.priority.toLowerCase()}</span><span className="person-meta">{lead.assignedUser?.fullName ?? "Unassigned"}</span></div>
-            <select aria-label={`Move ${lead.customer.fullName}`} className="select-control kanban-move" value={lead.stage.id} onChange={(e) => void move(lead.id, e.target.value)}>{stages.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select>
+            {/* Normal and low priority are the default, so only high and urgent get a tag */}
+            {(lead.teamCategory || lead.priority === "URGENT" || lead.priority === "HIGH") && <div className="kanban-tags">
+              {(lead.priority === "URGENT" || lead.priority === "HIGH") && <span className="badge amber">{lead.priority.toLowerCase()}</span>}
+              {lead.teamCategory && <span className={`category-chip ${lead.teamCategory.color}`}>{lead.teamCategory.name}</span>}
+            </div>}
+            <div className="kanban-meta">
+              <span className="kanban-owner" title={lead.assignedUser?.fullName ?? "Unassigned"}><span className={`mini-avatar ${lead.assignedUser ? "" : "none"}`}>{lead.assignedUser ? initialsOf(lead.assignedUser.fullName) : "–"}</span><span>{lead.assignedUser?.fullName ?? "Unassigned"}</span></span>
+              <select aria-label={`Move ${lead.customer.fullName}`} className="kanban-move" value={lead.stage.id} onChange={(e) => void move(lead.id, e.target.value)}>{stages.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select>
+            </div>
           </article>)}
           {!items.length && <div className="kanban-empty">Drop leads here</div>}
         </section>;

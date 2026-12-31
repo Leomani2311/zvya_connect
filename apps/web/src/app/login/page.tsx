@@ -79,11 +79,13 @@ export default function LoginPage() {
         {notice && <div className="form-message success" role="status">{notice}</div>}
         <div className="field"><label htmlFor="email">Work email</label><input id="email" type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@clinic.com" /></div>
         <div className="field"><label htmlFor="password">Password</label><input id="password" type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Enter your password" /></div>
-        {process.env.NEXT_PUBLIC_DEMO_LOGIN_ENABLED === "true" && <div style={{ display: "flex", gap: 8 }}>
-          <button type="button" className="demo-fill" onClick={() => { setEmail("admin@zyvaconnect.com"); setPassword("ZyvaDemo!2026"); }}>Fill demo admin (owner)</button>
-          <button type="button" className="demo-fill" onClick={() => { setEmail("demo@zyvaconnect.com"); setPassword("ZyvaDemo!2026"); }}>Fill demo staff</button>
-        </div>}
-        <div style={{ textAlign: "right", margin: "-5px 0 13px" }}><Link href="/forgot-password" style={{ color: "var(--brand-blue)", textDecoration: "none", fontSize: 10, fontWeight: 650 }}>Forgot password?</Link></div>
+        <div className="login-row">
+          {process.env.NEXT_PUBLIC_DEMO_LOGIN_ENABLED === "true" ? <div className="demo-fills"><span>Demo:</span>
+            <button type="button" className="chip-button" title="Fill demo admin (owner)" onClick={() => { setEmail("admin@zyvaconnect.com"); setPassword("ZyvaDemo!2026"); }}>Owner</button>
+            <button type="button" className="chip-button" title="Fill demo staff" onClick={() => { setEmail("demo@zyvaconnect.com"); setPassword("ZyvaDemo!2026"); }}>Staff</button>
+          </div> : <span />}
+          <Link href="/forgot-password" className="text-link">Forgot password?</Link>
+        </div>
         {error && <div className="form-message" role="alert">{error} {error.toLowerCase().includes("verify") && <button type="button" onClick={() => void resendVerification()} disabled={resending} style={{ marginLeft: 6, border: 0, background: "transparent", color: "var(--brand-blue)", fontWeight: 700, cursor: "pointer" }}>{resending ? "Sending…" : "Resend link"}</button>}</div>}
         {resendState && <div className="form-message success" role="status">{resendState}</div>}
         <button className="button wide" disabled={busy}>{busy ? "Signing in…" : <>Sign in <ArrowRight size={15} /></>}</button>

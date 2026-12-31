@@ -2,21 +2,21 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Bell, Building2, CalendarClock, ChartNoAxesCombined, Kanban, ListPlus, CheckSquare, ChevronDown, ChevronRight, ContactRound, HeartPulse, LayoutDashboard, LogOut, Menu, ScrollText, Search, Settings2, Share2, ShieldCheck, UsersRound, X, Zap, Megaphone, MessageSquare, Plug } from "lucide-react";
+import { Bell, Building2, CalendarClock, ChartNoAxesCombined, Kanban, ListPlus, CheckSquare, ChevronDown, ChevronRight, ContactRound, HeartPulse, LayoutDashboard, LogOut, Menu, ScrollText, Search, Settings2, Share2, ShieldCheck, UsersRound, X, Zap, Megaphone, MessageSquare, Plug, Target } from "lucide-react";
 import { FormEvent, ReactNode, useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
-import { useTiltEffects } from "./use-tilt-effects";
 
 type Me = { user: { id: string; fullName: string; email?: string }; organisations: Array<{ role: string; organisation: { id: string; name: string } }> };
 type Counts = { openTasks: number; overdueTasks: number };
 
 const nav = [
   { label: "Overview", href: "/dashboard", icon: LayoutDashboard },
-  { label: "Leads", href: "/leads", icon: ChartNoAxesCombined },
+  { label: "Leads", href: "/leads", icon: Target },
   { label: "Customers", href: "/customers", icon: ContactRound },
   { label: "Appointments", href: "/appointments", icon: CalendarClock },
   { label: "Campaigns", href: "/campaigns", icon: Megaphone },
   { label: "Follow-ups", href: "/tasks", icon: CheckSquare },
+  { label: "Reports", href: "/reports", icon: ChartNoAxesCombined },
 ];
 
 const manage = [
@@ -28,13 +28,11 @@ const manage = [
   { label: "Messaging", href: "/settings/messaging", icon: MessageSquare },
   { label: "Integrations", href: "/settings/integrations", icon: Plug },
   { label: "Lead capture", href: "/settings/lead-capture", icon: Share2, prefix: true },
-  { label: "Reports", href: "/reports", icon: ChartNoAxesCombined },
   { label: "Audit log", href: "/audit", icon: ScrollText },
-  { label: "Security", href: "/settings/security", icon: ShieldCheck },
   { label: "Settings", href: "/settings", icon: Settings2 },
 ];
 
-const MANAGE_PATHS = ["/team", "/branches", "/reports", "/settings", "/audit"];
+const MANAGE_PATHS = ["/team", "/branches", "/settings", "/audit"];
 const MANAGE_OPEN_KEY = "zyva:manage-open";
 
 /** Breadcrumb trail from the URL, using the navigation labels. */
@@ -80,7 +78,6 @@ export function AppShell({ children, section = "Overview" }: { children: ReactNo
   const closeMenu = useRef(() => setMenu("")).current;
   const notificationsRef = useDismiss(menu === "notifications", closeMenu);
   const profileRef = useDismiss(menu === "profile", closeMenu);
-  useTiltEffects();
 
   useEffect(() => {
     const saved = localStorage.getItem("zyva_organisation") ?? "";
