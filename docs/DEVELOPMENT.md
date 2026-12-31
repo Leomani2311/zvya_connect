@@ -94,6 +94,7 @@ Access is checked by permission, not by role name. `apps/api/src/modules/core/pe
 - [x] PostgreSQL row-level security on every tenant-owned table; tenant isolation tests (database-level and API-level) in CI
 - [x] Invitations and invitation acceptance; built-in and custom role permissions with privilege limits
 - [x] Automated coverage beyond tenant isolation (auth, team permissions, jobs, integrations, platform, OpenAPI, and web origin)
+- [x] Template-first onboarding: business catalogue and templates, onboarding wizard with autosave, transactional provisioning, module-driven features, template administration ([ONBOARDING.md](ONBOARDING.md))
 - [ ] Verify real-provider delivery and callbacks with configured Meta, MSG91, SES, and Anthropic accounts
 
 ### Provider setup (Phase 4)
@@ -105,6 +106,26 @@ Access is checked by permission, not by role name. `apps/api/src/modules/core/pe
 - Messages are never faked: without credentials, a channel reports "not set up" and the attempt is logged as failed.
 
 Phone numbers are matched by a canonical key that defaults to India (+91): `+91 98765 43210`, `098765 43210`, and `9876543210` are the same contact. Leads take their status from their stage: moving to a terminal stage converts or loses the lead, and setting a status moves the lead to a matching stage.
+
+## Business templates in development
+
+- **Account first:** with `EMAIL_FROM` unset in development, sign-up skips email verification.
+  With it set, open the verification link from the email, or the API log, before signing in.
+  Signing in with no organisation opens `/onboarding`.
+- **Restart after API changes:** `pnpm dev` builds the API once and runs it. It doesn't reload on
+  changes, so restart `pnpm dev` after changing API code.
+- **The initial catalogue:** industries, sizes, modules and the clinic and default templates live
+  in `packages/database/catalog/initial-catalog.json`. The migration's INSERT statements are
+  generated from it by `node packages/database/scripts/catalog-sql.mjs`.
+  - Change that file only together with a new migration. Never edit an applied migration.
+  - After deployment, change the catalogue in the admin console (Business templates).
+- **Admin console:** needs an admin on `SUPER_ADMIN_EMAIL_DOMAIN` with two-step verification. See
+  `pnpm superadmin`.
+- **Tests:**
+  - `apps/api/test/onboarding.test.ts` covers the template engine, onboarding and provisioning,
+    and module gating.
+  - `apps/api/test/platform-templates.test.ts` covers template administration. Its cleanup lifts
+    the frozen-version trigger inside its own transaction, which the test database owner may do.
 
 ## Environment notes
 

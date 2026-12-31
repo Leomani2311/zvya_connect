@@ -62,6 +62,30 @@ Per organisation: `OrganisationProfile` (template, version, size, and a configur
 
 Per user: `OnboardingSession`, with one in progress per user.
 
+```mermaid
+erDiagram
+  Industry ||--o{ BusinessCategory : groups
+  BusinessTemplate ||--o{ BusinessCategory : "used by (else default)"
+  BusinessTemplate ||--o{ BusinessTemplateVersion : versions
+  BusinessTemplateVersion ||--o{ OrganisationProfile : "created from"
+  Organisation ||--o| OrganisationProfile : has
+  Organisation ||--o{ OrganisationModule : switches
+  PlatformModule ||--o{ OrganisationModule : catalogue
+  Organisation ||--o{ OrganisationWorkflow : presets
+  AutomationRule ||--o| OrganisationWorkflow : "runs (once approved)"
+  User ||--o{ OnboardingSession : "saves progress"
+  OnboardingSession ||--o| Organisation : creates
+```
+
+Integrity rules kept in the database:
+- At most one session in progress per user.
+- At most one published version per template, and at most one default template.
+- Published and retired versions are frozen by a trigger.
+- One organisation per completed session.
+- Workflow presets reference their automation rule by (organisation, id).
+
+Migration: `20261231073024_business_templates`. Rollback script:
+`packages/database/sql/rollback/20261231073024_business_templates.sql`.
 See [ONBOARDING.md](ONBOARDING.md).
 
 ## Indexing and retention

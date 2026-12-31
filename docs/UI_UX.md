@@ -12,6 +12,8 @@
 8. Team and branches
 9. Settings: organisation, integrations, plan, privacy/data
 
+Entries that belong to a module (Appointments, Campaigns, Reports, and under Manage: Automation, Messaging, Integrations) are hidden while the module is off. Manage → Modules lists every module and the template's workflow presets. The workspace switcher and profile menu offer "New organisation".
+
 Platform administration lives on a separate host/app and requires a platform operator identity; tenant admins never see its routes.
 
 ## MVP screen inventory
@@ -19,7 +21,10 @@ Platform administration lives on a separate host/app and requires a platform ope
 | Screen | Primary actions and states |
 |---|---|
 | Sign in / verify / reset | Validation, pending email, failure and success states |
-| Organisation onboarding | Business profile, first branch, timezone, invite team |
+| Sign up | Account only (name, email, password); organisation comes next |
+| Organisation onboarding (`/onboarding`) | Eight steps: industry, business type, size, template, modules, workflows & AI agents (optional), details, review. Mobile-first with a sticky action bar, autosave and resume, step progress, inline validation, dependency-aware module switches, explicit confirmation, activation screen |
+| Modules (`/settings/modules`) | Switch modules, request coming-soon modules, approve or set aside workflow presets; read-only without `settings.manage` |
+| Business templates (admin console) | Templates and versions (draft, check, preview, publish), business types, sizes, module availability |
 | Overview | Lead totals, stage distribution, due/overdue tasks, acquisition trend, empty state |
 | Leads | Search/filter, table or board, stage changes, assignment, import, create |
 | Lead detail | Contact and source, timeline, owner, stage, priority, add follow-up, convert/lost |

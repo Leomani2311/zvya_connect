@@ -14,7 +14,7 @@ profile, every feature they had stays on, and nobody is sent through onboarding 
 | 1 | Data model, catalogue, clinic and default templates, template engine, onboarding and provisioning API, module switching, workflow approval, tests | **Done** |
 | 2 | Wizard screens (mobile-first, autosave, resume), sign-up without an organisation, redirect to onboarding, "create another organisation", dashboard and navigation driven by enabled modules | **Done** |
 | 3 | Template administration in the admin console: industries, categories, sizes, modules, template versions (draft, preview, publish, retire) | **Done** |
-| 4 | Remaining documentation, deployment runbook updates | Next |
+| 4 | Remaining documentation, deployment runbook updates | **Done** |
 
 ## The flow
 
@@ -266,26 +266,101 @@ reported by `/auth/me`, and the organisation created by onboarding with its defa
 
 ## Deployment
 
-1. **Database first.** `prisma migrate deploy` runs as the owner role in the migrate task. The
-   migration loads the catalogue in the system context. With role separation on, it switches to
-   `zyva_system`, which the owner role is a member of.
-2. **Then the API and worker.** An older API ignores the new tables, so the order is safe. At
-   startup the API's security self-check now also covers the catalogue and onboarding tables.
-3. **No backfill.** Existing organisations have no profile and are unaffected.
+This feature ships as one release: migration, API, worker and web, from the `dev` branch
+(commits `23723f3`, `d3c263a` and `c20c19f`). It follows the general release order in
+[CONTAINER.md](CONTAINER.md#migrations) and [DEPLOY_WEB.md](DEPLOY_WEB.md#deploy).
+
+**Before the release**
+
+1. In CI, confirm that a fresh database replays every migration, the schema drift check passes,
+   and the API and web tests pass (`onboarding.test.ts` and `platform-templates.test.ts`
+   included).
+2. Take a database snapshot (RDS: manual snapshot). It's what a full rollback restores.
+3. Decide who gets template administration. Super admins have it. For anyone else, add
+   **Manage business templates** (`templates.manage`) to an admin role.
+
+**Release order**
+
+1. **Migrate.** Run the migrate task, which runs as the owner role, and wait for exit 0. The
+   migration only adds things. It creates the tables, indexes, policies and trigger, and loads
+   the initial catalogue. With role separation on, it loads the catalogue as `zyva_system`.
+   `roles.sql` makes the owner a member of that role.
+2. **Deploy the API and worker.** Wait for `/health/ready`. At startup, the security self-check
+   now also covers the catalogue and onboarding tables. In production it refuses to start if
+   any of them lacks row-level security.
+3. **Deploy the web app straight after the API.**
+
+**Why the web follows the API closely:** the new API creates no organisation at sign-up. The old
+web app treats a signed-in account with no organisation as an error ("Your account has no active
+organisation"). Anyone who signs up between the two deploys sees that error until the new web is
+live. After that, signing in takes them into onboarding, with nothing lost. In the other order,
+the new web app sends no organisation name, which the old API would refuse.
+
+**There's no backfill.** Organisations that already exist get no profile. They keep every
+feature they had, and nobody in them is sent through onboarding.
+
+**After the release, check by hand**
+
+- [ ] Sign up with a new address, verify it, and sign in. You land on `/onboarding`.
+- [ ] Complete the wizard for Healthcare → Clinic. You land on the activation screen, and then
+      on a dashboard showing "Finish setting up".
+- [ ] Reload partway through the wizard. It resumes at the same step.
+- [ ] In an existing organisation, Manage → Modules shows "Every module is on". Its navigation
+      is unchanged.
+- [ ] In the admin console, Business templates lists *General business* (default) and *Clinic*,
+      each with a published v1.
+- [ ] The platform audit log shows the admin changes, and the organisation audit log shows
+      `organisation.created_from_template`.
+
+**What to watch:** 4xx and 5xx rates on `/onboarding/complete`, and conflict (409) responses
+there. A conflict means no published template exists for a business type. To track abandonment,
+compare onboarding started with organisations created. There's no metric for this yet; run this
+query in the system context:
+
+```sql
+SELECT status, count(*) FROM "OnboardingSession"
+WHERE "createdAt" > now() - interval '7 days' GROUP BY status;
+```
 
 ## Rollback
 
-1. Deploy the previous API build. It doesn't read the new tables.
-2. As the owner role, run
-   `psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f packages/database/sql/rollback/20261231073024_business_templates.sql`.
+Choose the smallest step that fixes the problem.
+
+**Template content is wrong.** For example, a published version recommends the wrong thing.
+- Create a new draft in the admin console, fix it, and publish it.
+- Or switch the template off, so its business types use the default template.
+- Organisations already created keep what they were created with. Correct them one by one through
+  their Modules page or settings.
+
+**A screen is broken.** Redeploy the previous web build from S3 and CloudFront. The API stays.
+Sign-up would then need the previous API too (see the compatibility note above), so roll both
+back together.
+
+**The code is broken.** Deploy the previous API, worker and web builds. The previous API ignores
+the new tables, so the schema can stay. After this:
+- Organisations created through onboarding keep working. Without the new code they behave like
+  older organisations, with every feature on.
+- Accounts that signed up but never finished onboarding have no organisation. They get the "no
+  active organisation" message until the feature is redeployed, or until someone invites them to
+  an organisation.
+
+**The schema must go.** This is rarely needed. Do the step above first, then run this as the
+owner role:
+
+```sh
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f packages/database/sql/rollback/20261231073024_business_templates.sql
+```
 
 The rollback script:
+- runs in one transaction
 - drops the new tables, types and trigger
 - restores the previous security self-check
-- removes the migration record
+- removes the migration's record, so a later `migrate deploy` can apply it again
 
-Organisations, members, pipelines, roles and automation rules created through onboarding remain
-and keep working. Without their profile they behave like organisations created before templates.
-Take a snapshot first if the catalogue, profiles or onboarding sessions matter.
+These are deleted permanently: the catalogue, template versions and admin edits, organisation
+profiles and their configuration copies, module states, workflow presets, and onboarding
+progress. Organisations, members, pipelines, roles and automation rules created through onboarding
+are kept. Restore the snapshot instead if any of the deleted data matters.
 
-The rollback has been tested locally three ways: fresh migrate, then rollback, then migrate again.
+Tested locally: fresh migrate, then the rollback script, then migrate again. The catalogue loads
+again, and the security self-check reports no problems.

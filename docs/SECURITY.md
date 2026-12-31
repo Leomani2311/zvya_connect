@@ -17,6 +17,30 @@ still open. This is not a compliance certification or legal opinion. Related:
 - Tests cover SELECT, INSERT, UPDATE and DELETE against another tenant, table by table. They also
   cover raw SQL, interactive transactions, concurrent requests, API-key and public-form paths.
 
+### Onboarding and business templates
+- Onboarding sessions are visible only to their owner (row-level security on `app.user_id`).
+- A platform admin who has switched into an organisation cannot use the onboarding routes.
+- Creating an organisation:
+  - needs a verified account and an explicit confirmation;
+  - is rate limited (10 per minute per client);
+  - is capped per owner (`ONBOARDING_MAX_OWNED_ORGANISATIONS`, default 10);
+  - closes when sign-ups are closed (`registration.open`);
+  - happens in one transaction that a repeated or concurrent request cannot duplicate.
+- Switched-off modules are refused by the server, not only hidden. Only `settings.manage` can
+  switch modules or approve workflow presets.
+- Template workflows are created inactive and run only after approval. Their presets can't name
+  people or send messages.
+- AI agent presets always forbid these actions:
+  - clinical advice, diagnosis and prescribing
+  - sending without approval
+  - deleting records
+  - changing consent
+
+  An agent that drafts or suggests anything must require approval. AI agents aren't built yet,
+  so presets are stored as unavailable and cannot be switched on.
+- Catalogue and template changes need the platform permission `templates.manage`. Published
+  template versions are frozen in the database.
+
 ### Accounts and sessions
 - Passwords: Argon2id, 12–128 characters. Login takes the same time whether or not the email exists.
 - Sessions: 32-byte random tokens, stored as SHA-256 hashes. The cookie is `httpOnly`,
@@ -118,6 +142,10 @@ Audited events:
   streaming; an interrupted download is also recorded), deletes, consent grants and withdrawals.
 - **Integrations and messaging:** settings, automations, API keys and webhooks, messages and
   campaigns, AI insight requests.
+- **Onboarding and modules:** organisation created from a template; module switched on, off or
+  requested; workflow preset approved or set aside.
+- **Template administration (platform audit):** industries, business types, sizes, modules,
+  templates, and versions created, edited, published or deleted.
 
 Metadata holds field names and counts, never customer content.
 
