@@ -1,10 +1,11 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { api } from "@/lib/api";
 
-type AdminMe = { user: { fullName: string; email: string }; superAdmin: boolean };
+type AdminMe = { user: { fullName: string; email: string }; superAdmin: boolean; permissions: string[] };
 type Overview = {
   tenants: { total: number; active: number; suspended: number; newLast30Days: number };
   users: { total: number; suspended: number; locked: number; activeLast30Days: number };
@@ -39,7 +40,10 @@ export default function PlatformPage() {
   return <main style={{ minHeight: "100vh", padding: "32px clamp(18px, 5vw, 72px)", background: "var(--page, #f5f8fc)" }}>
     <header className="page-head" style={{ alignItems: "center" }}>
       <div><div className="eyebrow">Zyva Connect · Platform</div><h1>Superadmin overview</h1><p>{admin ? `Signed in as ${admin.user.fullName} (${admin.user.email})` : "Platform-wide organisations and system activity"}</p></div>
-      <button className="button secondary" onClick={() => void signOut()}>Sign out</button>
+      <div style={{ display: "flex", gap: 8 }}>
+        {admin?.permissions.includes("templates.manage") && <Link className="button secondary" href="/platform/templates">Business templates</Link>}
+        <button className="button secondary" onClick={() => void signOut()}>Sign out</button>
+      </div>
     </header>
 
     {busy && <div className="panel" role="status">Loading platform overview…</div>}

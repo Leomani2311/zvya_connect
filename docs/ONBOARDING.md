@@ -13,8 +13,8 @@ profile, every feature they had stays on, and nobody is sent through onboarding 
 |---|---|---|
 | 1 | Data model, catalogue, clinic and default templates, template engine, onboarding and provisioning API, module switching, workflow approval, tests | **Done** |
 | 2 | Wizard screens (mobile-first, autosave, resume), sign-up without an organisation, redirect to onboarding, "create another organisation", dashboard and navigation driven by enabled modules | **Done** |
-| 3 | Template administration in the admin console: industries, categories, sizes, modules, template versions (draft, preview, publish, retire) | Next |
-| 4 | Remaining documentation, deployment runbook updates | Planned |
+| 3 | Template administration in the admin console: industries, categories, sizes, modules, template versions (draft, preview, publish, retire) | **Done** |
+| 4 | Remaining documentation, deployment runbook updates | Next |
 
 ## The flow
 
@@ -199,6 +199,35 @@ can be retried. A repeated or concurrent request waits on the session row and th
 organisation the first request created, marked `alreadyCreated`. One session can never create two
 organisations. The tests cover concurrent requests and a failure after every write.
 
+## Template administration
+
+The admin console page is **Business templates** (`/platform/templates`). It's linked from the
+platform overview and needs the platform permission `templates.manage`. Super admins have it.
+Give it to other admins through an admin role. Every change is written to the platform audit
+log (`platform.template_*`, `platform.industry_*`, `platform.category_*`, `platform.size_updated`,
+`platform.module_updated`).
+
+| Tab | What admins can do |
+|---|---|
+| Templates | Create a template from a published one. Make one the default. Switch a template off, which sends its business types back to the default template. Open any version. |
+| Version editor | Edit a draft's definition (JSON). Problems are checked on save and listed. A live preview shows what onboarding would recommend for a team size. Publish or delete a draft. Published and retired versions are read-only. |
+| Business types | Add industries and business types. Rename them, hide or show them in onboarding, and choose each type's template. |
+| Sizes | Change labels, ranges, automation level and AI capacity. Ranges must start at 1 and follow on without gaps, and the largest has no upper limit. |
+| Modules | Mark a module available (once built), coming soon, or retired, and see how many organisations use it. Core modules stay available. A module other modules need can't be retired. |
+
+**Rules**
+
+- Only drafts can change. Publishing first checks the draft against the current module catalogue,
+  then retires the version it replaces, all in one transaction.
+- Publishing affects new organisations only. Organisations created from an older version keep
+  their link to that version and their own copy of the configuration. The test
+  `platform-templates.test.ts` checks this.
+- Some things are part of the code and change only through a migration: module dependencies,
+  core status, and the feature switches a module controls. A module that becomes available still
+  needs its screens and routes released.
+- The default template can't be switched off. Only an active template with a published version
+  can become the default, or be chosen for a business type.
+
 ## Tests
 
 `apps/api/test/onboarding.test.ts` has 24 tests covering:
@@ -223,6 +252,15 @@ organisations. The tests cover concurrent requests and a failure after every wri
 - legacy organisations
 
 `rls-hardening.test.ts` now also fills and checks the three new tenant tables.
+`platform-templates.test.ts` (6 tests) covers:
+- the `templates.manage` permission
+- the draft → check → preview → publish lifecycle and frozen versions
+- that publishing a new version reaches new organisations only
+- the default template rules
+- business size ranges
+- module rules
+- audit entries
+
 `tenant-isolation.test.ts` covers the new sign-up flow: no organisation after sign-up, onboarding
 reported by `/auth/me`, and the organisation created by onboarding with its defaults.
 

@@ -61,7 +61,8 @@ clinical records or hospital management system.
     once approved.
   - A mobile-first onboarding wizard (sign up, then set up), a Modules page, and navigation and
     dashboard that follow the enabled modules.
-  - Template administration is the next phase.
+  - Template administration in the admin console: business types, sizes, modules, and
+    template versions you can draft, preview and publish.
 - **Security:** see [docs/SECURITY.md](docs/SECURITY.md).
   - PostgreSQL row-level security on every tenant table, plus role separation for production.
   - Append-only audit and consent records.

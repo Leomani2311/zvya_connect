@@ -674,3 +674,23 @@ p.onb-hint { margin: 12px 0 0; }
 .quick-links { display: flex; flex-wrap: wrap; gap: 8px; margin: -4px 0 16px; }
 .quick-links a { display: inline-flex; align-items: center; gap: 7px; padding: 8px 12px; border-radius: 11px; background: var(--glass-strong); border: 1px solid var(--glass-border); box-shadow: var(--shadow-sm); color: var(--text); font-size: 12.5px; font-weight: 650; text-decoration: none; }
 .quick-links a:hover { color: var(--primary-strong); box-shadow: var(--shadow); }
+
+/* Admin console: business templates (app/platform/templates) */
+.admin-page { min-height: 100vh; padding: 32px clamp(16px, 5vw, 72px); max-width: 1400px; margin: 0 auto; }
+.admin-tabs { display: flex; gap: 4px; margin: 0 0 16px; overflow-x: auto; border-bottom: 1px solid var(--line); }
+.admin-tabs button { border: 0; background: none; font: inherit; font-size: 13px; font-weight: 650; color: var(--text-2); padding: 10px 14px; border-bottom: 2px solid transparent; cursor: pointer; white-space: nowrap; }
+.admin-tabs button.active { color: var(--primary-strong); border-bottom-color: var(--primary); }
+.admin-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
+.admin-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 0 14px; margin-top: 12px; }
+.admin-split { display: grid; grid-template-columns: 1fr; gap: 16px; align-items: start; }
+@media (min-width: 1100px) { .admin-split { grid-template-columns: minmax(0, 1.4fr) minmax(320px, 1fr); } .admin-preview { position: sticky; top: 16px; } }
+.admin-json { width: 100%; min-height: 560px; font: 12px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace; padding: 12px; border-radius: 12px; border: 1px solid var(--line); background: #fbfcfe; color: var(--text); resize: vertical; tab-size: 2; }
+.admin-json:focus { outline: none; box-shadow: var(--ring); border-color: rgb(14 165 233 / .55); }
+.admin-json[readonly] { background: rgb(32 43 69 / .03); }
+.admin-dl { display: grid; grid-template-columns: 110px 1fr; gap: 10px 12px; margin: 0; font-size: 13px; }
+.admin-dl dt { color: var(--text-3); font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; padding-top: 2px; }
+.admin-dl dd { margin: 0; line-height: 1.5; }
+.admin-inline { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.admin-inline .select-control { max-width: 240px; }
+.select-control.narrow { width: 92px; }
+.muted { color: var(--text-3); }

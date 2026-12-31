@@ -15,6 +15,7 @@ export const PLATFORM_PERMISSIONS = {
   "users.manage": { label: "Manage users", description: "Suspend, delete, restore, sign out and send password resets" },
   "plans.manage": { label: "Manage plans", description: "Plan prices and usage limits" },
   "settings.manage": { label: "Manage platform settings", description: "Default feature switches and sign-up" },
+  "templates.manage": { label: "Manage business templates", description: "Industries, business types and sizes, the module catalogue, and template versions (draft, preview, publish)" },
   "audit.view": { label: "View platform audit", description: "Platform audit log and sign-in history" },
   "system.view": { label: "View system health", description: "Database, security checks and background jobs" },
 } as const;

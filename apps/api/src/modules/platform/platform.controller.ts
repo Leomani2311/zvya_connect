@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Module, Param, Patch, Post, Query, Req, Res, UseGuards } from "@nestjs/common";
+import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Module, Param, ParseIntPipe, Patch, Post, Put, Query, Req, Res, UseGuards } from "@nestjs/common";
 import { Throttle } from "@nestjs/throttler";
 import type { Request, Response } from "express";
 import { AuthModule } from "../auth/auth.module.js";
@@ -11,6 +11,7 @@ import { PlatformAdminsService } from "./platform-admins.service.js";
 import { recordPlatformAudit } from "./platform-audit.js";
 import { assertAdminNetwork, PlatformGuard, type PlatformRequest } from "./platform.guard.js";
 import { PlatformService, type Admin } from "./platform.service.js";
+import { PlatformTemplatesService } from "./platform-templates.service.js";
 
 const secure = () => process.env.NODE_ENV === "production";
 /** Browser-session cookie (no maxAge): closing the browser ends it; the server also expires it. */
@@ -81,7 +82,7 @@ export class PlatformAuthController {
 @UseGuards(PlatformGuard)
 @Throttle({ default: { limit: 120, ttl: 60_000 } })
 export class PlatformController {
-  constructor(private readonly platform: PlatformService, private readonly admins: PlatformAdminsService) {}
+  constructor(private readonly platform: PlatformService, private readonly admins: PlatformAdminsService, private readonly templates: PlatformTemplatesService) {}
 
   @Get("dashboard") dashboard() { return this.platform.dashboard(); }
   @Get("health") @RequirePlatform("system.view") health() { return this.platform.health(); }
@@ -123,6 +124,21 @@ export class PlatformController {
   @Post("plans") @RequirePlatform("plans.manage") createPlan(@Req() r: PlatformRequest, @Body() body: unknown) { return this.platform.createPlan(admin(r), body); }
   @Patch("plans/:id") @RequirePlatform("plans.manage") updatePlan(@Req() r: PlatformRequest, @Param("id") id: string, @Body() body: unknown) { return this.platform.updatePlan(admin(r), id, body); }
 
+  // Business templates: directory, sizes, modules, templates and versions
+  @Get("catalog") @RequirePlatform("templates.manage") catalog() { return this.templates.overview(); }
+  @Put("catalog/industries/:key") @RequirePlatform("templates.manage") saveIndustry(@Req() r: PlatformRequest, @Param("key") key: string, @Body() body: unknown) { return this.templates.saveIndustry(admin(r), key, body); }
+  @Put("catalog/categories/:key") @RequirePlatform("templates.manage") saveCategory(@Req() r: PlatformRequest, @Param("key") key: string, @Body() body: unknown) { return this.templates.saveCategory(admin(r), key, body); }
+  @Patch("catalog/sizes/:size") @RequirePlatform("templates.manage") updateSize(@Req() r: PlatformRequest, @Param("size") size: string, @Body() body: unknown) { return this.templates.updateSize(admin(r), size, body); }
+  @Patch("catalog/modules/:key") @RequirePlatform("templates.manage") updateModule(@Req() r: PlatformRequest, @Param("key") key: string, @Body() body: unknown) { return this.templates.updateModule(admin(r), key, body); }
+  @Post("templates") @RequirePlatform("templates.manage") createTemplate(@Req() r: PlatformRequest, @Body() body: unknown) { return this.templates.createTemplate(admin(r), body); }
+  @Patch("templates/:key") @RequirePlatform("templates.manage") updateTemplate(@Req() r: PlatformRequest, @Param("key") key: string, @Body() body: unknown) { return this.templates.updateTemplate(admin(r), key, body); }
+  @Post("templates/:key/versions") @RequirePlatform("templates.manage") createVersion(@Req() r: PlatformRequest, @Param("key") key: string, @Body() body: unknown) { return this.templates.createVersion(admin(r), key, body); }
+  @Get("templates/:key/versions/:version") @RequirePlatform("templates.manage") version(@Param("key") key: string, @Param("version", ParseIntPipe) version: number) { return this.templates.version(key, version); }
+  @Put("templates/:key/versions/:version") @RequirePlatform("templates.manage") updateVersion(@Req() r: PlatformRequest, @Param("key") key: string, @Param("version", ParseIntPipe) version: number, @Body() body: unknown) { return this.templates.updateVersion(admin(r), key, version, body); }
+  @Delete("templates/:key/versions/:version") @HttpCode(HttpStatus.NO_CONTENT) @RequirePlatform("templates.manage") async deleteVersion(@Req() r: PlatformRequest, @Param("key") key: string, @Param("version", ParseIntPipe) version: number) { await this.templates.deleteVersion(admin(r), key, version); }
+  @Post("templates/:key/versions/:version/preview") @HttpCode(HttpStatus.OK) @RequirePlatform("templates.manage") preview(@Param("key") key: string, @Param("version", ParseIntPipe) version: number, @Body() body: unknown) { return this.templates.preview(key, version, body); }
+  @Post("templates/:key/versions/:version/publish") @HttpCode(HttpStatus.OK) @RequirePlatform("templates.manage") publish(@Req() r: PlatformRequest, @Param("key") key: string, @Param("version", ParseIntPipe) version: number) { return this.templates.publish(admin(r), key, version); }
+
   // Audit
   @Get("audit") @RequirePlatform("audit.view") audit(@Query() query: Record<string, string>) { return this.platform.auditLog(query); }
   @Get("logins") @RequirePlatform("audit.view") logins(@Query() query: Record<string, string>) { return this.platform.logins(query); }
@@ -131,6 +147,6 @@ export class PlatformController {
 @Module({
   imports: [AuthModule],
   controllers: [PlatformAuthController, PlatformController],
-  providers: [PlatformService, PlatformAdminsService, PlatformGuard],
+  providers: [PlatformService, PlatformAdminsService, PlatformTemplatesService, PlatformGuard],
 })
 export class PlatformModule {}
