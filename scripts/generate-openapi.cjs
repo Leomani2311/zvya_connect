@@ -7,7 +7,7 @@ const out = process.argv[2] ?? path.join(__dirname, "..", "docs", "openapi.yaml"
 // [method, path, auth, permission or scope, summary, request body fields (optional)]
 // auth: public | session | tenant (session + active membership) | apikey | meta | admin (admin console session)
 const R = [
-  ["post", "/auth/register", "public", "", "Create an account and its first organisation (5/min per IP)", "fullName, email, password (12-128), organisationName"],
+  ["post", "/auth/register", "public", "", "Create an account only; the organisation comes from onboarding (5/min per IP)", "fullName, email, password (12-128); organisationName is accepted and ignored"],
   ["post", "/auth/verify-email", "public", "", "Confirm the email address with the emailed token", "token"],
   ["post", "/auth/resend-verification", "public", "", "Send a new verification email (always 202; no account enumeration)", "email"],
   ["post", "/auth/forgot-password", "public", "", "Email a 1-hour password reset link (always 202)", "email"],
@@ -22,7 +22,7 @@ const R = [
   ["post", "/auth/sessions/revoke-others", "session", "", "Sign out every other session"],
   ["delete", "/auth/sessions/{id}", "session", "", "Sign out one other session of the user"],
   ["post", "/auth/logout", "public", "", "End the current session and clear the cookie"],
-  ["get", "/auth/me", "session", "", "Current user, MFA status and organisations"],
+  ["get", "/auth/me", "session", "", "Current user, MFA status, organisations, and onboarding in progress (to resume)"],
   ["post", "/invitations/lookup", "public", "", "Describe an invitation from its token (organisation, email, whether a password must be set)", "token"],
   ["post", "/invitations/accept", "public", "", "Accept an invitation. Accounts whose email was never verified must set a new password (pre-hijack protection)", "token, fullName?, password?"],
 

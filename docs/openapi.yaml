@@ -32,10 +32,10 @@ components:
 paths:
   /auth/register:
     post:
-      summary: "Create an account and its first organisation (5/min per IP)"
+      summary: "Create an account only; the organisation comes from onboarding (5/min per IP)"
       tags: ["auth"]
       security: []
-      description: "Body (JSON): fullName, email, password (12-128), organisationName."
+      description: "Body (JSON): fullName, email, password (12-128); organisationName is accepted and ignored."
       requestBody:
         required: true
         content:
@@ -221,7 +221,7 @@ paths:
         "4XX": { $ref: "#/components/responses/Error" }
   /auth/me:
     get:
-      summary: "Current user, MFA status and organisations"
+      summary: "Current user, MFA status, organisations, and onboarding in progress (to resume)"
       tags: ["auth"]
       security: 
         - session: []

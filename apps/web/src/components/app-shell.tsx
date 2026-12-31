@@ -2,31 +2,35 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Bell, Building2, CalendarClock, ChartNoAxesCombined, Kanban, ListPlus, CheckSquare, ChevronDown, ChevronRight, ContactRound, HeartPulse, LayoutDashboard, LogOut, Menu, ScrollText, Search, Settings2, Share2, ShieldCheck, UsersRound, X, Zap, Megaphone, MessageSquare, Plug, Target } from "lucide-react";
+import { Bell, Blocks, Building2, Plus, CalendarClock, ChartNoAxesCombined, Kanban, ListPlus, CheckSquare, ChevronDown, ChevronRight, ContactRound, HeartPulse, LayoutDashboard, LogOut, Menu, ScrollText, Search, Settings2, Share2, ShieldCheck, UsersRound, X, Zap, Megaphone, MessageSquare, Plug, Target } from "lucide-react";
 import { FormEvent, ReactNode, useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
+import { moduleOn, selectOrganisation, useWorkspace } from "@/lib/workspace";
 
-type Me = { user: { id: string; fullName: string; email?: string }; organisations: Array<{ role: string; organisation: { id: string; name: string } }> };
+type Me = { user: { id: string; fullName: string; email?: string }; organisations: Array<{ role: string; organisation: { id: string; name: string } }>; platformAccess?: unknown };
+/** Navigation entries that belong to a module (business templates); hidden while the module is off. */
+type NavItem = { label: string; href: string; icon: typeof Bell; module?: string; prefix?: boolean };
 type Counts = { openTasks: number; overdueTasks: number };
 
-const nav = [
+const nav: NavItem[] = [
   { label: "Overview", href: "/dashboard", icon: LayoutDashboard },
   { label: "Leads", href: "/leads", icon: Target },
   { label: "Customers", href: "/customers", icon: ContactRound },
-  { label: "Appointments", href: "/appointments", icon: CalendarClock },
-  { label: "Campaigns", href: "/campaigns", icon: Megaphone },
+  { label: "Appointments", href: "/appointments", icon: CalendarClock, module: "appointments" },
+  { label: "Campaigns", href: "/campaigns", icon: Megaphone, module: "marketing" },
   { label: "Follow-ups", href: "/tasks", icon: CheckSquare },
-  { label: "Reports", href: "/reports", icon: ChartNoAxesCombined },
+  { label: "Reports", href: "/reports", icon: ChartNoAxesCombined, module: "reports" },
 ];
 
-const manage = [
+const manage: NavItem[] = [
   { label: "Team", href: "/team", icon: UsersRound },
   { label: "Branches", href: "/branches", icon: Building2 },
   { label: "Pipelines", href: "/settings/pipelines", icon: Kanban },
   { label: "Fields & sources", href: "/settings/fields", icon: ListPlus },
-  { label: "Automation", href: "/settings/automation", icon: Zap },
-  { label: "Messaging", href: "/settings/messaging", icon: MessageSquare },
-  { label: "Integrations", href: "/settings/integrations", icon: Plug },
+  { label: "Modules", href: "/settings/modules", icon: Blocks },
+  { label: "Automation", href: "/settings/automation", icon: Zap, module: "workflows" },
+  { label: "Messaging", href: "/settings/messaging", icon: MessageSquare, module: "communication" },
+  { label: "Integrations", href: "/settings/integrations", icon: Plug, module: "integrations" },
   { label: "Lead capture", href: "/settings/lead-capture", icon: Share2, prefix: true },
   { label: "Audit log", href: "/audit", icon: ScrollText },
   { label: "Settings", href: "/settings", icon: Settings2 },
@@ -83,16 +87,21 @@ export function AppShell({ children, section = "Overview" }: { children: ReactNo
     const saved = localStorage.getItem("zyva_organisation") ?? "";
     setOrgId(saved);
     api<Me>("/auth/me").then((value) => {
+      // A signed-in person with no organisation yet sets one up first (and resumes where they left off).
+      if (!value.organisations.length && !value.platformAccess) { router.replace("/onboarding"); return; }
       setMe(value);
-      if (!saved && value.organisations[0]) {
-        setOrgId(value.organisations[0].organisation.id);
-        localStorage.setItem("zyva_organisation", value.organisations[0].organisation.id);
-        window.dispatchEvent(new CustomEvent("zyva:organisation", { detail: value.organisations[0].organisation.id }));
+      const first = value.organisations[0]?.organisation.id;
+      if (first && !value.organisations.some((item) => item.organisation.id === saved)) {
+        setOrgId(first);
+        selectOrganisation(first);
       }
     }).catch(() => router.replace("/login"));
   }, [router]);
   const membership = me?.organisations.find((item) => item.organisation.id === orgId) ?? me?.organisations[0];
   const currentOrganisation = membership?.organisation;
+  const workspace = useWorkspace(currentOrganisation?.id);
+  const visible = (item: NavItem) => !item.module || moduleOn(workspace, item.module);
+  const canCreateOrganisation = Boolean(me && !me.platformAccess);
   const initials = (me?.user.fullName ?? "Z").split(" ").map((part) => part[0]).slice(0, 2).join("").toUpperCase();
 
   useEffect(() => {
@@ -108,9 +117,9 @@ export function AppShell({ children, section = "Overview" }: { children: ReactNo
   }, [currentOrganisation?.id, pathname]);
 
   function switchOrganisation(id: string) {
+    if (id === "__new") { router.push("/onboarding"); return; }
     setOrgId(id);
-    localStorage.setItem("zyva_organisation", id);
-    window.dispatchEvent(new CustomEvent("zyva:organisation", { detail: id }));
+    selectOrganisation(id);
   }
 
   function runSearch(event: FormEvent<HTMLFormElement>) {
@@ -141,19 +150,20 @@ export function AppShell({ children, section = "Overview" }: { children: ReactNo
         <span className="workspace-badge">{(currentOrganisation?.name ?? "W").charAt(0).toUpperCase()}</span>
         <div className="workspace-text">
           <span className="workspace-label">Workspace</span>
-          {me && me.organisations.length > 1
+          {me && (me.organisations.length > 1 || canCreateOrganisation)
             ? <select className="workspace-select" aria-label="Active organisation" value={currentOrganisation?.id ?? ""} onChange={(event) => switchOrganisation(event.target.value)}>
                 {me.organisations.map((item) => <option key={item.organisation.id} value={item.organisation.id}>{item.organisation.name}</option>)}
+                {canCreateOrganisation && <option value="__new">+ New organisation…</option>}
               </select>
             : <span className="workspace-name">{currentOrganisation?.name ?? "Your organisation"}</span>}
         </div>
       </div>
 
-      <nav className="nav-list">{nav.map(({ label, href, icon: Icon }) => <Link key={href} title={label} aria-current={pathname === href ? "page" : undefined} className={`nav-item ${pathname === href ? "active" : ""}`} href={href}><Icon size={17} strokeWidth={1.9} /><span className="nav-label">{label}</span></Link>)}</nav>
+      <nav className="nav-list">{nav.filter(visible).map(({ label, href, icon: Icon }) => <Link key={href} title={label} aria-current={pathname === href ? "page" : undefined} className={`nav-item ${pathname === href ? "active" : ""}`} href={href}><Icon size={17} strokeWidth={1.9} /><span className="nav-label">{label}</span></Link>)}</nav>
 
       <button className="manage-trigger" title="Manage" aria-expanded={manageOpen} onClick={toggleManage}><Settings2 size={15} /><span className="nav-label">Manage</span><ChevronDown size={13} className={manageOpen ? "manage-chevron open" : "manage-chevron"} /></button>
       {manageOpen && <div className="nav-list manage-list">
-        {manage.map(({ label, href, icon: Icon, prefix }) => {
+        {manage.filter(visible).map(({ label, href, icon: Icon, prefix }) => {
           const active = prefix ? pathname.startsWith(href) : pathname === href;
           return <Link key={href} title={label} aria-current={active ? "page" : undefined} className={`nav-item manage-item ${active ? "active" : ""}`} href={href}><Icon size={16} strokeWidth={1.9} /><span className="nav-label">{label}</span></Link>;
         })}
@@ -203,6 +213,7 @@ export function AppShell({ children, section = "Overview" }: { children: ReactNo
               <div className="dropdown-profile"><strong>{me?.user.fullName}</strong>{me?.user.email && <small>{me.user.email}</small>}</div>
               <Link role="menuitem" className="dropdown-item" href="/settings/security"><ShieldCheck size={15} /><span>Security</span></Link>
               <Link role="menuitem" className="dropdown-item" href="/settings"><Settings2 size={15} /><span>Settings</span></Link>
+              {canCreateOrganisation && <Link role="menuitem" className="dropdown-item" href="/onboarding"><Plus size={15} /><span>New organisation</span></Link>}
               <button role="menuitem" className="dropdown-item danger" onClick={() => void signOut()}><LogOut size={15} /><span>Sign out</span></button>
             </div>}
           </div>

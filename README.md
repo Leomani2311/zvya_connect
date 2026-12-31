@@ -59,7 +59,9 @@ clinical records or hospital management system.
   - An onboarding API with autosave and transactional, idempotent organisation creation.
   - Modules that switch features on and off on the server, and workflow presets that start only
     once approved.
-  - The wizard screens and template administration are the next phases.
+  - A mobile-first onboarding wizard (sign up, then set up), a Modules page, and navigation and
+    dashboard that follow the enabled modules.
+  - Template administration is the next phase.
 - **Security:** see [docs/SECURITY.md](docs/SECURITY.md).
   - PostgreSQL row-level security on every tenant table, plus role separation for production.
   - Append-only audit and consent records.

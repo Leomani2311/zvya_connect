@@ -12,12 +12,40 @@ profile, every feature they had stays on, and nobody is sent through onboarding 
 | Phase | What | State |
 |---|---|---|
 | 1 | Data model, catalogue, clinic and default templates, template engine, onboarding and provisioning API, module switching, workflow approval, tests | **Done** |
-| 2 | Wizard screens (mobile-first, autosave, resume), sign-up without an organisation, redirect to onboarding, "create another organisation", dashboard and navigation driven by enabled modules | Next |
-| 3 | Template administration in the admin console: industries, categories, sizes, modules, template versions (draft, preview, publish, retire) | Planned |
+| 2 | Wizard screens (mobile-first, autosave, resume), sign-up without an organisation, redirect to onboarding, "create another organisation", dashboard and navigation driven by enabled modules | **Done** |
+| 3 | Template administration in the admin console: industries, categories, sizes, modules, template versions (draft, preview, publish, retire) | Next |
 | 4 | Remaining documentation, deployment runbook updates | Planned |
 
-Until phase 2 ships, `POST /auth/register` still creates an organisation directly, so new users
-are never left without a workspace. Phase 2 removes that once the wizard is live.
+## The flow
+
+1. **Sign up** (`/register`) creates the account only. It needs a name, an email and a password.
+   An `organisationName` sent by an older client is accepted and ignored.
+2. **Verify the email, then sign in.** If the person belongs to no organisation, sign-in goes to
+   `/onboarding`. The app shell does the same for any signed-in page.
+3. **Onboarding** (`/onboarding`) has eight steps: industry → business type → size → template →
+   modules → workflows and AI agents (optional, can be skipped) → details → review.
+   - Each answer is saved about half a second after it changes, against the signed-in user.
+     `/auth/me` and the sign-in response report the onboarding in progress, so leaving and coming
+     back resumes at the same step.
+   - Picking a module also switches on the modules it needs. Switching one off also switches off
+     the modules that depend on it. The page says which modules followed.
+   - Modules that aren't built yet can be chosen and are recorded as requested.
+4. **Confirm.** The organisation is created only after the person ticks the confirmation on the
+   review step.
+5. **Activation screen.** Shows what was set up, the workflows waiting for approval, and links to
+   invite the team and add the first enquiry.
+
+**Additional organisations.** These can be started from the workspace switcher ("New
+organisation…"), the profile menu, or Organisation settings. All of them open the same wizard.
+Switching organisations doesn't need another sign-in.
+
+**Modules in the app.**
+- The navigation and dashboard shortcuts hide Appointments, Campaigns, Reports, Automation,
+  Messaging and Integrations while their module is off. The server refuses those routes too.
+- Manage → Modules (`/settings/modules`) is where people with `settings.manage` switch modules,
+  request modules that aren't built yet, and approve or set aside workflow presets. Everyone else
+  sees the same page, read-only.
+- Organisations created before templates see every module as on, with a note.
 
 ## How the existing system was reused
 
@@ -195,6 +223,8 @@ organisations. The tests cover concurrent requests and a failure after every wri
 - legacy organisations
 
 `rls-hardening.test.ts` now also fills and checks the three new tenant tables.
+`tenant-isolation.test.ts` covers the new sign-up flow: no organisation after sign-up, onboarding
+reported by `/auth/me`, and the organisation created by onboarding with its defaults.
 
 ## Deployment
 

@@ -1,14 +1,13 @@
 import { BadRequestException, ConflictException, ForbiddenException, HttpException, HttpStatus, Injectable, NotFoundException, UnauthorizedException } from "@nestjs/common";
 import { randomUUID } from "node:crypto";
 import { hashPassword, verifyPassword } from "../core/password.js";
-import { runAsSystem, setDbContext } from "@zyva/database";
+import { runAsSystem, runWithDbContext, setDbContext } from "@zyva/database";
 import { isPlatformAdminCandidate, sessionHours } from "../platform/platform-access.js";
 import { recordLoginEvent, recordPlatformAudit } from "../platform/platform-audit.js";
 import { z } from "zod";
 import QRCode from "qrcode";
 import { AuditService } from "../core/audit.service.js";
 import { DatabaseService } from "../core/database.service.js";
-import { createOrganisationDefaults } from "../core/defaults.js";
 import { hashToken, newToken } from "../core/tokens.js";
 import { decryptSecret, encryptSecret } from "../core/crypto.js";
 import { newRecoveryCodes, newTotpSecret, otpauthUrl, verifyTotp } from "../core/totp.js";
@@ -20,7 +19,11 @@ const Register = z.object({
   fullName: z.string().trim().min(1).max(180),
   email: z.email().transform((value) => value.trim().toLowerCase()),
   password: z.string().min(12).max(128),
-  organisationName: z.string().trim().min(2).max(180),
+  /**
+   * Ignored: accepted so older clients keep working. Organisations are created through onboarding
+   * (a business template is required), never at sign-up.
+   */
+  organisationName: z.string().trim().max(180).optional(),
 });
 const Login = z.object({ email: z.email(), password: z.string().min(1).max(128) });
 
@@ -62,7 +65,8 @@ export class AuthService {
     if (!developmentBypass) this.email.assertConfigured();
     const passwordHash = await hashPassword(data.password);
     const { token: rawToken, tokenHash } = newToken();
-    // System context: the organisation does not exist yet, so no tenant context can cover these writes.
+    // System context: the account is created before anyone is signed in. The organisation comes
+    // later, from onboarding (OnboardingService.complete), once a business template is chosen.
     const user = await runAsSystem(() => this.db.client.$transaction(async (tx) => {
       const createdUser = await tx.user.create({ data: {
         email: data.email, emailNormalized: data.email, fullName: data.fullName, passwordHash,
@@ -72,10 +76,6 @@ export class AuthService {
         await tx.verificationToken.create({ data: { userId: createdUser.id, tokenHash, expiresAt: new Date(Date.now() + 1000 * 60 * 60 * 24) } });
         await enqueue(tx, [{ type: "email.account", organisationId: null, payload: { kind: "verify", userId: createdUser.id, tokenEnc: sealToken(rawToken) } }]);
       }
-      const organisation = await tx.organisation.create({ data: { name: data.organisationName } });
-      await tx.membership.create({ data: { organisationId: organisation.id, userId: createdUser.id, role: "OWNER", status: "ACTIVE" } });
-      await tx.branch.create({ data: { organisationId: organisation.id, name: "Main branch" } });
-      await createOrganisationDefaults(tx, organisation.id);
       return createdUser;
     }));
     return { userId: user.id, verificationRequired: !developmentBypass, ...(developmentBypass ? { developmentEmailBypass: true } : { verificationSent: true }) };
@@ -252,7 +252,7 @@ export class AuthService {
       select: { role: true, organisation: { select: { id: true, name: true } } },
     });
     await this.audit.recordForUser(user.id, { action: "auth.login", objectType: "User", metadata: { method } });
-    return { token, user: { id: user.id, fullName: user.fullName, email: user.email }, organisations };
+    return { token, user: { id: user.id, fullName: user.fullName, email: user.email }, organisations, onboarding: await this.onboardingInProgress(user.id) };
   }
 
   /** Step 1 of turning MFA on: store a new (inactive) secret and return it for the authenticator app. */
@@ -368,7 +368,16 @@ export class AuthService {
       return { user: me, organisations: [{ role: "ADMIN", organisation }], platformAccess: { grantId: accessGrant.id, organisationId: organisation.id, expiresAt: accessGrant.expiresAt, reason: accessGrant.reason } };
     }
     const organisations = await this.db.client.membership.findMany({ where: { userId, status: "ACTIVE", organisation: { status: "ACTIVE" } }, select: { role: true, organisation: { select: { id: true, name: true } } } });
-    return { user: me, organisations };
+    return { user: me, organisations, onboarding: await this.onboardingInProgress(userId) };
+  }
+
+  /**
+   * Onboarding the user has started and not finished, so the web app can resume it. Read in the
+   * user's own context: row-level security limits sessions to their owner.
+   */
+  private async onboardingInProgress(userId: string) {
+    const session = await runWithDbContext({ userId }, () => this.db.client.onboardingSession.findFirst({ where: { userId, status: "IN_PROGRESS" }, select: { id: true, step: true, updatedAt: true } }));
+    return session;
   }
 
   /**

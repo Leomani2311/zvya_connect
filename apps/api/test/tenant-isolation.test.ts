@@ -202,20 +202,32 @@ describe("API keys and public lead capture", () => {
 });
 
 describe("sign-up and sign-in", () => {
-  test("a new organisation gets its defaults, and sign-in lists only the user's own organisations", async () => {
+  test("sign-up creates only the account; onboarding creates the organisation with its defaults; sign-in lists only the user's own organisations", async () => {
     const email = `rls-test+${randomUUID()}@example.test`;
     const password = "Correct-Horse-Battery-9";
+    // organisationName is still accepted from older clients, and ignored.
     const registered = await call(null, "POST", "/auth/register", { fullName: "New Owner", email, password, organisationName: "Delta Clinic (test)" });
     const { userId } = expectCreated(registered, "register");
     trackUser(userId);
     const login = await fetch(`${baseUrl}/auth/login`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email, password }) });
-    const signedIn = await login.json() as { organisations: Array<{ organisation: { id: string } }> };
+    const signedIn = await login.json() as { organisations: Array<{ organisation: { id: string } }>; onboarding: unknown };
     assert.ok(login.ok, JSON.stringify(signedIn));
-    assert.equal(signedIn.organisations.length, 1);
-    const newOrg = signedIn.organisations[0]!.organisation.id;
-    trackOrganisation(newOrg);
+    assert.deepEqual(signedIn.organisations, [], "no organisation before onboarding");
+    assert.equal(signedIn.onboarding, null);
     const cookie = /zyva_session=[^;]+/.exec(login.headers.get("set-cookie") ?? "")?.[0];
     assert.ok(cookie, "no session cookie");
+    const person = { label: "Delta", organisationId: "", userId, branchId: "", cookie };
+    const saved = await call(person, "PUT", "/onboarding/session", { step: "review", data: {
+      industryKey: "healthcare", categoryKey: "healthcare_clinic", sizing: { employeeCount: 4, locationCount: 1 },
+      modules: ["communication", "reports"], workflows: [], aiAgents: [],
+      details: { name: "Delta Clinic (test)", country: "IN", timezone: "Asia/Kolkata" },
+    } });
+    assert.equal(saved.status, 200, saved.text);
+    assert.equal((await call(person, "GET", "/auth/me")).body.onboarding.id, saved.body.session.id, "the onboarding in progress is reported for resuming");
+    const done = await call(person, "POST", "/onboarding/complete", { sessionId: saved.body.session.id, confirmed: true });
+    assert.equal(done.status, 200, done.text);
+    const newOrg = done.body.organisation.id as string;
+    trackOrganisation(newOrg);
     const owner: Tenant = { label: "Delta", organisationId: newOrg, userId, branchId: "", cookie };
     const stages = await call(owner, "GET", org(owner, "/stages"));
     assert.equal(stages.status, 200);

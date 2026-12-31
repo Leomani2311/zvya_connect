@@ -23,14 +23,16 @@ export default function LoginPage() {
   const [code, setCode] = useState("");
   useEffect(() => {
     const query = new URLSearchParams(window.location.search);
-    if (query.get("created") === "1") setNotice(query.get("verified") === "1" ? "Workspace created. Email verification is bypassed for local development." : "Workspace created. Check your inbox to verify your email before signing in.");
+    if (query.get("created") === "1") setNotice(query.get("verified") === "1" ? "Account created. Email verification is bypassed for local development. Sign in to set up your workspace." : "Account created. Check your inbox to verify your email, then sign in to set up your workspace.");
   }, []);
 
   function finish(result: LoginResponse) {
-    const organisationId = result.organisations[0]?.organisation.id;
-    if (!organisationId) throw new Error("Your account has no active organisation. Contact your organisation owner.");
-    localStorage.setItem("zyva_organisation", organisationId);
     localStorage.setItem("zyva_user_name", result.user.fullName);
+    const organisationId = result.organisations[0]?.organisation.id;
+    // No organisation yet (new account, or every membership ended): set one up, or resume setup.
+    if (!organisationId) { localStorage.removeItem("zyva_organisation"); router.push("/onboarding"); return; }
+    const saved = localStorage.getItem("zyva_organisation");
+    if (!result.organisations.some((item) => item.organisation.id === saved)) localStorage.setItem("zyva_organisation", organisationId);
     router.push("/dashboard");
   }
 

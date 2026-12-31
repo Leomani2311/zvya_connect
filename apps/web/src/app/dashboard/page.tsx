@@ -2,10 +2,19 @@
 
 import Link from "next/link";
 import { useEffect, useState, type ReactNode } from "react";
-import { ArrowRight, CalendarClock, ContactRound, MessageCircleMore, Plus, UsersRound } from "lucide-react";
+import { ArrowRight, Blocks, CalendarClock, ChartNoAxesCombined, ContactRound, Megaphone, MessageCircleMore, Plus, Target, UsersRound, Zap } from "lucide-react";
 import { AppShell } from "@/components/app-shell";
 import { api } from "@/lib/api";
 import { useOrganisationId } from "@/lib/use-organisation";
+import { moduleOn, useWorkspace } from "@/lib/workspace";
+
+/** Shortcuts on the dashboard; each shows only while its module is on. */
+const SHORTCUTS = [
+  { label: "Add an enquiry", href: "/leads", icon: Target },
+  { label: "Book an appointment", href: "/appointments", icon: CalendarClock, module: "appointments" },
+  { label: "Start a campaign", href: "/campaigns", icon: Megaphone, module: "marketing" },
+  { label: "See reports", href: "/reports", icon: ChartNoAxesCombined, module: "reports" },
+];
 
 type Customer = { id: string; fullName: string; phone: string | null; source: string | null; status: string; createdAt: string };
 type Page<T> = { data: T[]; nextCursor: string | null };
@@ -19,6 +28,10 @@ export default function DashboardPage() {
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
+  const workspace = useWorkspace(orgId);
+  const templated = Boolean(workspace?.templated);
+  const waiting = workspace?.workflows.filter((w) => w.kind === "AUTOMATION" && w.status === "PENDING_APPROVAL").length ?? 0;
+  const modulesOn = workspace?.modules.filter((m) => m.status === "ENABLED").length ?? 0;
 
   useEffect(() => {
     if (!orgId) return;
@@ -33,11 +46,19 @@ export default function DashboardPage() {
 
   return <AppShell><div className="page-head"><div><div className="eyebrow">Workspace snapshot</div><h1>Good to have you here</h1><p className="subhead">A clear view of your customer relationships and the next steps for your team.</p></div><Link className="button" href="/customers"><Plus size={15} /> Add customer</Link></div>
     {error && <div className="error-box" role="alert">{error}</div>}
+    {templated && waiting > 0 && <div className="panel setup-strip">
+      <span className="onb-option-icon"><Zap size={16} /></span>
+      <span className="onb-option-text"><strong>Finish setting up</strong><small>{waiting} workflow{waiting === 1 ? " from your template is" : "s from your template are"} waiting for approval. They stay off until you approve them.</small></span>
+      <Link className="button secondary" href="/settings/modules">Review</Link>
+    </div>}
+    <nav className="quick-links" aria-label="Shortcuts">{SHORTCUTS.filter((s) => !s.module || moduleOn(workspace, s.module)).map(({ label, href, icon: Icon }) => <Link key={href} href={href}><Icon size={14} />{label}</Link>)}</nav>
     <section className="metric-grid" aria-label="Workspace metrics">
       <Metric icon={<UsersRound size={15} />} label="Customers" value={loading ? null : String(stats?.customers ?? 0)} note="In your workspace" />
       <Metric icon={<ContactRound size={15} />} label="Open leads" value={loading ? null : String(stats?.openLeads ?? 0)} note="Across all pipeline stages" />
       <Metric icon={<CalendarClock size={15} />} label="Open follow-ups" value={loading ? null : String(stats?.openTasks ?? 0)} note={`${stats?.overdueTasks ?? 0} overdue`} />
-      <Metric icon={<MessageCircleMore size={15} />} label="Channels connected" value="0" note="Connect official channels in a later release" />
+      {templated
+        ? <Metric icon={<Blocks size={15} />} label="Modules on" value={String(modulesOn)} note={workspace?.profile ? `${workspace.profile.template.name} template` : "In your workspace"} />
+        : <Metric icon={<MessageCircleMore size={15} />} label="Channels connected" value="0" note="Connect official channels in a later release" />}
     </section>
     <section className="content-grid">
       <div className="panel"><div className="panel-heading"><div><div className="panel-title">Recent customers</div><div className="panel-description">Your latest customer records</div></div><Link className="text-link" href="/customers" style={{ fontSize: 12 }}>View directory <ArrowRight size={13} style={{ verticalAlign: "middle" }} /></Link></div>
