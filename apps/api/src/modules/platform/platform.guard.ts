@@ -51,7 +51,10 @@ export class PlatformGuard implements CanActivate {
     if (required === "super" && !access.superAdmin) throw new ForbiddenException("Only a super admin can do this");
     if (required && required !== "super" && !access.permissions.includes(required)) throw new ForbiddenException("Your admin role does not allow this");
     if (now - lastActive > LAST_SEEN_EVERY_MS) {
-      await runAsSystem(() => this.db.client.session.updateMany({ where: { id: session.id }, data: { lastSeenAt: new Date(now) } }));
+      await runAsSystem(() => this.db.client.$transaction([
+        this.db.client.session.updateMany({ where: { id: session.id }, data: { lastSeenAt: new Date(now) } }),
+        this.db.client.platformAdmin.updateMany({ where: { id: access.adminId }, data: { lastActiveAt: new Date(now) } }),
+      ]));
     }
     request.platform = { ...access, sessionId: session.id, ip, expiresAt: session.expiresAt };
     setDbContext({ system: true, userId: session.userId });

@@ -51,6 +51,17 @@ erDiagram
 
 `channel_connections`, `conversations`, `messages`, `message_events`, `attachments`, `campaigns`, `campaign_audiences`, `campaign_messages`, `automation_workflows`, `automation_executions`, `subscriptions`, `invoices`, and `usage_records`. Keep raw webhook payloads minimized, encrypted, and short-lived; retain normalized event facts needed for reconciliation.
 
+## Admin team
+
+Platform-only tables (forced row-level security, `platform_only` policy):
+- `PlatformAdmin`: `superAdmin` or a `PlatformRole`, plus `accessExpiresAt` and `lastActiveAt`.
+- `PlatformAdminScope`: the organisations an admin is limited to. It names an organisation, but
+  tenants can never see it.
+- `PlatformAdminInvitation`: hashed single-use token; one pending invitation per email (partial
+  unique index).
+
+A CHECK keeps super admins free of end dates. See SECURITY.md, "Admin team access".
+
 ## Business templates and onboarding
 
 Global catalogue: `Industry`, `BusinessCategory`, `BusinessSizeProfile`, `PlatformModule`,

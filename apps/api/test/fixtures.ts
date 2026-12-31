@@ -124,6 +124,9 @@ export async function cleanupTenants() {
       await tx.$executeRawUnsafe(`DELETE FROM "PlatformAuditLog" WHERE "actorUserId" = ANY($1::uuid[]) OR "tenantId" = ANY($2::uuid[]) OR "targetId" = ANY($1::uuid[])`, userIds, organisationIds);
       await tx.$executeRawUnsafe(`DELETE FROM "LoginEvent" WHERE "userId" = ANY($1::uuid[]) OR "email" LIKE 'rls-test+%'`, userIds);
     });
+    // Admin team invitations the test admins sent, and their queued emails.
+    await tx.$executeRawUnsafe(`DELETE FROM "OutboxJob" WHERE "type" = 'email.platform_invitation' AND payload->>'invitationId' IN (SELECT "id"::text FROM "PlatformAdminInvitation" WHERE "invitedById" = ANY($1::uuid[]))`, userIds);
+    await tx.$executeRawUnsafe(`DELETE FROM "PlatformAdminInvitation" WHERE "invitedById" = ANY($1::uuid[]) OR "acceptedUserId" = ANY($1::uuid[])`, userIds);
     await tx.$executeRawUnsafe(`DELETE FROM "PlatformAdmin" WHERE "userId" = ANY($1::uuid[])`, userIds);
     await tx.$executeRawUnsafe(`DELETE FROM "OnboardingSession" WHERE "userId" = ANY($1::uuid[])`, userIds);
     await tx.$executeRawUnsafe(`DELETE FROM "PlatformRole" WHERE "id" = ANY($1::uuid[])`, [...created.roleIds]);

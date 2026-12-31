@@ -44,7 +44,7 @@ function Organisations() {
         <Search size={15} /><input aria-label="Search organisations" placeholder="Search by name" value={q} onChange={(e) => setQ(e.target.value)} />
       </form>
       <div className="admin-filters" role="group" aria-label="Status">{FILTERS.map(([value, label]) => <button key={value} className="button secondary" aria-pressed={status === value} onClick={() => setStatus(value)}>{label}</button>)}</div>
-      {can(admin, "tenants.manage") && <button className="button" onClick={() => setCreating(!creating)}><Plus size={15} /> New organisation</button>}
+      {can(admin, "tenants.manage") && !admin?.scope.organisationIds && <button className="button" onClick={() => setCreating(!creating)}><Plus size={15} /> New organisation</button>}
     </div>
     {creating && <CreateOrganisation onDone={(message) => { setCreating(false); void run(async () => { await load(); }, message); }} />}
     <section className="panel">

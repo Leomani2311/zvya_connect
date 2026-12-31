@@ -1,4 +1,5 @@
 import { Injectable, Logger } from "@nestjs/common";
+import { runAsSystem } from "@zyva/database";
 import { EmailService } from "../auth/email.service.js";
 import { DatabaseService } from "../core/database.service.js";
 import { decryptSecret } from "../core/crypto.js";
@@ -37,5 +38,17 @@ export class EmailJobs {
     if (!invitation) { this.log.log({ msg: "skipped an invitation email whose link is no longer valid" }); return; }
     const inviter = invitation.invitedById ? await this.db.client.user.findUnique({ where: { id: invitation.invitedById }, select: { fullName: true } }) : null;
     await this.email.sendInvitation(invitation.user.email, { organisationName: invitation.organisation.name, inviterName: inviter?.fullName ?? "A colleague", token });
+  }
+
+  /** Admin team invitations are platform-only rows: read in the system context. */
+  async platformInvitation(payload: JobPayloads["email.platform_invitation"]) {
+    const token = decryptSecret("job-token", payload.tokenEnc);
+    const invitation = await runAsSystem(() => this.db.client.platformAdminInvitation.findFirst({
+      where: { id: payload.invitationId, tokenHash: hashToken(token), acceptedAt: null, revokedAt: null, expiresAt: { gt: new Date() } },
+      select: { email: true, invitedById: true },
+    }));
+    if (!invitation) { this.log.log({ msg: "skipped an admin invitation email whose link is no longer valid" }); return; }
+    const inviter = await runAsSystem(() => this.db.client.user.findUnique({ where: { id: invitation.invitedById }, select: { fullName: true } }));
+    await this.email.sendPlatformInvitation(invitation.email, { inviterName: inviter?.fullName ?? "A Zyva Connect admin", token });
   }
 }

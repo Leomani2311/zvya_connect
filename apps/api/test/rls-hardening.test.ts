@@ -18,6 +18,8 @@ let app: INestApplication;
 let baseUrl: string;
 
 /** Thrown to roll a transaction back after checking what happened inside it. */
+const PLATFORM_ONLY = new Set(["PlatformAdminScope"]);
+
 class Rollback extends Error { constructor(readonly value: unknown) { super("rollback"); } }
 async function rolledBack<T>(work: () => Promise<unknown>): Promise<T> {
   try { await work(); } catch (e) { if (e instanceof Rollback) return e.value as T; throw e; }
@@ -45,7 +47,10 @@ before(async () => {
     SELECT c.relname AS name FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE n.nspname = current_schema() AND c.relkind = 'r'
       AND EXISTS (SELECT 1 FROM pg_attribute att WHERE att.attrelid = c.oid AND att.attname = 'organisationId' AND NOT att.attisdropped)
-    ORDER BY 1`)).map((t) => t.name);
+    ORDER BY 1`)).map((t) => t.name)
+    // Names an organisation but belongs to the platform: no tenant context reads or writes it at all
+    // (platform_only policy; tested in platform.test.ts "platform tables").
+    .filter((name) => !PLATFORM_ONLY.has(name));
   process.env.NODE_ENV = "development";
   app = await createApp({ logger: ["error"], abortOnError: false });
   await app.listen(0, "127.0.0.1");

@@ -1617,11 +1617,33 @@ paths:
         "4XX": { $ref: "#/components/responses/Error" }
   /platform/auth/me:
     get:
-      summary: "The signed-in platform admin and their permissions"
+      summary: "The signed-in platform admin, their permissions, organisation scope and access end date"
       tags: ["platform"]
       security: 
         - adminSession: []
       description: "Admin console session (two-step verification, IP allow-list)."
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/auth/invitation:
+    get:
+      summary: "What an admin team invitation offers (query: token)"
+      tags: ["platform"]
+      security: []
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/auth/invitation/accept:
+    post:
+      summary: "Accept an admin team invitation (5/min): existing accounts give their password; new accounts are created verified"
+      tags: ["platform"]
+      security: []
+      description: "Body (JSON): token, password, fullName."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
       responses:
         "2XX": { description: OK }
         "4XX": { $ref: "#/components/responses/Error" }
@@ -1749,30 +1771,30 @@ paths:
         "4XX": { $ref: "#/components/responses/Error" }
   /platform/admins:
     get:
-      summary: "Platform admins and roles (super admins only)"
+      summary: "Platform admins, pending invitations and roles"
       tags: ["platform"]
       security: 
         - adminSession: []
-      description: "Admin console session (two-step verification, IP allow-list). Super admins only."
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `admins.manage`."
       responses:
         "2XX": { description: OK }
         "4XX": { $ref: "#/components/responses/Error" }
     post:
-      summary: "Add a platform admin"
+      summary: "Add an existing verified account as a platform admin (at most the actor's own permissions)"
       tags: ["platform"]
       security: 
         - adminSession: []
-      description: "Admin console session (two-step verification, IP allow-list). Super admins only."
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `admins.manage`."
       responses:
         "2XX": { description: OK }
         "4XX": { $ref: "#/components/responses/Error" }
   /platform/admins/{id}:
     patch:
-      summary: "Change a platform admin"
+      summary: "Change a platform admin's role, organisation scope, end date or status (never your own)"
       tags: ["platform"]
       security: 
         - adminSession: []
-      description: "Admin console session (two-step verification, IP allow-list). Super admins only."
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `admins.manage`."
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
       responses:
@@ -1783,7 +1805,29 @@ paths:
       tags: ["platform"]
       security: 
         - adminSession: []
-      description: "Admin console session (two-step verification, IP allow-list). Super admins only."
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `admins.manage`."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/admin-invitations:
+    post:
+      summary: "Invite someone on the admin domain to the admin team by email (replaces an earlier invitation)"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `admins.manage`."
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/admin-invitations/{id}:
+    delete:
+      summary: "Withdraw a pending admin team invitation"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `admins.manage`."
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
       responses:

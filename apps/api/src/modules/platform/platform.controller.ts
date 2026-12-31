@@ -20,14 +20,27 @@ const info = (request: Request, ip: string) => ({ userAgent: request.get("user-a
 
 function admin(request: PlatformRequest): Admin {
   const p = request.platform!;
-  return { userId: p.userId, superAdmin: p.superAdmin, permissions: p.permissions, ip: p.ip, userAgent: request.get("user-agent") ?? null };
+  return { userId: p.userId, superAdmin: p.superAdmin, permissions: p.permissions, organisationIds: p.organisationIds, ip: p.ip, userAgent: request.get("user-agent") ?? null };
 }
 
 /** Admin console sign-in: password, then a second factor that is always required (set up here if needed). */
 @Controller("platform/auth")
 @Throttle({ default: { limit: 10, ttl: 60_000 } })
 export class PlatformAuthController {
-  constructor(private readonly auth: AuthService, private readonly db: DatabaseService) {}
+  constructor(private readonly auth: AuthService, private readonly db: DatabaseService, private readonly team: PlatformAdminsService) {}
+
+  // Accepting an invitation to the admin team: the link is the credential (no session yet).
+  @Get("invitation")
+  invitation(@Query("token") token: string, @Req() request: Request) {
+    assertAdminNetwork(request);
+    return this.team.invitation(token);
+  }
+
+  @Post("invitation/accept") @HttpCode(HttpStatus.OK) @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  acceptInvitation(@Body() body: unknown, @Req() request: Request) {
+    const ip = assertAdminNetwork(request);
+    return this.team.acceptInvitation(body, info(request, ip));
+  }
 
   @Post("login") @HttpCode(HttpStatus.OK) @Throttle({ default: { limit: 5, ttl: 60_000 } })
   login(@Body() body: unknown, @Req() request: Request) {
@@ -76,7 +89,12 @@ export class PlatformAuthController {
   async me(@Req() request: PlatformRequest) {
     const p = request.platform!;
     const user = await this.db.client.user.findUniqueOrThrow({ where: { id: p.userId }, select: { id: true, fullName: true, email: true } });
-    return { user, superAdmin: p.superAdmin, permissions: p.permissions, session: { expiresAt: p.expiresAt, idleMinutes: idleMinutes() } };
+    return {
+      user, superAdmin: p.superAdmin, permissions: p.permissions,
+      // A limited admin's organisations (null: all) and when their access ends (null: never).
+      scope: { organisationIds: p.organisationIds, accessExpiresAt: p.accessExpiresAt },
+      session: { expiresAt: p.expiresAt, idleMinutes: idleMinutes() },
+    };
   }
 }
 
@@ -86,12 +104,12 @@ export class PlatformAuthController {
 export class PlatformController {
   constructor(private readonly platform: PlatformService, private readonly admins: PlatformAdminsService, private readonly templates: PlatformTemplatesService) {}
 
-  @Get("dashboard") dashboard() { return this.platform.dashboard(); }
+  @Get("dashboard") dashboard(@Req() r: PlatformRequest) { return this.platform.dashboard(admin(r)); }
   @Get("health") @RequirePlatform("system.view") health() { return this.platform.health(); }
 
   // Organisations
-  @Get("tenants") @RequirePlatform("tenants.view") tenants(@Query() query: Record<string, string>) { return this.platform.listTenants(query); }
-  @Get("tenants/:id") @RequirePlatform("tenants.view") tenant(@Param("id") id: string) { return this.platform.tenant(id); }
+  @Get("tenants") @RequirePlatform("tenants.view") tenants(@Req() r: PlatformRequest, @Query() query: Record<string, string>) { return this.platform.listTenants(admin(r), query); }
+  @Get("tenants/:id") @RequirePlatform("tenants.view") tenant(@Req() r: PlatformRequest, @Param("id") id: string) { return this.platform.tenant(admin(r), id); }
   @Post("tenants") @RequirePlatform("tenants.manage") createTenant(@Req() r: PlatformRequest, @Body() body: unknown) { return this.platform.createTenant(admin(r), body); }
   @Patch("tenants/:id") @RequirePlatform("tenants.manage") updateTenant(@Req() r: PlatformRequest, @Param("id") id: string, @Body() body: unknown) { return this.platform.updateTenant(admin(r), id, body); }
 
@@ -106,16 +124,18 @@ export class PlatformController {
   endAccess(@Req() r: PlatformRequest, @Param("id") id: string, @Param("grantId") grantId: string) { return this.platform.endAccess(admin(r), id, grantId); }
 
   // Users
-  @Get("users") @RequirePlatform("users.view") users(@Query() query: Record<string, string>) { return this.platform.listUsers(query); }
-  @Get("users/:id") @RequirePlatform("users.view") user(@Param("id") id: string) { return this.platform.user(id); }
+  @Get("users") @RequirePlatform("users.view") users(@Req() r: PlatformRequest, @Query() query: Record<string, string>) { return this.platform.listUsers(admin(r), query); }
+  @Get("users/:id") @RequirePlatform("users.view") user(@Req() r: PlatformRequest, @Param("id") id: string) { return this.platform.user(admin(r), id); }
   @Post("users/:id/:action") @HttpCode(HttpStatus.OK) @RequirePlatform("users.manage")
   userAction(@Req() r: PlatformRequest, @Param("id") id: string, @Param("action") action: string) { return this.platform.userAction(admin(r), id, action); }
 
   // Platform admins and roles (super admins only)
-  @Get("admins") @RequirePlatform("super") adminsOverview() { return this.admins.overview(); }
-  @Post("admins") @RequirePlatform("super") addAdmin(@Req() r: PlatformRequest, @Body() body: unknown) { return this.admins.create(admin(r), body); }
-  @Patch("admins/:id") @RequirePlatform("super") updateAdmin(@Req() r: PlatformRequest, @Param("id") id: string, @Body() body: unknown) { return this.admins.update(admin(r), id, body); }
-  @Delete("admins/:id") @HttpCode(HttpStatus.NO_CONTENT) @RequirePlatform("super") async removeAdmin(@Req() r: PlatformRequest, @Param("id") id: string) { await this.admins.remove(admin(r), id); }
+  @Get("admins") @RequirePlatform("admins.manage") adminsOverview(@Req() r: PlatformRequest) { return this.admins.overview(admin(r)); }
+  @Post("admins") @RequirePlatform("admins.manage") addAdmin(@Req() r: PlatformRequest, @Body() body: unknown) { return this.admins.create(admin(r), body); }
+  @Patch("admins/:id") @RequirePlatform("admins.manage") updateAdmin(@Req() r: PlatformRequest, @Param("id") id: string, @Body() body: unknown) { return this.admins.update(admin(r), id, body); }
+  @Delete("admins/:id") @HttpCode(HttpStatus.NO_CONTENT) @RequirePlatform("admins.manage") async removeAdmin(@Req() r: PlatformRequest, @Param("id") id: string) { await this.admins.remove(admin(r), id); }
+  @Post("admin-invitations") @RequirePlatform("admins.manage") @Throttle({ default: { limit: 20, ttl: 60_000 } }) invite(@Req() r: PlatformRequest, @Body() body: unknown) { return this.admins.invite(admin(r), body); }
+  @Delete("admin-invitations/:id") @HttpCode(HttpStatus.NO_CONTENT) @RequirePlatform("admins.manage") async revokeInvite(@Req() r: PlatformRequest, @Param("id") id: string) { await this.admins.revokeInvitation(admin(r), id); }
   @Post("roles") @RequirePlatform("super") createRole(@Req() r: PlatformRequest, @Body() body: unknown) { return this.admins.createRole(admin(r), body); }
   @Patch("roles/:id") @RequirePlatform("super") updateRole(@Req() r: PlatformRequest, @Param("id") id: string, @Body() body: unknown) { return this.admins.updateRole(admin(r), id, body); }
   @Delete("roles/:id") @HttpCode(HttpStatus.NO_CONTENT) @RequirePlatform("super") async deleteRole(@Req() r: PlatformRequest, @Param("id") id: string) { await this.admins.deleteRole(admin(r), id); }

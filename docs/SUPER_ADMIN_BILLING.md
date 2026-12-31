@@ -1,7 +1,7 @@
 # Super Administration, Subscription & Billing: Sprint 0 assessment
 
-**Status:** Sprint 0 (discovery) reviewed. Sprint 1 (admin console) done: see the progress
-log at the end. Sprints 2 to 8 not started.
+**Status:** Sprint 0 (discovery) reviewed. Sprints 1 (admin console) and 2 (admin team) done:
+see the progress log at the end. Sprints 3 to 8 not started.
 
 **Basis:** the codebase on branch `dev` at `2ef052a`, compared against the specification
 "ZyvaConnect — Super Administration, Subscription & Billing".
@@ -331,3 +331,20 @@ snapshot, never dropping tables.
   limit, which every console page load counted against). Test added.
 - No new permission keys yet: the scoped keys (billing, finance, support) arrive with the
   features they guard, starting in Sprint 2. No migrations in this sprint.
+
+### Sprint 2: admin team (done)
+
+- **Permission `admins.manage`.** Lets an admin manage admins who are not super admins, giving
+  at most the permissions they hold. Nobody changes their own access. Super admins and roles
+  stay super-admin only. The full rules are in SECURITY.md, "Admin team access".
+- **Organisation scope.** `PlatformAdminScope` limits an admin to selected organisations; scoped
+  admins keep only `tenants.*` and `users.*` permissions. Module scopes for catalogue work were
+  in the design and are left until there is catalogue work to limit (Sprint 4).
+- **Temporary access.** `PlatformAdmin.accessExpiresAt`. `lastActiveAt` is shown on the team page.
+- **Invitations by email.** `PlatformAdminInvitation`, job `email.platform_invitation`, and the
+  public page `/platform-invite`. Accepting creates the account if needed.
+- **Migration.** `20261231091344_admin_team`, with the rollback script
+  `sql/rollback/20261231091344_admin_team.sql`. Rolling back suspends limited and temporary
+  admins first, because dropping the limits would widen their access.
+- **Not done.** Approval for making someone a super admin needs the approvals engine
+  (Sprint 7).

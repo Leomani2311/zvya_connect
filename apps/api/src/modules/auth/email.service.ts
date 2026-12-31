@@ -47,6 +47,25 @@ export class EmailService {
     }));
   }
 
+  /** Link that accepts an invitation to the admin team (page /platform-invite). */
+  static platformInvitationUrl(token: string) {
+    return `${process.env.WEB_ORIGIN ?? "http://localhost:3000"}/platform-invite?token=${encodeURIComponent(token)}`;
+  }
+
+  async sendPlatformInvitation(to: string, details: { inviterName: string; token: string }) {
+    const from = process.env.EMAIL_FROM;
+    if (!from) throw new ServiceUnavailableException("Email delivery is not configured. Set EMAIL_FROM and AWS credentials.");
+    const url = EmailService.platformInvitationUrl(details.token);
+    await this.ses.send(new SendEmailCommand({
+      FromEmailAddress: from,
+      Destination: { ToAddresses: [to] },
+      Content: { Simple: {
+        Subject: { Data: `${details.inviterName} invited you to the Zyva Connect admin team`, Charset: "UTF-8" },
+        Body: { Text: { Data: `${details.inviterName} has invited you to the Zyva Connect admin console.\n\nAccept the invitation by opening this link: ${url}\n\nYou will set up two-step verification when you first sign in. This link works once and expires in 7 days. If you were not expecting this, tell your security contact and ignore this email.`, Charset: "UTF-8" } },
+      } },
+    }));
+  }
+
   async sendPasswordReset(to: string, token: string) {
     const from = process.env.EMAIL_FROM;
     if (!from) throw new ServiceUnavailableException("Email delivery is not configured. Set EMAIL_FROM and AWS credentials.");

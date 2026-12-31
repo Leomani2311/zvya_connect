@@ -16,8 +16,18 @@ import { adminEmailDomain, idleMinutes, sessionHours, type PlatformPermission } 
 import { assertSuperAdminRemains, endPlatformAccess } from "./platform-admins.service.js";
 import { recordPlatformAudit, type PlatformActor } from "./platform-audit.js";
 
-/** The acting admin: who, from where, and what they may do. */
-export type Admin = PlatformActor & { userId: string; superAdmin: boolean; permissions: PlatformPermission[] };
+/** The acting admin: who, from where, and what they may do (organisationIds null: every organisation). */
+export type Admin = PlatformActor & { userId: string; superAdmin: boolean; permissions: PlatformPermission[]; organisationIds: string[] | null };
+
+// ---------- Organisation scope (admins limited to some organisations) ----------
+// Outside the scope an organisation or user does not exist for that admin (404, not 403), and
+// lists only return what is inside it. Platform admins' own accounts are never in a scope.
+const tenantScope = (actor: Admin): Prisma.OrganisationWhereInput => actor.organisationIds ? { id: { in: actor.organisationIds } } : {};
+const userScope = (actor: Admin): Prisma.UserWhereInput => actor.organisationIds
+  ? { platformAdmin: { is: null }, memberships: { some: { organisationId: { in: actor.organisationIds } } } } : {};
+function assertTenantInScope(actor: Admin, organisationId: string) {
+  if (actor.organisationIds && !actor.organisationIds.includes(organisationId)) throw new NotFoundException();
+}
 
 const PAGE = 25;
 const INVITE_DAYS = 7;
@@ -73,7 +83,8 @@ export class PlatformService {
 
   // ---------- Dashboard and health ----------
 
-  async dashboard() {
+  async dashboard(actor: Admin) {
+    if (actor.organisationIds) return this.scopedDashboard(actor);
     const now = new Date();
     const day = new Date(now.getTime() - 24 * 60 * 60 * 1000);
     const month = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
@@ -113,6 +124,33 @@ export class PlatformService {
     };
   }
 
+  /**
+   * The overview for an admin limited to some organisations: their organisations and members only.
+   * Platform-wide figures (revenue, sign-ins, jobs, admin activity) are left out (null).
+   */
+  private async scopedDashboard(actor: Admin) {
+    const now = new Date();
+    const month = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+    const db = this.db.client;
+    const people = { ...userScope(actor), deletedAt: null };
+    const [byStatus, newTenants, users, suspendedUsers, lockedUsers, newest] = await Promise.all([
+      db.organisation.groupBy({ by: ["status"], where: tenantScope(actor), _count: { _all: true } }),
+      db.organisation.count({ where: { ...tenantScope(actor), createdAt: { gte: month } } }),
+      db.user.count({ where: people }),
+      db.user.count({ where: { ...people, disabledAt: { not: null } } }),
+      db.user.count({ where: { ...people, authLockedUntil: { gt: now } } }),
+      db.organisation.findMany({ where: tenantScope(actor), orderBy: { createdAt: "desc" }, take: 5, select: { id: true, name: true, status: true, createdAt: true, plan: { select: { name: true } } } }),
+    ]);
+    const tenants = Object.fromEntries(byStatus.map((row) => [row.status, row._count._all])) as Record<string, number>;
+    return {
+      scoped: true,
+      tenants: { total: Object.values(tenants).reduce((a, b) => a + b, 0), active: tenants.ACTIVE ?? 0, suspended: tenants.SUSPENDED ?? 0, newLast30Days: newTenants },
+      users: { total: users, suspended: suspendedUsers, locked: lockedUsers, activeLast30Days: null },
+      sessions: null, signIns: null, revenue: null, jobs: null, alerts: [], recentActivity: [],
+      newestOrganisations: newest,
+    };
+  }
+
   async health() {
     const started = Date.now();
     const database = await pingDatabase();
@@ -147,11 +185,11 @@ export class PlatformService {
 
   // ---------- Organisations ----------
 
-  async listTenants(query: Record<string, string | undefined>) {
+  async listTenants(actor: Admin, query: Record<string, string | undefined>) {
     const status = ["ACTIVE", "SUSPENDED", "DELETED"].includes(query.status ?? "") ? query.status as "ACTIVE" | "SUSPENDED" | "DELETED" : undefined;
     const q = query.q?.trim().slice(0, 100);
     const rows = await this.db.client.organisation.findMany({
-      where: { ...(status ? { status } : {}), ...(q ? { name: { contains: q, mode: "insensitive" } } : {}) },
+      where: { ...tenantScope(actor), ...(status ? { status } : {}), ...(q ? { name: { contains: q, mode: "insensitive" } } : {}) },
       orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: PAGE + 1, ...cursorArgs(query.cursor),
       select: {
         id: true, name: true, status: true, industry: true, createdAt: true, plan: { select: { id: true, name: true } },
@@ -162,8 +200,9 @@ export class PlatformService {
     return pageOf(rows.map(({ _count, memberships, ...o }) => ({ ...o, members: _count.memberships, customers: _count.customers, owner: memberships[0] ? { ...memberships[0].user, status: memberships[0].status } : null })), PAGE);
   }
 
-  async tenant(id: string) {
+  async tenant(actor: Admin, id: string) {
     assertId(id);
+    assertTenantInScope(actor, id);
     const db = this.db.client;
     const organisation = await db.organisation.findUnique({ where: { id }, include: { plan: true, _count: { select: { branches: true } } } });
     if (!organisation) throw new NotFoundException();
@@ -188,6 +227,7 @@ export class PlatformService {
 
   /** New organisation with default pipeline and branch; the owner gets an invitation (new or existing account). */
   async createTenant(actor: Admin, input: unknown) {
+    if (actor.organisationIds) throw new ForbiddenException("Admins limited to some organisations cannot create organisations");
     const data = parse(TenantCreate, input);
     if (data.planId) await this.findPlan(data.planId, true);
     const existing = await this.db.client.user.findUnique({ where: { emailNormalized: data.ownerEmail } });
@@ -215,6 +255,7 @@ export class PlatformService {
 
   async updateTenant(actor: Admin, id: string, input: unknown) {
     assertId(id);
+    assertTenantInScope(actor, id);
     const data = parse(TenantUpdate, input);
     const organisation = await this.db.client.organisation.findUnique({ where: { id } });
     if (!organisation) throw new NotFoundException();
@@ -228,7 +269,7 @@ export class PlatformService {
     }
     const { features, reason, ...fields } = data;
     const changed = [...Object.keys(fields).filter((k) => fields[k as keyof typeof fields] !== undefined), ...(features ? ["features"] : [])];
-    if (!changed.length) return this.tenant(id);
+    if (!changed.length) return this.tenant(actor, id);
     const action = data.status && data.status !== organisation.status ? (data.status === "SUSPENDED" ? "platform.organisation_suspended" : "platform.organisation_reactivated") : "platform.organisation_updated";
     await this.db.client.$transaction(async (tx) => {
       await tx.organisation.update({ where: { id }, data: { ...fields, ...(featureOverrides !== undefined ? { featureOverrides } : {}) } });
@@ -236,7 +277,7 @@ export class PlatformService {
       await this.audit.record({ organisationId: id, userId: actor.userId }, { action, objectType: "Organisation", objectId: id, metadata }, tx);
       await recordPlatformAudit(actor, { action, targetType: "Organisation", targetId: id, tenantId: id, metadata }, tx);
     });
-    return this.tenant(id);
+    return this.tenant(actor, id);
   }
 
   /**
@@ -246,6 +287,7 @@ export class PlatformService {
    */
   async enterTenant(actor: Admin, id: string, input: unknown) {
     assertId(id);
+    assertTenantInScope(actor, id);
     const data = parse(EnterTenant, input);
     const organisation = await this.db.client.organisation.findUnique({ where: { id }, select: { status: true, name: true } });
     if (!organisation) throw new NotFoundException();
@@ -268,6 +310,7 @@ export class PlatformService {
 
   async endAccess(actor: Admin, organisationId: string, grantId: string) {
     assertId(organisationId); assertId(grantId);
+    assertTenantInScope(actor, organisationId);
     const grant = await this.db.client.tenantAccessGrant.findFirst({ where: { id: grantId, organisationId } });
     if (!grant) throw new NotFoundException();
     if (grant.userId !== actor.userId && !actor.superAdmin && !actor.permissions.includes("tenants.manage")) throw new ForbiddenException("You can only end your own access");
@@ -283,7 +326,7 @@ export class PlatformService {
 
   // ---------- Users ----------
 
-  async listUsers(query: Record<string, string | undefined>) {
+  async listUsers(actor: Admin, query: Record<string, string | undefined>) {
     const q = query.q?.trim().slice(0, 100);
     const now = new Date();
     const filter: Prisma.UserWhereInput =
@@ -294,7 +337,7 @@ export class PlatformService {
       : query.status === "all" ? {}
       : { deletedAt: null, disabledAt: null };
     const rows = await this.db.client.user.findMany({
-      where: { ...filter, ...(q ? { OR: [{ emailNormalized: { contains: q.toLowerCase() } }, { fullName: { contains: q, mode: "insensitive" } }] } : {}) },
+      where: { AND: [filter, userScope(actor)], ...(q ? { OR: [{ emailNormalized: { contains: q.toLowerCase() } }, { fullName: { contains: q, mode: "insensitive" } }] } : {}) },
       orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: PAGE + 1, ...cursorArgs(query.cursor),
       select: {
         id: true, email: true, fullName: true, createdAt: true, emailVerifiedAt: true, disabledAt: true, deletedAt: true, authLockedUntil: true, mfaEnabledAt: true,
@@ -305,15 +348,16 @@ export class PlatformService {
     return pageOf(rows.map(({ _count, mfaEnabledAt, authLockedUntil, ...u }) => ({ ...u, organisations: _count.memberships, mfaEnabled: Boolean(mfaEnabledAt), locked: Boolean(authLockedUntil && authLockedUntil > now) })), PAGE);
   }
 
-  async user(id: string) {
+  async user(actor: Admin, id: string) {
     assertId(id);
     const db = this.db.client;
-    const user = await db.user.findUnique({
-      where: { id },
+    const user = await db.user.findFirst({
+      where: { id, ...userScope(actor) },
       select: {
         id: true, email: true, fullName: true, createdAt: true, emailVerifiedAt: true, disabledAt: true, deletedAt: true, authLockedUntil: true, failedAuthCount: true, mfaEnabledAt: true,
         platformAdmin: { select: { id: true, superAdmin: true, status: true, role: { select: { name: true } } } },
-        memberships: { orderBy: { createdAt: "asc" }, select: { id: true, role: true, status: true, createdAt: true, organisation: { select: { id: true, name: true, status: true } } } },
+        // A limited admin sees only memberships in their organisations.
+        memberships: { where: actor.organisationIds ? { organisationId: { in: actor.organisationIds } } : {}, orderBy: { createdAt: "asc" }, select: { id: true, role: true, status: true, createdAt: true, organisation: { select: { id: true, name: true, status: true } } } },
       },
     });
     if (!user) throw new NotFoundException();
@@ -328,7 +372,7 @@ export class PlatformService {
   async userAction(actor: Admin, id: string, actionInput: string) {
     assertId(id);
     const action = parse(UserAction, actionInput);
-    const user = await this.db.client.user.findUnique({ where: { id }, include: { platformAdmin: { select: { id: true, superAdmin: true } } } });
+    const user = await this.db.client.user.findFirst({ where: { id, ...userScope(actor) }, include: { platformAdmin: { select: { id: true, superAdmin: true } } } });
     if (!user) throw new NotFoundException();
     if (id === actor.userId && ["suspend", "delete", "logout"].includes(action)) throw new ForbiddenException("Use your own account settings for your own account");
     // Platform admins can only be managed by a super admin (as the admins themselves can).
@@ -378,7 +422,7 @@ export class PlatformService {
       }
       await recordPlatformAudit(actor, { action: `platform.user_${action}`, targetType: "User", targetId: id }, tx);
     });
-    return this.user(id);
+    return this.user(actor, id);
   }
 
   // ---------- Plans and settings ----------

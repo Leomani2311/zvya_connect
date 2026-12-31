@@ -160,6 +160,7 @@ model Organisation {
   deletedAt            DateTime?
   plan                 Plan?                   @relation(fields: [planId], references: [id], onDelete: Restrict)
   accessGrants         TenantAccessGrant[]
+  platformAdminScopes  PlatformAdminScope[]
   branches             Branch[]
   memberships          Membership[]
   customers            Customer[]
@@ -936,29 +937,72 @@ model ApiKey {
 /// Operator of the whole platform. Only users whose email is on SUPER_ADMIN_EMAIL_DOMAIN can hold
 /// this. Super admins have every platform permission; other admins get their role's permissions.
 model PlatformAdmin {
-  id          String              @id @default(uuid()) @db.Uuid
-  userId      String              @unique @db.Uuid
-  superAdmin  Boolean             @default(false)
-  roleId      String?             @db.Uuid
-  status      PlatformAdminStatus @default(ACTIVE)
-  createdById String?             @db.Uuid
-  createdAt   DateTime            @default(now())
-  updatedAt   DateTime            @updatedAt
-  user        User                @relation(fields: [userId], references: [id], onDelete: Restrict)
-  role        PlatformRole?       @relation(fields: [roleId], references: [id], onDelete: Restrict)
+  id              String               @id @default(uuid()) @db.Uuid
+  userId          String               @unique @db.Uuid
+  superAdmin      Boolean              @default(false)
+  roleId          String?              @db.Uuid
+  status          PlatformAdminStatus  @default(ACTIVE)
+  createdById     String?              @db.Uuid
+  /// Access ends at this time (temporary admins). Null: no end. Never set for super admins.
+  accessExpiresAt DateTime?
+  /// Last admin console request (updated at most once a minute).
+  lastActiveAt    DateTime?
+  createdAt       DateTime             @default(now())
+  updatedAt       DateTime             @updatedAt
+  user            User                 @relation(fields: [userId], references: [id], onDelete: Restrict)
+  role            PlatformRole?        @relation(fields: [roleId], references: [id], onDelete: Restrict)
+  /// Organisations this admin is limited to. None: every organisation. Never set for super admins.
+  scopes          PlatformAdminScope[]
 
   @@index([superAdmin, status])
 }
 
+/// Limits a platform admin to one organisation (with others: a set). Platform-only table.
+model PlatformAdminScope {
+  id             String        @id @default(uuid()) @db.Uuid
+  adminId        String        @db.Uuid
+  organisationId String        @db.Uuid
+  createdAt      DateTime      @default(now())
+  admin          PlatformAdmin @relation(fields: [adminId], references: [id], onDelete: Cascade)
+  organisation   Organisation  @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+
+  @@unique([adminId, organisationId])
+  @@index([organisationId])
+}
+
+/// Invitation to join the admin team, sent by email; single use, expires after 7 days.
+/// At most one pending invitation per email (partial unique index in the migration).
+model PlatformAdminInvitation {
+  id              String        @id @default(uuid()) @db.Uuid
+  email           String        @db.VarChar(320)
+  superAdmin      Boolean       @default(false)
+  roleId          String?       @db.Uuid
+  /// Organisation scope the admin gets on accepting (empty: every organisation).
+  organisationIds String[]      @db.Uuid
+  accessExpiresAt DateTime?
+  tokenHash       String        @unique @db.VarChar(128)
+  expiresAt       DateTime
+  invitedById     String        @db.Uuid
+  acceptedAt      DateTime?
+  acceptedUserId  String?       @db.Uuid
+  revokedAt       DateTime?
+  revokedById     String?       @db.Uuid
+  createdAt       DateTime      @default(now())
+  role            PlatformRole? @relation(fields: [roleId], references: [id], onDelete: SetNull)
+
+  @@index([email])
+}
+
 /// Named set of platform permission keys (apps/api platform/platform-permissions.ts).
 model PlatformRole {
-  id          String          @id @default(uuid()) @db.Uuid
-  name        String          @unique @db.VarChar(80)
-  description String?         @db.VarChar(240)
+  id          String                    @id @default(uuid()) @db.Uuid
+  name        String                    @unique @db.VarChar(80)
+  description String?                   @db.VarChar(240)
   permissions String[]
-  createdAt   DateTime        @default(now())
-  updatedAt   DateTime        @updatedAt
+  createdAt   DateTime                  @default(now())
+  updatedAt   DateTime                  @updatedAt
   admins      PlatformAdmin[]
+  invitations PlatformAdminInvitation[]
 }
 
 /// Subscription plan: list price and usage limits. A null limit means unlimited.

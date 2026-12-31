@@ -10,6 +10,8 @@ export type PlatformAdmin = {
   user: { id: string; fullName: string; email: string };
   superAdmin: boolean;
   permissions: string[];
+  /** organisationIds: the organisations a limited admin works in (null: all). */
+  scope: { organisationIds: string[] | null; accessExpiresAt: string | null };
   session: { expiresAt: string; idleMinutes: number };
 };
 
@@ -25,13 +27,14 @@ export function can(admin: PlatformAdmin | null, permission?: string) {
 }
 
 // Sections of the admin console. The server enforces each permission; hiding is only for clarity.
-const SECTIONS: Array<{ label: string; href: string; icon: typeof Building2; permission?: string }> = [
+// "global": platform-wide pages, hidden from admins limited to some organisations.
+const SECTIONS: Array<{ label: string; href: string; icon: typeof Building2; permission?: string; global?: true }> = [
   { label: "Overview", href: "/platform", icon: ChartNoAxesCombined },
   { label: "Organisations", href: "/platform/organisations", icon: Building2, permission: "tenants.view" },
   { label: "Users", href: "/platform/users", icon: UsersRound, permission: "users.view" },
-  { label: "Admin team", href: "/platform/team", icon: ShieldCheck, permission: "super" },
+  { label: "Admin team", href: "/platform/team", icon: ShieldCheck, permission: "admins.manage" },
   { label: "Business templates", href: "/platform/templates", icon: LayoutTemplate, permission: "templates.manage" },
-  { label: "Plans & settings", href: "/platform/settings", icon: Settings2, permission: "tenants.view" },
+  { label: "Plans & settings", href: "/platform/settings", icon: Settings2, permission: "tenants.view", global: true },
   { label: "Audit & sign-ins", href: "/platform/audit", icon: ScrollText, permission: "audit.view" },
   { label: "System health", href: "/platform/health", icon: Activity, permission: "system.view" },
 ];
@@ -74,7 +77,7 @@ export function PlatformShell({ title, eyebrow, actions, permission, children }:
           <button className="icon-button sidebar-close" aria-label="Close menu" onClick={() => setOpen(false)}><X size={17} /></button>
         </div>
         <div className="sidebar-workspace"><span className="workspace-badge">Z</span><div className="workspace-text"><span className="workspace-label">Console</span><span className="workspace-name">Platform administration</span></div></div>
-        <nav className="nav-list">{SECTIONS.filter((s) => !admin || can(admin, s.permission)).map(({ label, href, icon: Icon }) =>
+        <nav className="nav-list">{SECTIONS.filter((s) => !admin || (can(admin, s.permission) && !(s.global && admin.scope.organisationIds))).map(({ label, href, icon: Icon }) =>
           <Link key={href} href={href} title={label} aria-current={current(href) ? "page" : undefined} className={`nav-item ${current(href) ? "active" : ""}`}><Icon size={17} strokeWidth={1.9} /><span className="nav-label">{label}</span></Link>)}
         </nav>
         <div className="sidebar-user">
@@ -89,7 +92,10 @@ export function PlatformShell({ title, eyebrow, actions, permission, children }:
             <button className="icon-button menu-button" aria-label="Open menu" onClick={() => setOpen(true)}><Menu size={18} /></button>
             <span className="crumb-root">Admin console</span>
           </div>
-          <div className="top-actions">{admin && <span className="platform-session" title={`Signs out after ${admin.session.idleMinutes} idle minutes`}>Session until {new Date(admin.session.expiresAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>}</div>
+          <div className="top-actions">
+            {admin?.scope.organisationIds && <span className="platform-scope" title="Your access is limited to these organisations">Limited to {admin.scope.organisationIds.length} organisation{admin.scope.organisationIds.length === 1 ? "" : "s"}</span>}
+            {admin?.scope.accessExpiresAt && <span className="platform-scope" title="Your admin access ends then">Access until {day(admin.scope.accessExpiresAt)}</span>}
+            {admin && <span className="platform-session" title={`Signs out after ${admin.session.idleMinutes} idle minutes`}>Session until {new Date(admin.session.expiresAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>}</div>
         </header>
         <main className="page">
           <div className="page-head"><div>{eyebrow && <div className="eyebrow">{eyebrow}</div>}<h1>{title}</h1></div>{actions && <div className="page-actions">{actions}</div>}</div>

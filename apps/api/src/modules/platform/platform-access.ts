@@ -4,8 +4,8 @@ import { BlockList, isIPv4, isIPv6 } from "node:net";
 import { prisma, runAsSystem } from "@zyva/database";
 
 /**
- * What a platform admin can be allowed to do. Super admins have all of these. Managing platform
- * admins and platform roles is not a permission: only super admins can do it ("super" below).
+ * What a platform admin can be allowed to do. Super admins have all of these. Creating super admins
+ * and editing roles is not a permission: only super admins can do it ("super" below).
  */
 export const PLATFORM_PERMISSIONS = {
   "tenants.view": { label: "View organisations", description: "List organisations, their usage, members and access history" },
@@ -18,11 +18,19 @@ export const PLATFORM_PERMISSIONS = {
   "templates.manage": { label: "Manage business templates", description: "Industries, business types and sizes, the module catalogue, and template versions (draft, preview, publish)" },
   "audit.view": { label: "View platform audit", description: "Platform audit log and sign-in history" },
   "system.view": { label: "View system health", description: "Database, security checks and background jobs" },
+  "admins.manage": { label: "Manage the admin team", description: "Invite, change, suspend and remove admins who are not super admins, giving at most the permissions you hold yourself" },
 } as const;
 
 export type PlatformPermission = keyof typeof PLATFORM_PERMISSIONS;
 export const PLATFORM_PERMISSION_KEYS = Object.keys(PLATFORM_PERMISSIONS) as PlatformPermission[];
 export const isPlatformPermission = (value: string): value is PlatformPermission => Object.hasOwn(PLATFORM_PERMISSIONS, value);
+
+/**
+ * Permissions that can be limited to some organisations. An admin with an organisation scope keeps
+ * only these from their role: the others (settings, plans, templates, audit, health, the admin
+ * team) act on the whole platform, so a limited admin never gets them.
+ */
+export const SCOPABLE_PERMISSIONS: readonly PlatformPermission[] = ["tenants.view", "tenants.manage", "tenants.enter", "users.view", "users.manage"];
 
 /** The platform permission a route needs; "super": super admins only. Enforced by PlatformGuard. */
 export const RequirePlatform = Reflector.createDecorator<PlatformPermission | "super">();
@@ -82,29 +90,38 @@ export function ipAllowed(ip: string) {
   return Boolean(type && allowList.list?.check(address, type));
 }
 
-export type PlatformAccess = { adminId: string; userId: string; superAdmin: boolean; permissions: PlatformPermission[] };
+export type PlatformAccess = {
+  adminId: string; userId: string; superAdmin: boolean; permissions: PlatformPermission[];
+  /** The organisations this admin is limited to; null: every organisation. */
+  organisationIds: string[] | null;
+  accessExpiresAt: Date | null;
+};
+
+const expired = (at: Date | null) => Boolean(at && at.getTime() <= Date.now());
 
 /**
- * Whether this user may use the admin console right now, and with which permissions: an active
- * PlatformAdmin record, an active and verified account on the admin email domain, and two-step
- * verification on. Checked at sign-in and on every admin request, so taking any of these away
- * takes access away at once.
+ * Whether this user may use the admin console right now, and with which permissions: an active,
+ * unexpired PlatformAdmin record, an active and verified account on the admin email domain, and
+ * two-step verification on. Checked at sign-in and on every admin request, so taking any of these
+ * away (or the expiry passing) takes access away at once.
  */
 export async function platformAccessFor(userId: string): Promise<PlatformAccess | null> {
   // System context: platform tables are readable only there.
   const admin = await runAsSystem(() => prisma.platformAdmin.findUnique({
     where: { userId },
-    include: { role: { select: { permissions: true } }, user: { select: { emailNormalized: true, emailVerifiedAt: true, disabledAt: true, deletedAt: true, mfaEnabledAt: true } } },
+    include: { role: { select: { permissions: true } }, scopes: { select: { organisationId: true } }, user: { select: { emailNormalized: true, emailVerifiedAt: true, disabledAt: true, deletedAt: true, mfaEnabledAt: true } } },
   }));
-  if (!admin || admin.status !== "ACTIVE") return null;
+  if (!admin || admin.status !== "ACTIVE" || expired(admin.accessExpiresAt)) return null;
   const { user } = admin;
   if (user.disabledAt || user.deletedAt || !user.emailVerifiedAt || !user.mfaEnabledAt || !isAdminEmail(user.emailNormalized)) return null;
-  const permissions = admin.superAdmin ? [...PLATFORM_PERMISSION_KEYS] : (admin.role?.permissions ?? []).filter(isPlatformPermission);
-  return { adminId: admin.id, userId, superAdmin: admin.superAdmin, permissions };
+  if (admin.superAdmin) return { adminId: admin.id, userId, superAdmin: true, permissions: [...PLATFORM_PERMISSION_KEYS], organisationIds: null, accessExpiresAt: null };
+  const organisationIds = admin.scopes.length ? admin.scopes.map((s) => s.organisationId) : null;
+  const permissions = (admin.role?.permissions ?? []).filter(isPlatformPermission).filter((p) => !organisationIds || SCOPABLE_PERMISSIONS.includes(p));
+  return { adminId: admin.id, userId, superAdmin: false, permissions, organisationIds, accessExpiresAt: admin.accessExpiresAt };
 }
 
 /** True when the user is an active platform admin on the admin domain (two-step verification aside). */
 export async function isPlatformAdminCandidate(userId: string) {
   const admin = await runAsSystem(() => prisma.platformAdmin.findUnique({ where: { userId }, include: { user: { select: { emailNormalized: true } } } }));
-  return Boolean(admin && admin.status === "ACTIVE" && isAdminEmail(admin.user.emailNormalized));
+  return Boolean(admin && admin.status === "ACTIVE" && !expired(admin.accessExpiresAt) && isAdminEmail(admin.user.emailNormalized));
 }
