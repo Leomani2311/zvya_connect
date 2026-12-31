@@ -5,7 +5,7 @@ const path = require("node:path");
 const out = process.argv[2] ?? path.join(__dirname, "..", "docs", "openapi.yaml");
 
 // [method, path, auth, permission or scope, summary, request body fields (optional)]
-// auth: public | session | tenant (session + active membership) | apikey | meta
+// auth: public | session | tenant (session + active membership) | apikey | meta | admin (admin console session)
 const R = [
   ["post", "/auth/register", "public", "", "Create an account and its first organisation (5/min per IP)", "fullName, email, password (12-128), organisationName"],
   ["post", "/auth/verify-email", "public", "", "Confirm the email address with the emailed token", "token"],
@@ -25,6 +25,18 @@ const R = [
   ["get", "/auth/me", "session", "", "Current user, MFA status and organisations"],
   ["post", "/invitations/lookup", "public", "", "Describe an invitation from its token (organisation, email, whether a password must be set)", "token"],
   ["post", "/invitations/accept", "public", "", "Accept an invitation. Accounts whose email was never verified must set a new password (pre-hijack protection)", "token, fullName?, password?"],
+
+  ["get", "/onboarding/catalog", "session", "", "Industries with their categories and the template each uses, business sizes, modules and wizard steps"],
+  ["get", "/onboarding/session", "session", "", "The caller's onboarding in progress (answers and step), or null"],
+  ["put", "/onboarding/session", "session", "", "Autosave the answers so far (120/min); starts a session on first save. One in progress per user", "step, data { industryKey?, categoryKey?, sizing?, modules?, workflows?, aiAgents?, details? }"],
+  ["delete", "/onboarding/session", "session", "", "Discard the onboarding in progress (kept as abandoned)"],
+  ["post", "/onboarding/recommendation", "session", "", "Recommended modules, workflows, AI agents, roles and settings for a category and size", "categoryKey, sizing { employeeCount, locationCount, sizeOverride? }"],
+  ["post", "/onboarding/complete", "session", "", "Create the organisation from the saved session in one transaction (10/min). Repeating returns the same organisation (`alreadyCreated`)", "sessionId, confirmed (true)"],
+
+  ["get", "/organisations/{organisationId}/workspace", "tenant", "", "Template profile, modules with their state, and workflow and AI agent presets"],
+  ["patch", "/organisations/{organisationId}/workspace/modules/{moduleKey}", "tenant", "settings.manage", "Switch a module on or off (dependencies checked both ways; modules not built yet are recorded as requested)", "enabled"],
+  ["post", "/organisations/{organisationId}/workspace/workflows/{workflowId}/approve", "tenant", "settings.manage", "Approve a workflow preset: its automation rule starts running"],
+  ["post", "/organisations/{organisationId}/workspace/workflows/{workflowId}/dismiss", "tenant", "settings.manage", "Dismiss a workflow preset; its automation rule stays off"],
 
   ["get", "/organisations/{organisationId}/access", "tenant", "", "The caller's role and permissions in this organisation"],
   ["get", "/organisations/{organisationId}/settings", "tenant", "", "Organisation profile, public lead key and privacy notice"],
@@ -125,11 +137,41 @@ const R = [
   ["get", "/public-api/v1/customers", "apikey", "customers:read", "List customers"],
   ["get", "/public/lead-capture/{key}", "public", "", "What the public enquiry form shows: organisation name, purpose, consent wording, privacy notice link (30/min per IP)"],
   ["post", "/public/lead-capture/{key}", "public", "", "Submit the public enquiry form (8/min per IP; body ≤ 16 KB; optional unticked consent box)", "fullName, phone? | email?, city?, contactConsent?, website (honeypot)"],
+  ["post", "/platform/auth/login", "public", "", "Admin console sign-in (5/min): always continues to a second factor (or its setup)", "email, password"],
+  ["post", "/platform/auth/mfa/setup", "public", "", "Set up two-step verification during admin sign-in", "mfaToken"],
+  ["post", "/platform/auth/mfa/enable", "public", "", "Turn two-step verification on and finish admin sign-in", "mfaToken, code"],
+  ["post", "/platform/auth/mfa/verify", "public", "", "Second admin sign-in step: TOTP or recovery code", "mfaToken, code"],
+  ["post", "/platform/auth/logout", "admin", "", "End the admin console session"],
+  ["get", "/platform/auth/me", "admin", "", "The signed-in platform admin and their permissions"],
+  ["get", "/platform/dashboard", "admin", "", "Platform totals"],
+  ["get", "/platform/health", "admin", "system.view", "Database, security checks and background jobs"],
+  ["get", "/platform/tenants", "admin", "tenants.view", "Organisations (search, status, cursor)"],
+  ["get", "/platform/tenants/{id}", "admin", "tenants.view", "One organisation: members, usage, features, access history, recent activity"],
+  ["post", "/platform/tenants", "admin", "tenants.manage", "Create an organisation and its owner"],
+  ["patch", "/platform/tenants/{id}", "admin", "tenants.manage", "Suspend, reactivate, change plan or feature switches"],
+  ["post", "/platform/tenants/{id}/access", "admin", "tenants.enter", "Switch into an organisation for a limited time, with a recorded reason (10/min)"],
+  ["post", "/platform/tenants/{id}/access/{grantId}/end", "admin", "tenants.enter", "End an access grant"],
+  ["get", "/platform/users", "admin", "users.view", "Users (search, cursor)"],
+  ["get", "/platform/users/{id}", "admin", "users.view", "One user: organisations, sign-ins, sessions"],
+  ["post", "/platform/users/{id}/{action}", "admin", "users.manage", "suspend, restore, delete, sign-out or password-reset a user"],
+  ["get", "/platform/admins", "admin", "super", "Platform admins and roles (super admins only)"],
+  ["post", "/platform/admins", "admin", "super", "Add a platform admin"],
+  ["patch", "/platform/admins/{id}", "admin", "super", "Change a platform admin"],
+  ["delete", "/platform/admins/{id}", "admin", "super", "Remove a platform admin (one super admin always remains)"],
+  ["post", "/platform/roles", "admin", "super", "Create a platform role"],
+  ["patch", "/platform/roles/{id}", "admin", "super", "Change a platform role"],
+  ["delete", "/platform/roles/{id}", "admin", "super", "Delete a platform role nobody holds"],
+  ["get", "/platform/settings", "admin", "tenants.view", "Feature defaults, sign-up switch and plans"],
+  ["patch", "/platform/settings", "admin", "settings.manage", "Change feature defaults or the sign-up switch"],
+  ["post", "/platform/plans", "admin", "plans.manage", "Create a plan"],
+  ["patch", "/platform/plans/{id}", "admin", "plans.manage", "Change a plan"],
+  ["get", "/platform/audit", "admin", "audit.view", "Platform audit log (append-only)"],
+  ["get", "/platform/logins", "admin", "audit.view", "Sign-in history, workspace and admin console"],
   ["get", "/webhooks/meta/whatsapp", "meta", "", "Meta subscription verification (hub.verify_token)"],
   ["post", "/webhooks/meta/whatsapp", "meta", "", "Delivery statuses and STOP replies; X-Hub-Signature-256 required; each event applied once, atomically"],
 ];
 
-const security = { public: "[]", session: "\n        - session: []", tenant: "\n        - session: []", apikey: "\n        - apiKey: []", meta: "\n        - metaSignature: []" };
+const security = { public: "[]", session: "\n        - session: []", tenant: "\n        - session: []", apikey: "\n        - apiKey: []", meta: "\n        - metaSignature: []", admin: "\n        - adminSession: []" };
 const q = (s) => JSON.stringify(s);
 const paths = new Map();
 for (const [method, path, auth, perm, summary, body] of R) {
@@ -140,6 +182,7 @@ for (const [method, path, auth, perm, summary, body] of R) {
   const notes = [];
   if (auth === "tenant") notes.push(`Requires an active membership.${perm === "owner" ? " Owner only." : perm ? ` Permission: \`${perm}\`.` : method === "get" ? "" : " Read-only roles are refused."}`);
   if (auth === "apikey") notes.push(`API key scope: \`${perm}\`.`);
+  if (auth === "admin") notes.push(`Admin console session (two-step verification, IP allow-list).${perm === "super" ? " Super admins only." : perm ? ` Platform permission: \`${perm}\`.` : ""}`);
   if (body) notes.push(`Body (JSON): ${body}.`);
   if (notes.length) op += `      description: ${q(notes.join(" "))}\n`;
   if (params.length) op += `      parameters:\n${params.map((p) => `        - { name: ${p}, in: path, required: true, schema: { type: string } }`).join("\n")}\n`;
@@ -165,6 +208,7 @@ servers:
 components:
   securitySchemes:
     session: { type: apiKey, in: cookie, name: zyva_session }
+    adminSession: { type: apiKey, in: cookie, name: zyva_admin_session, description: "Admin console only; sent to /api/v1/platform" }
     apiKey: { type: http, scheme: bearer, bearerFormat: "zk_<prefix>_<secret>" }
     metaSignature: { type: apiKey, in: header, name: X-Hub-Signature-256, description: "sha256=HMAC-SHA256(META_APP_SECRET, raw body)" }
   responses:

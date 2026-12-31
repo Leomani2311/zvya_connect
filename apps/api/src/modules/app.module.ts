@@ -18,12 +18,13 @@ import { SetupController } from "./setup/setup.controller.js";
 import { SetupService } from "./setup/setup.service.js";
 import { TeamModule } from "./team/team.module.js";
 import { PlatformModule } from "./platform/platform.controller.js";
+import { OnboardingModule } from "./onboarding/onboarding.module.js";
 
 // DataModule is listed before CrmModule so its fixed paths (/customers/export,
 // /customers/duplicates, /customers/import) register before /customers/:customerId.
 @Module({
   // One rate limiter for the whole API, on every route; routes with sensitive actions set lower limits with @Throttle.
-  imports: [ThrottlerModule.forRoot([{ ttl: 60_000, limit: DEFAULT_REQUESTS_PER_MINUTE() }]), AuthModule, CoreModule, DataModule, CrmModule, AutomationModule, ReportsModule, MessagingModule, IntegrationsModule, TeamModule, PlatformModule],
+  imports: [ThrottlerModule.forRoot([{ ttl: 60_000, limit: DEFAULT_REQUESTS_PER_MINUTE() }]), AuthModule, CoreModule, DataModule, CrmModule, AutomationModule, ReportsModule, MessagingModule, IntegrationsModule, TeamModule, PlatformModule, OnboardingModule],
   controllers: [HealthController, SetupController, AppointmentsController],
   providers: [ShutdownService, SetupService, AppointmentsService, { provide: APP_GUARD, useClass: ClientThrottlerGuard }],
 })

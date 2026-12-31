@@ -4,6 +4,7 @@ import type { AutomationTrigger, Prisma } from "@zyva/database";
 import { AuditService, changedFields } from "../core/audit.service.js";
 import { DatabaseService } from "../core/database.service.js";
 import { ScheduleService } from "../core/schedule.service.js";
+import { featuresFor } from "../core/features.js";
 import type { Ctx } from "../core/request-context.js";
 import { parse } from "../core/validation.js";
 
@@ -100,6 +101,9 @@ export class AutomationService {
 
   /** Run active rules for a trigger against one lead, inside the caller's transaction. Returns the lead as changed. */
   async run(tx: Prisma.TransactionClient, ctx: Ctx, trigger: AutomationTrigger, lead: AutomationLead, change?: { toStageId: string }) {
+    // Rules do not run while automation is switched off (platform switch, or the Workflow
+    // Automation module of a templated organisation), even if they are still marked active.
+    if (!(ctx.features ?? await featuresFor(ctx.organisationId)).automation) return { ...lead };
     const rules = await tx.automationRule.findMany({ where: { organisationId: ctx.organisationId, trigger, active: true }, orderBy: [{ position: "asc" }, { createdAt: "asc" }] });
     let current = { ...lead };
     for (const rule of rules) {

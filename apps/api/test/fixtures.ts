@@ -78,7 +78,13 @@ export async function populateEveryTable(tenant: Tenant) {
     await tx.followUpTask.create({ data: { organisationId: o, customerId: customer.id, title: "Test follow-up", dueAt: new Date(Date.now() + 3_600_000) } });
     await tx.auditLog.create({ data: { organisationId: o, action: "test.populated", objectType: "Organisation" } });
     await tx.integrationEvent.create({ data: { organisationId: o, provider: "META_WHATSAPP", providerEventId: `test-${randomUUID()}`, payloadDigest: "-" } });
-    await tx.automationRule.create({ data: { organisationId: o, name: `Rule ${tag}`, trigger: "LEAD_CREATED", actions: [] } });
+    const rule = await tx.automationRule.create({ data: { organisationId: o, name: `Rule ${tag}`, trigger: "LEAD_CREATED", actions: [] } });
+    const version = await tx.businessTemplateVersion.findFirstOrThrow({ where: { status: "PUBLISHED", template: { isDefault: true } }, select: { id: true, templateId: true } });
+    await tx.organisationProfile.create({ data: { organisationId: o, templateId: version.templateId, templateVersionId: version.id, industryKey: "other", categoryKey: "other_general", businessSize: "MICRO", employeeCount: 3, locationCount: 1, country: "IN", currency: "INR", configuration: {} } });
+    // Every available module on, so a populated organisation keeps all its features.
+    const modules = await tx.platformModule.findMany({ where: { availability: "AVAILABLE" }, select: { key: true } });
+    await tx.organisationModule.createMany({ data: modules.map((m) => ({ organisationId: o, moduleKey: m.key, status: "ENABLED" as const })) });
+    await tx.organisationWorkflow.create({ data: { organisationId: o, kind: "AUTOMATION", presetKey: `preset_${tag}`, name: "Test preset", moduleKey: "workflows", status: "PENDING_APPROVAL", definition: {}, automationRuleId: rule.id } });
     await tx.sourceSpend.create({ data: { organisationId: o, source: "Google Ads", month: new Date(Date.UTC(2026, 0, 1)), amountPaise: 100n } });
     await tx.channelConfig.create({ data: { organisationId: o, channel: "EMAIL", provider: "test", sender: `sender-${tag}@example.test` } });
     const template = await tx.messageTemplate.create({ data: { organisationId: o, name: `Template ${tag}`, channel: "EMAIL", purpose: "SERVICE", body: "Hello" } });
@@ -96,6 +102,7 @@ export async function populateEveryTable(tenant: Tenant) {
 const TENANT_TABLES = [
   "TenantAccessGrant", "OutboxJob", "AuditLog", "LeadEvent", "Message", "Campaign", "MessageTemplate", "Appointment", "FollowUpTask",
   "ConsentRecord", "CustomerTag", "Tag", "Lead", "Customer", "LeadStage", "Pipeline", "LeadSource",
+  "OrganisationWorkflow", "OrganisationModule", "OrganisationProfile",
   "CustomFieldDefinition", "AutomationRule", "SourceSpend", "ChannelConfig", "WebhookEndpoint", "ApiKey",
   "ShiftAssignment", "Shift", "Membership", "Role", "TeamCategory", "Branch", "IntegrationEvent",
 ];
@@ -118,6 +125,7 @@ export async function cleanupTenants() {
       await tx.$executeRawUnsafe(`DELETE FROM "LoginEvent" WHERE "userId" = ANY($1::uuid[]) OR "email" LIKE 'rls-test+%'`, userIds);
     });
     await tx.$executeRawUnsafe(`DELETE FROM "PlatformAdmin" WHERE "userId" = ANY($1::uuid[])`, userIds);
+    await tx.$executeRawUnsafe(`DELETE FROM "OnboardingSession" WHERE "userId" = ANY($1::uuid[])`, userIds);
     await tx.$executeRawUnsafe(`DELETE FROM "PlatformRole" WHERE "id" = ANY($1::uuid[])`, [...created.roleIds]);
     await tx.$executeRawUnsafe(`DELETE FROM "Organisation" WHERE "id" = ANY($1::uuid[])`, organisationIds);
     await tx.$executeRawUnsafe(`DELETE FROM "Plan" WHERE "id" = ANY($1::uuid[])`, [...created.planIds]);

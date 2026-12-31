@@ -6,7 +6,7 @@ import { EmailService } from "../auth/email.service.js";
 import { AuditService } from "../core/audit.service.js";
 import { DatabaseService } from "../core/database.service.js";
 import { createOrganisationDefaults } from "../core/defaults.js";
-import { effectiveFeatures, FEATURE_DEFAULTS_KEY, FEATURE_KEYS, FEATURES, featureDefaults, forgetFeatureDefaults, isFeatureKey, toFeaturePartial } from "../core/features.js";
+import { FEATURE_DEFAULTS_KEY, organisationFeatures, FEATURE_KEYS, FEATURES, featureDefaults, forgetFeatureDefaults, isFeatureKey, toFeaturePartial } from "../core/features.js";
 import { countCustomers, countUsers } from "../core/limits.js";
 import { hashPassword } from "../core/password.js";
 import { newToken } from "../core/tokens.js";
@@ -178,7 +178,7 @@ export class PlatformService {
     const { featureOverrides, _count, ...details } = organisation;
     return {
       ...details, branches: _count.branches,
-      features: { effective: await effectiveFeatures(featureOverrides), overrides: toFeaturePartial(featureOverrides), defaults: await featureDefaults() },
+      features: { effective: await organisationFeatures(id, featureOverrides), overrides: toFeaturePartial(featureOverrides), defaults: await featureDefaults() },
       usage: { users, customers, openLeads, messagesThisMonth: messages },
       members: members.map(({ user, ...m }) => ({ ...m, userId: user.id, fullName: user.fullName, email: user.email, accountStatus: user.deletedAt ? "deleted" : user.disabledAt ? "suspended" : "active" })),
       accessGrants: grants.map((g) => ({ id: g.id, admin: g.user, reason: g.reason, createdAt: g.createdAt, expiresAt: g.expiresAt, endedAt: g.endedAt, live: !g.endedAt && g.expiresAt > new Date() })),

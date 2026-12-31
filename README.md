@@ -9,6 +9,7 @@ clinical records or hospital management system.
 - [PRD](docs/PRD.md) · [Architecture](docs/ARCHITECTURE.md) · [Database model](docs/DATABASE.md)
 - [Prisma schema](packages/database/prisma/schema.prisma) · [OpenAPI contract](docs/openapi.yaml) (generated; checked by tests)
 - [Security](docs/SECURITY.md) · [Database roles](docs/DATABASE_ROLES.md) · [Encryption keys and sign-in protection](docs/SECURITY_KEYS.md) · [Data retention](docs/DATA_RETENTION.md) · [Web app on S3 + CloudFront](docs/DEPLOY_WEB.md) · [API container](docs/CONTAINER.md) · [Background worker](docs/WORKER.md)
+- [Template-first onboarding](docs/ONBOARDING.md)
 - [UI inventory](docs/UI_UX.md) · [AWS plan](docs/AWS.md) · [Roadmap and risks](docs/ROADMAP.md) · [Local development](docs/DEVELOPMENT.md)
 
 ## What is built
@@ -50,6 +51,15 @@ clinical records or hospital management system.
   - A public website enquiry form, with privacy notice and optional consent.
   - A scoped public API with API keys.
   - Signed outbound webhooks.
+- **Business templates (in progress, see [docs/ONBOARDING.md](docs/ONBOARDING.md)):**
+  - An industry catalogue of 10 industries and 51 business categories.
+  - Five business sizes and 15 modules. Payments, Customer Support and AI Agents are marked
+    "coming soon".
+  - A fully configured Clinic template, plus a default template for every other category.
+  - An onboarding API with autosave and transactional, idempotent organisation creation.
+  - Modules that switch features on and off on the server, and workflow presets that start only
+    once approved.
+  - The wizard screens and template administration are the next phases.
 - **Security:** see [docs/SECURITY.md](docs/SECURITY.md).
   - PostgreSQL row-level security on every tenant table, plus role separation for production.
   - Append-only audit and consent records.

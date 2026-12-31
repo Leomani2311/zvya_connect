@@ -16,6 +16,7 @@ servers:
 components:
   securitySchemes:
     session: { type: apiKey, in: cookie, name: zyva_session }
+    adminSession: { type: apiKey, in: cookie, name: zyva_admin_session, description: "Admin console only; sent to /api/v1/platform" }
     apiKey: { type: http, scheme: bearer, bearerFormat: "zk_<prefix>_<secret>" }
     metaSignature: { type: apiKey, in: header, name: X-Hub-Signature-256, description: "sha256=HMAC-SHA256(META_APP_SECRET, raw body)" }
   responses:
@@ -252,6 +253,132 @@ paths:
         content:
           application/json:
             schema: { type: object }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /onboarding/catalog:
+    get:
+      summary: "Industries with their categories and the template each uses, business sizes, modules and wizard steps"
+      tags: ["onboarding"]
+      security: 
+        - session: []
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /onboarding/session:
+    get:
+      summary: "The caller's onboarding in progress (answers and step), or null"
+      tags: ["onboarding"]
+      security: 
+        - session: []
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    put:
+      summary: "Autosave the answers so far (120/min); starts a session on first save. One in progress per user"
+      tags: ["onboarding"]
+      security: 
+        - session: []
+      description: "Body (JSON): step, data { industryKey?, categoryKey?, sizing?, modules?, workflows?, aiAgents?, details? }."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: "Discard the onboarding in progress (kept as abandoned)"
+      tags: ["onboarding"]
+      security: 
+        - session: []
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /onboarding/recommendation:
+    post:
+      summary: "Recommended modules, workflows, AI agents, roles and settings for a category and size"
+      tags: ["onboarding"]
+      security: 
+        - session: []
+      description: "Body (JSON): categoryKey, sizing { employeeCount, locationCount, sizeOverride? }."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /onboarding/complete:
+    post:
+      summary: "Create the organisation from the saved session in one transaction (10/min). Repeating returns the same organisation (`alreadyCreated`)"
+      tags: ["onboarding"]
+      security: 
+        - session: []
+      description: "Body (JSON): sessionId, confirmed (true)."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/workspace:
+    get:
+      summary: "Template profile, modules with their state, and workflow and AI agent presets"
+      tags: ["workspace"]
+      security: 
+        - session: []
+      description: "Requires an active membership."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/workspace/modules/{moduleKey}:
+    patch:
+      summary: "Switch a module on or off (dependencies checked both ways; modules not built yet are recorded as requested)"
+      tags: ["workspace"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `settings.manage`. Body (JSON): enabled."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: moduleKey, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/workspace/workflows/{workflowId}/approve:
+    post:
+      summary: "Approve a workflow preset: its automation rule starts running"
+      tags: ["workspace"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `settings.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: workflowId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/workspace/workflows/{workflowId}/dismiss:
+    post:
+      summary: "Dismiss a workflow preset; its automation rule stays off"
+      tags: ["workspace"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `settings.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: workflowId, in: path, required: true, schema: { type: string } }
       responses:
         "2XX": { description: OK }
         "4XX": { $ref: "#/components/responses/Error" }
@@ -1223,11 +1350,11 @@ paths:
         "4XX": { $ref: "#/components/responses/Error" }
   /organisations/{organisationId}/messages:
     post:
-      summary: "Queue one message (consent checked now and again at send time; blocked messages are recorded)"
+      summary: "Send one message (consent checked; blocked messages are recorded)"
       tags: ["messages"]
       security: 
         - session: []
-      description: "Requires an active membership. Permission: `records.write`. Answers with the message as QUEUED (or BLOCKED / FAILED at once); the background worker sends it. Poll the customer's messages for the result."
+      description: "Requires an active membership. Permission: `records.write`."
       parameters:
         - { name: organisationId, in: path, required: true, schema: { type: string } }
       responses:
@@ -1250,7 +1377,7 @@ paths:
       tags: ["campaigns"]
       security: 
         - session: []
-      description: "Requires an active membership. Permission: `campaigns.manage`. The campaign is created as SENDING and sent by the background worker; `total` is an estimate until the worker fixes the recipient list. Poll GET /campaigns for progress."
+      description: "Requires an active membership. Permission: `campaigns.manage`."
       parameters:
         - { name: organisationId, in: path, required: true, schema: { type: string } }
       responses:
@@ -1419,6 +1546,340 @@ paths:
         content:
           application/json:
             schema: { type: object }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/auth/login:
+    post:
+      summary: "Admin console sign-in (5/min): always continues to a second factor (or its setup)"
+      tags: ["platform"]
+      security: []
+      description: "Body (JSON): email, password."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/auth/mfa/setup:
+    post:
+      summary: "Set up two-step verification during admin sign-in"
+      tags: ["platform"]
+      security: []
+      description: "Body (JSON): mfaToken."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/auth/mfa/enable:
+    post:
+      summary: "Turn two-step verification on and finish admin sign-in"
+      tags: ["platform"]
+      security: []
+      description: "Body (JSON): mfaToken, code."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/auth/mfa/verify:
+    post:
+      summary: "Second admin sign-in step: TOTP or recovery code"
+      tags: ["platform"]
+      security: []
+      description: "Body (JSON): mfaToken, code."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/auth/logout:
+    post:
+      summary: "End the admin console session"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list)."
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/auth/me:
+    get:
+      summary: "The signed-in platform admin and their permissions"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list)."
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/dashboard:
+    get:
+      summary: "Platform totals"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list)."
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/health:
+    get:
+      summary: "Database, security checks and background jobs"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `system.view`."
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/tenants:
+    get:
+      summary: "Organisations (search, status, cursor)"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `tenants.view`."
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    post:
+      summary: "Create an organisation and its owner"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `tenants.manage`."
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/tenants/{id}:
+    get:
+      summary: "One organisation: members, usage, features, access history, recent activity"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `tenants.view`."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    patch:
+      summary: "Suspend, reactivate, change plan or feature switches"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `tenants.manage`."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/tenants/{id}/access:
+    post:
+      summary: "Switch into an organisation for a limited time, with a recorded reason (10/min)"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `tenants.enter`."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/tenants/{id}/access/{grantId}/end:
+    post:
+      summary: "End an access grant"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `tenants.enter`."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: grantId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/users:
+    get:
+      summary: "Users (search, cursor)"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `users.view`."
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/users/{id}:
+    get:
+      summary: "One user: organisations, sign-ins, sessions"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `users.view`."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/users/{id}/{action}:
+    post:
+      summary: "suspend, restore, delete, sign-out or password-reset a user"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `users.manage`."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: action, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/admins:
+    get:
+      summary: "Platform admins and roles (super admins only)"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Super admins only."
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    post:
+      summary: "Add a platform admin"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Super admins only."
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/admins/{id}:
+    patch:
+      summary: "Change a platform admin"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Super admins only."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: "Remove a platform admin (one super admin always remains)"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Super admins only."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/roles:
+    post:
+      summary: "Create a platform role"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Super admins only."
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/roles/{id}:
+    patch:
+      summary: "Change a platform role"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Super admins only."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: "Delete a platform role nobody holds"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Super admins only."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/settings:
+    get:
+      summary: "Feature defaults, sign-up switch and plans"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `tenants.view`."
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    patch:
+      summary: "Change feature defaults or the sign-up switch"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `settings.manage`."
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/plans:
+    post:
+      summary: "Create a plan"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `plans.manage`."
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/plans/{id}:
+    patch:
+      summary: "Change a plan"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `plans.manage`."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/audit:
+    get:
+      summary: "Platform audit log (append-only)"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `audit.view`."
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/logins:
+    get:
+      summary: "Sign-in history, workspace and admin console"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `audit.view`."
       responses:
         "2XX": { description: OK }
         "4XX": { $ref: "#/components/responses/Error" }

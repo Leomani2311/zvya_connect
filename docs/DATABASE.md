@@ -51,6 +51,19 @@ erDiagram
 
 `channel_connections`, `conversations`, `messages`, `message_events`, `attachments`, `campaigns`, `campaign_audiences`, `campaign_messages`, `automation_workflows`, `automation_executions`, `subscriptions`, `invoices`, and `usage_records`. Keep raw webhook payloads minimized, encrypted, and short-lived; retain normalized event facts needed for reconciliation.
 
+## Business templates and onboarding
+
+Global catalogue: `Industry`, `BusinessCategory`, `BusinessSizeProfile`, `PlatformModule`,
+`BusinessTemplate`, `BusinessTemplateVersion`. Anyone can read these; only the system context
+writes them, and published versions are frozen.
+
+Per organisation: `OrganisationProfile` (template, version, size, and a configuration copy),
+`OrganisationModule` and `OrganisationWorkflow`, all protected by tenant row-level security.
+
+Per user: `OnboardingSession`, with one in progress per user.
+
+See [ONBOARDING.md](ONBOARDING.md).
+
 ## Indexing and retention
 
 Indexes start with tenant ID for tenant-owned access, then common filters such as `(organisation_id,status,created_at)`, owner, branch, normalized phone/email, due date, stage order, and provider event ID. Use trigram/full-text search only after selecting privacy and performance implications. Define retention by data class and legal purpose before production; soft deletion is not a retention policy. Exports and webhook raw payloads need automatic expiration.

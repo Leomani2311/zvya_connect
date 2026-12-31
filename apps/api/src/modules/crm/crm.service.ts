@@ -1,7 +1,7 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from "@nestjs/common";
 import { z } from "zod";
 import { runAsSystem, setDbContext, type LeadStatus, type Prisma, type StageOutcome } from "@zyva/database";
-import { effectiveFeatures } from "../core/features.js";
+import { organisationFeatures } from "../core/features.js";
 import { assertWithinLimit } from "../core/limits.js";
 import { resolveCustomFields } from "../core/custom-fields.js";
 import { AutomationService } from "../automation/automation.service.js";
@@ -130,12 +130,12 @@ export class CrmService {
     // System context: the public key is what identifies the organisation.
     const organisation = await runAsSystem(() => this.db.client.organisation.findFirst({
       where: { publicLeadKey: publicKey, status: "ACTIVE", deletedAt: null },
-      select: { name: true, privacyNoticeUrl: true, privacyNoticeVersion: true, featureOverrides: true },
+      select: { id: true, name: true, privacyNoticeUrl: true, privacyNoticeVersion: true, featureOverrides: true },
     }));
     if (!organisation) throw new NotFoundException();
     // A form that is switched off looks like one that does not exist.
-    if (!(await effectiveFeatures(organisation.featureOverrides)).leadCapture) throw new NotFoundException();
-    const { featureOverrides: _features, ...details } = organisation;
+    if (!(await organisationFeatures(organisation.id, organisation.featureOverrides)).leadCapture) throw new NotFoundException();
+    const { featureOverrides: _features, id: _id, ...details } = organisation;
     return { ...details, purpose: CAPTURE_PURPOSE(organisation.name), consentText: CAPTURE_CONSENT_TEXT(organisation.name), consentTextVersion: CAPTURE_CONSENT_VERSION };
   }
 
@@ -173,7 +173,7 @@ export class CrmService {
     const organisation = await runAsSystem(() => this.db.client.organisation.findFirst({
       where: { publicLeadKey: publicKey, status: "ACTIVE", deletedAt: null }, select: { id: true, name: true, privacyNoticeUrl: true, privacyNoticeVersion: true, featureOverrides: true },
     }));
-    if (!organisation || !(await effectiveFeatures(organisation.featureOverrides)).leadCapture) throw new NotFoundException();
+    if (!organisation || !(await organisationFeatures(organisation.id, organisation.featureOverrides)).leadCapture) throw new NotFoundException();
     const organisationId = organisation.id;
     /** Consent for each channel the person gave details for, with what they were shown. */
     const recordConsent = async (tx: Prisma.TransactionClient, customerId: string, leadId: string | null) => {
