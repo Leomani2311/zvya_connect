@@ -12,7 +12,7 @@ import { encryptSecret } from "../core/crypto.js";
  * idempotent. The worker also holds a claim on the OutboxJob row while a job runs and marks it
  * completed, so a second copy of a finished job is skipped.
  */
-export const JOB_TYPES = ["message.send", "campaign.run", "webhook.deliver", "email.account", "email.invitation"] as const;
+export const JOB_TYPES = ["message.send", "campaign.run", "webhook.deliver", "email.account", "email.invitation", "email.platform_invitation", "email.billing_reminder"] as const;
 export type JobType = (typeof JOB_TYPES)[number];
 
 export type JobPayloads = {
@@ -25,6 +25,10 @@ export type JobPayloads = {
   /** Verification or password-reset email. The token is encrypted (it is a credential until used). */
   "email.account": { kind: "verify" | "reset"; userId: string; tokenEnc: string };
   "email.invitation": { membershipId: string; tokenEnc: string };
+  /** Invitation to the platform admin team (no organisation). */
+  "email.platform_invitation": { invitationId: string; tokenEnc: string };
+  /** A paid subscription's period ends in a week or a day, or has ended (grace). Queued by the sweeper. */
+  "email.billing_reminder": { subscriptionId: string; periodEnd: string; stage: "week" | "day" | "grace" };
 };
 
 export type Job<T extends JobType = JobType> = { id: string; type: T; organisationId: string | null; payload: JobPayloads[T] };

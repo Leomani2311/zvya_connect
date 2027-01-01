@@ -23,14 +23,16 @@ export default function LoginPage() {
   const [code, setCode] = useState("");
   useEffect(() => {
     const query = new URLSearchParams(window.location.search);
-    if (query.get("created") === "1") setNotice(query.get("verified") === "1" ? "Workspace created. Email verification is bypassed for local development." : "Workspace created. Check your inbox to verify your email before signing in.");
+    if (query.get("created") === "1") setNotice(query.get("verified") === "1" ? "Account created. Email verification is bypassed for local development. Sign in to set up your workspace." : "Account created. Check your inbox to verify your email, then sign in to set up your workspace.");
   }, []);
 
   function finish(result: LoginResponse) {
-    const organisationId = result.organisations[0]?.organisation.id;
-    if (!organisationId) throw new Error("Your account has no active organisation. Contact your organisation owner.");
-    localStorage.setItem("zyva_organisation", organisationId);
     localStorage.setItem("zyva_user_name", result.user.fullName);
+    const organisationId = result.organisations[0]?.organisation.id;
+    // No organisation yet (new account, or every membership ended): set one up, or resume setup.
+    if (!organisationId) { localStorage.removeItem("zyva_organisation"); router.push("/onboarding"); return; }
+    const saved = localStorage.getItem("zyva_organisation");
+    if (!result.organisations.some((item) => item.organisation.id === saved)) localStorage.setItem("zyva_organisation", organisationId);
     router.push("/dashboard");
   }
 
@@ -63,7 +65,7 @@ export default function LoginPage() {
   }
 
   return <main className="login-screen">
-    <AuthAside title={<>Every enquiry deserves a <em>thoughtful</em> follow-up.</>} text="Bring your healthcare relationships, team follow-ups, and customer conversations into one clear workspace." points={["Leads, customers and appointments in one place", "Consent-aware WhatsApp, SMS and email", "Each clinic's data kept strictly separate"]} />
+    <AuthAside title={<>Every enquiry deserves a <em>thoughtful</em> follow-up.</>} text="Bring your customer relationships, team follow-ups, and conversations into one clear workspace, whatever your business." points={["Leads, customers and bookings in one place", "Consent-aware WhatsApp, SMS and email", "Each organisation's data kept strictly separate"]} />
     <section className="login-main"><div className="login-card">
       {mfaToken ? <>
         <div className="eyebrow">Two-step verification</div><h2>Enter your code</h2><p>Open your authenticator app and enter the 6-digit code for Zyva Connect. Lost your phone? Enter one of your recovery codes instead.</p>
@@ -77,19 +79,21 @@ export default function LoginPage() {
       <div className="eyebrow">Welcome back</div><h2>Sign in to your workspace</h2><p>Use your Zyva Connect team account to continue.</p>
       <form onSubmit={submit}>
         {notice && <div className="form-message success" role="status">{notice}</div>}
-        <div className="field"><label htmlFor="email">Work email</label><input id="email" type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@clinic.com" /></div>
+        <div className="field"><label htmlFor="email">Work email</label><input id="email" type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@company.com" /></div>
         <div className="field"><label htmlFor="password">Password</label><input id="password" type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Enter your password" /></div>
-        {process.env.NEXT_PUBLIC_DEMO_LOGIN_ENABLED === "true" && <div style={{ display: "flex", gap: 8 }}>
-          <button type="button" className="demo-fill" onClick={() => { setEmail("admin@zyvaconnect.com"); setPassword("ZyvaDemo!2026"); }}>Fill demo admin (owner)</button>
-          <button type="button" className="demo-fill" onClick={() => { setEmail("demo@zyvaconnect.com"); setPassword("ZyvaDemo!2026"); }}>Fill demo staff</button>
-        </div>}
-        <div style={{ textAlign: "right", margin: "-5px 0 13px" }}><Link href="/forgot-password" style={{ color: "var(--brand-blue)", textDecoration: "none", fontSize: 10, fontWeight: 650 }}>Forgot password?</Link></div>
+        <div className="login-row">
+          {process.env.NEXT_PUBLIC_DEMO_LOGIN_ENABLED === "true" ? <div className="demo-fills"><span>Demo:</span>
+            <button type="button" className="chip-button" title="Fill demo admin (owner)" onClick={() => { setEmail("admin@zyvaconnect.com"); setPassword("ZyvaDemo!2026"); }}>Owner</button>
+            <button type="button" className="chip-button" title="Fill demo staff" onClick={() => { setEmail("demo@zyvaconnect.com"); setPassword("ZyvaDemo!2026"); }}>Staff</button>
+          </div> : <span />}
+          <Link href="/forgot-password" className="text-link">Forgot password?</Link>
+        </div>
         {error && <div className="form-message" role="alert">{error} {error.toLowerCase().includes("verify") && <button type="button" onClick={() => void resendVerification()} disabled={resending} style={{ marginLeft: 6, border: 0, background: "transparent", color: "var(--brand-blue)", fontWeight: 700, cursor: "pointer" }}>{resending ? "Sending…" : "Resend link"}</button>}</div>}
         {resendState && <div className="form-message success" role="status">{resendState}</div>}
         <button className="button wide" disabled={busy}>{busy ? "Signing in…" : <>Sign in <ArrowRight size={15} /></>}</button>
       </form>
       </>}
-      <div className="login-foot">New to Zyva Connect? <Link href="/register" style={{ color: "var(--brand-blue)", fontWeight: 700, textDecoration: "none" }}>Create an organisation</Link>{process.env.NODE_ENV === "development" && process.env.NEXT_PUBLIC_DEMO_LOGIN_ENABLED === "true" && <><br /><br /><Link href="/platform-login" style={{ color: "var(--brand-blue)", fontWeight: 700, textDecoration: "none" }}>Superadmin demo sign in</Link></>}<br /><br />By continuing, you agree to use this workspace for customer relationship management. Do not enter clinical records.</div>
+      <div className="login-foot">New to Zyva Connect? <Link href="/register" style={{ color: "var(--brand-blue)", fontWeight: 700, textDecoration: "none" }}>Create an organisation</Link>{process.env.NODE_ENV === "development" && process.env.NEXT_PUBLIC_DEMO_LOGIN_ENABLED === "true" && <><br /><br /><Link href="/platform-login" style={{ color: "var(--brand-blue)", fontWeight: 700, textDecoration: "none" }}>Superadmin demo sign in</Link></>}<br /><br />By continuing, you agree to use this workspace for customer relationship management. Do not enter medical records or other sensitive personal data.</div>
     </div></section>
   </main>;
 }

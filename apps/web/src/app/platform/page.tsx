@@ -1,68 +1,53 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import { Metric, PlatformShell, StatusBadge, actionLabel, day, rupees, when } from "@/components/platform-shell";
 import { api } from "@/lib/api";
 
-type AdminMe = { user: { fullName: string; email: string }; superAdmin: boolean };
+// A limited admin (scoped) gets only their organisations and members; the platform-wide parts are null.
 type Overview = {
+  scoped?: true;
   tenants: { total: number; active: number; suspended: number; newLast30Days: number };
-  users: { total: number; suspended: number; locked: number; activeLast30Days: number };
-  sessions: { active: number };
-  signIns: { last24Hours: number; failedLast24Hours: number };
-  jobs: { pending: number; failing: number; stuckMinutes: number | null };
-  alerts: Array<{ level: string; message: string }>;
+  users: { total: number; suspended: number; locked: number; activeLast30Days: number | null };
+  sessions: { active: number } | null;
+  signIns: { last24Hours: number; failedLast24Hours: number } | null;
+  revenue: { monthlyListPricePaise: number; payingOrganisations: number } | null;
+  jobs: { pending: number; failing: number; stuckMinutes: number | null } | null;
+  alerts: Array<{ level: "warning" | "danger"; message: string }>;
+  recentActivity: Array<{ id: string; action: string; targetType: string; createdAt: string; actor: { fullName: string; email: string } | null }>;
   newestOrganisations: Array<{ id: string; name: string; status: string; createdAt: string; plan: { name: string } | null }>;
 };
 
-export default function PlatformPage() {
-  const router = useRouter();
-  const [admin, setAdmin] = useState<AdminMe | null>(null);
+export default function PlatformOverviewPage() {
   const [data, setData] = useState<Overview | null>(null);
   const [error, setError] = useState("");
-  const [busy, setBusy] = useState(true);
+  useEffect(() => { api<Overview>("/platform/dashboard").then(setData).catch((e) => setError(e instanceof Error ? e.message : "Could not load the overview")); }, []);
 
-  useEffect(() => {
-    let active = true;
-    Promise.all([api<AdminMe>("/platform/auth/me"), api<Overview>("/platform/dashboard")])
-      .then(([me, overview]) => { if (active) { setAdmin(me); setData(overview); } })
-      .catch((e) => { if (active) { setError(e instanceof Error ? e.message : "Unable to load the platform dashboard"); } })
-      .finally(() => { if (active) setBusy(false); });
-    return () => { active = false; };
-  }, []);
-
-  async function signOut() {
-    await api("/platform/auth/logout", { method: "POST" }).catch(() => undefined);
-    router.replace("/platform-login");
-  }
-
-  return <main style={{ minHeight: "100vh", padding: "32px clamp(18px, 5vw, 72px)", background: "var(--page, #f5f8fc)" }}>
-    <header className="page-head" style={{ alignItems: "center" }}>
-      <div><div className="eyebrow">Zyva Connect · Platform</div><h1>Superadmin overview</h1><p>{admin ? `Signed in as ${admin.user.fullName} (${admin.user.email})` : "Platform-wide organisations and system activity"}</p></div>
-      <button className="button secondary" onClick={() => void signOut()}>Sign out</button>
-    </header>
-
-    {busy && <div className="panel" role="status">Loading platform overview…</div>}
-    {error && <div className="panel" role="alert"><h2>Could not load platform data</h2><p>{error}</p><button className="button secondary" onClick={() => router.replace("/platform-login")}>Return to platform sign in</button></div>}
-    {data && <>
-      {data.alerts.length > 0 && <section className="panel" aria-label="Platform alerts"><div className="panel-heading"><div className="panel-title">Needs attention</div></div>{data.alerts.map((alert, i) => <p key={i}>{alert.message}</p>)}</section>}
+  return <PlatformShell title="Platform overview" eyebrow="Zyva Connect">
+    {error && <div className="error-box" role="alert">{error}</div>}
+    {!data ? !error && <div className="panel" role="status">Loading overview…</div> : <>
+      {data.alerts.length > 0 && <section className="panel admin-alerts" aria-label="Needs attention">{data.alerts.map((a, i) => <p key={i} className={a.level === "danger" ? "error-box" : "onb-notice"}>{a.message}</p>)}</section>}
       <section className="metric-grid" aria-label="Platform metrics">
-        <Metric label="Organisations" value={data.tenants.total} note={`${data.tenants.active} active · ${data.tenants.newLast30Days} new in 30 days`} />
-        <Metric label="User accounts" value={data.users.total} note={`${data.users.activeLast30Days} active in 30 days`} />
-        <Metric label="Active sessions" value={data.sessions.active} note={`${data.users.locked} accounts locked`} />
-        <Metric label="Sign-ins today" value={data.signIns.last24Hours} note={`${data.signIns.failedLast24Hours} failed`} />
+        <Metric label="Organisations" value={data.tenants.total.toLocaleString()} note={`${data.tenants.active} active · ${data.tenants.suspended} suspended · ${data.tenants.newLast30Days} new in 30 days`} />
+        {data.revenue && <Metric label="Monthly list price" value={rupees(data.revenue.monthlyListPricePaise)} note={`${data.revenue.payingOrganisations} organisations on paid plans · not yet invoiced`} />}
+        <Metric label={data.scoped ? "Members" : "User accounts"} value={data.users.total.toLocaleString()} note={`${data.users.activeLast30Days === null ? `${data.users.suspended} suspended` : `${data.users.activeLast30Days} active in 30 days`} · ${data.users.locked} locked`} />
+        {data.signIns && data.sessions && <Metric label="Sign-ins today" value={data.signIns.last24Hours.toLocaleString()} note={`${data.signIns.failedLast24Hours} failed · ${data.sessions.active} active sessions`} />}
       </section>
-      <section className="panel">
-        <div className="panel-heading"><div><div className="panel-title">Newest organisations</div><div className="panel-description">Recent workspaces across the platform</div></div></div>
-        {data.newestOrganisations.length ? <div className="table-wrap"><table><thead><tr><th>Organisation</th><th>Status</th><th>Plan</th><th>Created</th></tr></thead><tbody>
-          {data.newestOrganisations.map((org) => <tr key={org.id}><td>{org.name}</td><td>{org.status}</td><td>{org.plan?.name ?? "No plan"}</td><td>{new Date(org.createdAt).toLocaleDateString()}</td></tr>)}
-        </tbody></table></div> : <p>No organisations yet.</p>}
+      <section className="content-grid">
+        <div className="panel">
+          <div className="panel-heading"><div><div className="panel-title">Newest organisations</div><div className="panel-description">{data.scoped ? "The organisations you work with" : "Recent workspaces across the platform"}</div></div><Link className="text-link" href="/platform/organisations" style={{ fontSize: 12 }}>All organisations</Link></div>
+          {data.newestOrganisations.length ? <div className="table-wrap"><table><thead><tr><th>Organisation</th><th>Status</th><th>Plan</th><th>Created</th></tr></thead><tbody>
+            {data.newestOrganisations.map((o) => <tr key={o.id}><td><Link className="text-link" href={`/platform/organisations/view?id=${o.id}`}>{o.name}</Link></td><td><StatusBadge status={o.status} /></td><td>{o.plan?.name ?? "No plan"}</td><td>{day(o.createdAt)}</td></tr>)}
+          </tbody></table></div> : <p className="panel-description">No organisations yet.</p>}
+        </div>
+        {!data.scoped && <div className="panel">
+          <div className="panel-heading"><div><div className="panel-title">Recent admin activity</div><div className="panel-description">From the platform audit log</div></div><Link className="text-link" href="/platform/audit" style={{ fontSize: 12 }}>Audit log</Link></div>
+          {data.recentActivity.length ? <div className="activity-list">{data.recentActivity.map((a) => <div className="activity-item" key={a.id}><div><div className="activity-text">{actionLabel(a.action)}</div><div className="activity-time">{a.actor?.fullName ?? "System"} · {when(a.createdAt)}</div></div></div>)}</div> : <p className="panel-description">No admin activity yet.</p>}
+        </div>}
       </section>
-      <section className="panel"><div className="panel-title">Background jobs</div><p>{data.jobs.pending} pending · {data.jobs.failing} failing{data.jobs.stuckMinutes === null ? "" : ` · oldest unpublished ${data.jobs.stuckMinutes} minutes`}</p></section>
+      {data.scoped && <p className="panel-description">You work with a limited set of organisations, so platform-wide figures are not shown.</p>}
+      {data.jobs && <section className="panel"><div className="panel-title">Background jobs</div><p className="panel-description">{data.jobs.pending} pending · {data.jobs.failing} failing{data.jobs.stuckMinutes === null ? "" : ` · oldest unpublished ${data.jobs.stuckMinutes} min`}</p></section>}
     </>}
-  </main>;
-}
-
-function Metric({ label, value, note }: { label: string; value: number; note: string }) {
-  return <article className="metric-card"><div className="metric-label">{label}</div><div className="metric-value">{value.toLocaleString()}</div><div className="metric-note">{note}</div></article>;
+  </PlatformShell>;
 }

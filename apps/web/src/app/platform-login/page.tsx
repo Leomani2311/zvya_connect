@@ -51,7 +51,7 @@ export default function PlatformLoginPage() {
   }
 
   return <main className="login-screen">
-    <AuthAside title={<>Platform access, <em>carefully</em> managed.</>} text="Superadmin sign-in is separate from clinic workspace sign-in and always requires two-step verification." points={["Platform-wide access is audited", "Authenticator verification is required", "Demo access is development-only"]} />
+    <AuthAside title={<>Platform access, <em>carefully</em> managed.</>} text="Superadmin sign-in is separate from organisation workspace sign-in and always requires two-step verification." points={["Platform-wide access is audited", "Authenticator verification is required", "Demo access is development-only"]} />
     <section className="login-main"><div className="login-card">
       {recoveryCodes ? <>
         <div className="eyebrow">Save your recovery codes</div><h2>Two-step verification is on</h2>

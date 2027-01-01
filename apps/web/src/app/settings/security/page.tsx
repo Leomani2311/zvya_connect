@@ -3,6 +3,7 @@
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { LogOut, Monitor, ShieldCheck } from "lucide-react";
 import { AppShell } from "@/components/app-shell";
+import { SettingsHeader } from "@/components/account-tabs";
 import { api } from "@/lib/api";
 
 type Me = { user: { email: string; mfaEnabled: boolean; recoveryCodesLeft: number } };
@@ -62,7 +63,7 @@ export default function SecurityPage() {
   });
 
   return <AppShell section="Security">
-    <div className="page-head"><div><div className="eyebrow">Your account</div><h1>Security</h1><p className="subhead">Two-step verification asks for a code from your phone after your password, so a stolen password alone cannot open your workspace. Strongly recommended for owners and admins.</p></div></div>
+    <SettingsHeader area="account" description="Your password, two-step verification and where you are signed in." />
     {error && <div className="error-box" role="alert" style={{ marginBottom: 14 }}>{error}</div>}
     {notice && <div className="success-text" role="status" style={{ marginBottom: 14 }}>{notice}</div>}
     {recoveryCodes && <section className="panel" style={{ marginBottom: 16 }}>

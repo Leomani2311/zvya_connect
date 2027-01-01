@@ -1,5 +1,7 @@
+import { markFirstContact } from "../crm/first-contact.js";
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from "@nestjs/common";
 import { z } from "zod";
+import { cancelFeedback, scheduleFeedback } from "../feedback/feedback.js";
 import type { AppointmentStatus, Prisma } from "@zyva/database";
 import { AuditService, changedFields } from "../core/audit.service.js";
 import { DatabaseService } from "../core/database.service.js";
@@ -104,6 +106,7 @@ export class AppointmentsService {
         title: data.title, startsAt: data.startsAt, endsAt, reminderMinutesBefore: data.reminderMinutesBefore,
       } });
       const reminderTaskId = await this.syncReminder(tx, appointment, customer.fullName);
+      await markFirstContact(tx, organisationId, appointment.leadId ? { leadId: appointment.leadId } : { customerId: appointment.customerId });
       await this.audit.record(ctx, { action: "appointment.created", objectType: "Appointment", objectId: appointment.id }, tx);
       const saved = reminderTaskId ? await tx.appointment.update({ where: { id: appointment.id }, data: { reminderTaskId } }) : appointment;
       await this.webhooks.emit(tx, organisationId, "appointment.created", hookPayload(saved));
@@ -135,6 +138,8 @@ export class AppointmentsService {
       } });
       const reminderTaskId = await this.syncReminder(tx, updated, current.customer.fullName);
       if (reminderTaskId !== updated.reminderTaskId) updated = await tx.appointment.update({ where: { id }, data: { reminderTaskId } });
+      if (data.status === "COMPLETED" && current.status !== "COMPLETED") await scheduleFeedback(tx, organisationId, "APPOINTMENT_COMPLETED", current.customerId, { appointmentId: id });
+      if (current.status === "COMPLETED" && data.status && data.status !== "COMPLETED") await cancelFeedback(tx, organisationId, { appointmentId: id }, "The appointment is no longer completed");
       // A no-show gets a follow-up task so the team re-engages the customer.
       if (data.status === "NO_SHOW" && current.status !== "NO_SHOW") {
         await tx.followUpTask.create({ data: {

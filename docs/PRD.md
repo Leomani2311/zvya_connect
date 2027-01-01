@@ -17,6 +17,22 @@ Small and mid-sized healthcare providers receive enquiries across phone, WhatsAp
 | Analyst | Read reports and export permitted operational data |
 | Zyva platform operator | Support tenants, manage plans and investigate platform health under audited access |
 
+### Product direction: template-first organisations
+
+Organisations are set up from business templates rather than a blank workspace:
+- The owner picks an industry, business type and size. Zyva Connect then recommends modules,
+  workflows, AI assistants, roles, pipeline stages and settings.
+- Recommendations are proportionate to size: a micro clinic isn't pushed into campaigns.
+- Everything stays adjustable afterwards.
+- Healthcare clinics get a fully configured template. Every other business type starts from a
+  general template until its own is published.
+- Modules that aren't built (Payments, Customer Support, AI Agents) are shown as coming soon.
+  Choosing them records demand without promising the feature.
+- Templates are versioned. Improving a template helps new organisations without changing anyone
+  already set up.
+
+See [ONBOARDING.md](ONBOARDING.md).
+
 ## Product boundary
 
 The system stores contact and marketing relationship data only. It must not solicit or persist diagnoses, treatment plans, consultation notes, prescriptions, dental charts, or billing/medical records. Free-text fields warn users against entering health details. If a user puts clinical data into a marketing note, the organisation needs a documented correction/deletion path.

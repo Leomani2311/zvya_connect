@@ -3,6 +3,7 @@ import { Logger } from "@nestjs/common";
 import { rowLevelSecurityProblems } from "@zyva/database";
 import { createApp } from "./app.js";
 import { encryptionConfigProblem } from "./modules/core/crypto.js";
+import { liveCatalogueProblems } from "./modules/core/entitlement-registry.js";
 import { webOriginProblem } from "./modules/core/web-origin.js";
 import { markStarted } from "./modules/core/lifecycle.js";
 import { JsonLogger, jsonLogsEnabled } from "./modules/core/logging.js";
@@ -21,6 +22,13 @@ async function bootstrap() {
     const log = new Logger("Database");
     for (const problem of problems) log.warn(problem);
     log.warn("Tenant isolation may then rely on application filters only.");
+  }
+  // A module naming a key the registry lacks would switch nothing: report it, but keep serving
+  // (the catalogue is data; refusing to start over it would turn a typo into an outage).
+  const catalogue = await liveCatalogueProblems();
+  if (catalogue.length) {
+    const log = new Logger("Entitlements");
+    for (const problem of catalogue) log.error(problem);
   }
   const app = await createApp();
   // SIGTERM (ECS stopping the task) and SIGINT: readiness turns 503, requests in progress finish,

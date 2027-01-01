@@ -51,6 +51,54 @@ erDiagram
 
 `channel_connections`, `conversations`, `messages`, `message_events`, `attachments`, `campaigns`, `campaign_audiences`, `campaign_messages`, `automation_workflows`, `automation_executions`, `subscriptions`, `invoices`, and `usage_records`. Keep raw webhook payloads minimized, encrypted, and short-lived; retain normalized event facts needed for reconciliation.
 
+## Admin team
+
+Platform-only tables (forced row-level security, `platform_only` policy):
+- `PlatformAdmin`: `superAdmin` or a `PlatformRole`, plus `accessExpiresAt` and `lastActiveAt`.
+- `PlatformAdminScope`: the organisations an admin is limited to. It names an organisation, but
+  tenants can never see it.
+- `PlatformAdminInvitation`: hashed single-use token; one pending invitation per email (partial
+  unique index).
+
+A CHECK keeps super admins free of end dates. See SECURITY.md, "Admin team access".
+
+## Business templates and onboarding
+
+Global catalogue: `Industry`, `BusinessCategory`, `BusinessSizeProfile`, `PlatformModule`,
+`BusinessTemplate`, `BusinessTemplateVersion`. Anyone can read these; only the system context
+writes them, and published versions are frozen.
+
+Per organisation: `OrganisationProfile` (template, version, size, and a configuration copy),
+`OrganisationModule` and `OrganisationWorkflow`, all protected by tenant row-level security.
+
+Per user: `OnboardingSession`, with one in progress per user.
+
+```mermaid
+erDiagram
+  Industry ||--o{ BusinessCategory : groups
+  BusinessTemplate ||--o{ BusinessCategory : "used by (else default)"
+  BusinessTemplate ||--o{ BusinessTemplateVersion : versions
+  BusinessTemplateVersion ||--o{ OrganisationProfile : "created from"
+  Organisation ||--o| OrganisationProfile : has
+  Organisation ||--o{ OrganisationModule : switches
+  PlatformModule ||--o{ OrganisationModule : catalogue
+  Organisation ||--o{ OrganisationWorkflow : presets
+  AutomationRule ||--o| OrganisationWorkflow : "runs (once approved)"
+  User ||--o{ OnboardingSession : "saves progress"
+  OnboardingSession ||--o| Organisation : creates
+```
+
+Integrity rules kept in the database:
+- At most one session in progress per user.
+- At most one published version per template, and at most one default template.
+- Published and retired versions are frozen by a trigger.
+- One organisation per completed session.
+- Workflow presets reference their automation rule by (organisation, id).
+
+Migration: `20261231073024_business_templates`. Rollback script:
+`packages/database/sql/rollback/20261231073024_business_templates.sql`.
+See [ONBOARDING.md](ONBOARDING.md).
+
 ## Indexing and retention
 
 Indexes start with tenant ID for tenant-owned access, then common filters such as `(organisation_id,status,created_at)`, owner, branch, normalized phone/email, due date, stage order, and provider event ID. Use trigram/full-text search only after selecting privacy and performance implications. Define retention by data class and legal purpose before production; soft deletion is not a retention policy. Exports and webhook raw payloads need automatic expiration.

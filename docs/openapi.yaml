@@ -16,8 +16,10 @@ servers:
 components:
   securitySchemes:
     session: { type: apiKey, in: cookie, name: zyva_session }
+    adminSession: { type: apiKey, in: cookie, name: zyva_admin_session, description: "Admin console only; sent to /api/v1/platform" }
     apiKey: { type: http, scheme: bearer, bearerFormat: "zk_<prefix>_<secret>" }
     metaSignature: { type: apiKey, in: header, name: X-Hub-Signature-256, description: "sha256=HMAC-SHA256(META_APP_SECRET, raw body)" }
+    cashfreeSignature: { type: apiKey, in: header, name: x-webhook-signature, description: "base64(HMAC-SHA256(Cashfree secret key, x-webhook-timestamp + raw body))" }
   responses:
     Error:
       description: Error (400 validation, 401 not signed in, 403 not allowed, 404 not found, 409 conflict, 413 too large, 429 rate limited or locked)
@@ -31,10 +33,10 @@ components:
 paths:
   /auth/register:
     post:
-      summary: "Create an account and its first organisation (5/min per IP)"
+      summary: "Create an account only; the organisation comes from onboarding (5/min per IP)"
       tags: ["auth"]
       security: []
-      description: "Body (JSON): fullName, email, password (12-128), organisationName."
+      description: "Body (JSON): fullName, email, password (12-128); organisationName is accepted and ignored."
       requestBody:
         required: true
         content:
@@ -220,7 +222,25 @@ paths:
         "4XX": { $ref: "#/components/responses/Error" }
   /auth/me:
     get:
-      summary: "Current user, MFA status and organisations"
+      summary: "Current user, MFA status, organisations, and onboarding in progress (to resume)"
+      tags: ["auth"]
+      security: 
+        - session: []
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    patch:
+      summary: "Change the signed-in person's own name"
+      tags: ["auth"]
+      security: 
+        - session: []
+      description: "Body (JSON): fullName (2-180 characters). The email is not changed here. Refused (403) while a platform admin is supporting an organisation. Audited as user.profile_updated."
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /auth/me/organisations:
+    get:
+      summary: "Every organisation the signed-in person belongs to (active or invited), with their role, permissions and admin access (full, partial or none)"
       tags: ["auth"]
       security: 
         - session: []
@@ -252,6 +272,132 @@ paths:
         content:
           application/json:
             schema: { type: object }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /onboarding/catalog:
+    get:
+      summary: "Industries with their categories and the template each uses, business sizes, modules and wizard steps"
+      tags: ["onboarding"]
+      security: 
+        - session: []
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /onboarding/session:
+    get:
+      summary: "The caller's onboarding in progress (answers and step), or null"
+      tags: ["onboarding"]
+      security: 
+        - session: []
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    put:
+      summary: "Autosave the answers so far (120/min); starts a session on first save. One in progress per user"
+      tags: ["onboarding"]
+      security: 
+        - session: []
+      description: "Body (JSON): step, data { industryKey?, categoryKey?, sizing?, modules?, workflows?, aiAgents?, details? }."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: "Discard the onboarding in progress (kept as abandoned)"
+      tags: ["onboarding"]
+      security: 
+        - session: []
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /onboarding/recommendation:
+    post:
+      summary: "Recommended modules, workflows, AI agents, roles and settings for a category and size"
+      tags: ["onboarding"]
+      security: 
+        - session: []
+      description: "Body (JSON): categoryKey, sizing { employeeCount, locationCount, sizeOverride? }."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /onboarding/complete:
+    post:
+      summary: "Create the organisation from the saved session in one transaction (10/min). Repeating returns the same organisation (`alreadyCreated`)"
+      tags: ["onboarding"]
+      security: 
+        - session: []
+      description: "Body (JSON): sessionId, confirmed (true)."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/workspace:
+    get:
+      summary: "Template profile, modules with their state, and workflow and AI agent presets"
+      tags: ["workspace"]
+      security: 
+        - session: []
+      description: "Requires an active membership."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/workspace/modules/{moduleKey}:
+    patch:
+      summary: "Switch a module on or off (dependencies checked both ways; modules not built yet are recorded as requested)"
+      tags: ["workspace"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `settings.manage`. Body (JSON): enabled."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: moduleKey, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/workspace/workflows/{workflowId}/approve:
+    post:
+      summary: "Approve a workflow preset: its automation rule starts running"
+      tags: ["workspace"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `settings.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: workflowId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/workspace/workflows/{workflowId}/dismiss:
+    post:
+      summary: "Dismiss a workflow preset; its automation rule stays off"
+      tags: ["workspace"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `settings.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: workflowId, in: path, required: true, schema: { type: string } }
       responses:
         "2XX": { description: OK }
         "4XX": { $ref: "#/components/responses/Error" }
@@ -307,6 +453,31 @@ paths:
       responses:
         "2XX": { description: OK }
         "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/branches/overview:
+    get:
+      summary: "Every branch, active or not, with open leads, customers, team members and appointments in the next 7 days"
+      tags: ["crm"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `settings.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/branches/{branchId}:
+    patch:
+      summary: "Edit a branch: name?, city?, timezone? (IANA), active? (BRANCH_NOT_FOUND, BRANCH_NAME_TAKEN)"
+      tags: ["crm"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `settings.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: branchId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
   /organisations/{organisationId}/branches:
     get:
       summary: "Branches"
@@ -337,7 +508,7 @@ paths:
         "4XX": { $ref: "#/components/responses/Error" }
   /organisations/{organisationId}/analytics/dashboard:
     get:
-      summary: "Dashboard figures"
+      summary: "Dashboard figures: customers, open leads, follow-ups, leads waiting for a first contact (count, and the 6 longest-waiting from the last 30 days)"
       tags: ["analytics"]
       security: 
         - session: []
@@ -559,7 +730,7 @@ paths:
       tags: ["leads"]
       security: 
         - session: []
-      description: "Requires an active membership. Permission: `records.write`. Body (JSON): fullName, phone? | email?, source, pipelineId?, priority?, branchId?, assignedUserId?, teamCategoryId?, customFields?."
+      description: "Requires an active membership. Permission: `records.write`. Body (JSON): fullName, phone? | email?, source, pipelineId?, priority?, branchId?, assignedUserId?, teamCategoryId?, enquiryMessage? (≤ 2000), productId? (Company knowledge product; PRODUCT_NOT_FOUND), customFields?."
       parameters:
         - { name: organisationId, in: path, required: true, schema: { type: string } }
       requestBody:
@@ -588,7 +759,7 @@ paths:
       tags: ["leads"]
       security: 
         - session: []
-      description: "Requires an active membership. Permission: `records.write`. Body (JSON): stageId?, assignedUserId?, teamCategoryId?, priority?, followUpAt?, status?, lostReason?, customFields?."
+      description: "Requires an active membership. Permission: `records.write`. Body (JSON): stageId?, assignedUserId?, teamCategoryId?, priority?, followUpAt?, status?, lostReason?, lostReasonCode? (PRICE, TIMING, COMPETITOR, NO_RESPONSE, NOT_A_FIT, NO_LONGER_NEEDED, SPAM_OR_DUPLICATE, OTHER; a lost lead only: LOST_REASON_NOT_LOST), enquiryMessage?, productId?, customFields?. The first stage move sets firstContactAt."
       parameters:
         - { name: organisationId, in: path, required: true, schema: { type: string } }
         - { name: leadId, in: path, required: true, schema: { type: string } }
@@ -696,6 +867,18 @@ paths:
       responses:
         "2XX": { description: OK }
         "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/pipeline-templates:
+    get:
+      summary: "Ready-made pipelines by industry, best fit for this workspace's business (its onboarding profile) first: { business, industries, data[{ key, name, description, industry, industryName, suggested, stages }] }. Create one by posting its stages to /pipelines"
+      tags: ["pipelines"]
+      security:
+        - session: []
+      description: "Requires an active membership."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
   /organisations/{organisationId}/pipelines:
     get:
       summary: "Pipelines with stages"
@@ -785,7 +968,7 @@ paths:
         "4XX": { $ref: "#/components/responses/Error" }
   /organisations/{organisationId}/lead-sources:
     get:
-      summary: "Lead sources"
+      summary: "Lead sources (?includeInactive=true; ?counts=true adds leadCount and recentCount, the last 90 days, matched by name)"
       tags: ["lead-sources"]
       security: 
         - session: []
@@ -808,7 +991,7 @@ paths:
         "4XX": { $ref: "#/components/responses/Error" }
   /organisations/{organisationId}/lead-sources/{sourceId}:
     patch:
-      summary: "Rename or archive a lead source"
+      summary: "Rename or switch a lead source. A rename also moves the name on leads, customers, ad spend, ad-lead connections and automation rule conditions, and returns renamed counts (LEAD_SOURCE_NAME_TAKEN)"
       tags: ["lead-sources"]
       security: 
         - session: []
@@ -1087,9 +1270,137 @@ paths:
       tags: ["audit-logs"]
       security: 
         - session: []
-      description: "Requires an active membership. Permission: `audit.view`."
+      description: "Requires an active membership. Permission: `audit.view`. Returns `{ data, nextCursor }`."
       parameters:
         - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: action, in: query, required: false, description: "Only actions starting with this prefix, e.g. `customer.`", schema: { type: string, maxLength: 100 } }
+        - { name: exclude, in: query, required: false, description: "Leave out actions starting with this prefix, e.g. `auth.`", schema: { type: string, maxLength: 100 } }
+        - { name: objectType, in: query, required: false, schema: { type: string, maxLength: 80 } }
+        - { name: actorUserId, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: cursor, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/billing:
+    get:
+      summary: "Plan & billing: the subscription, usage against limits, and the plans on offer as Zyva set them up, with server-worked totals including GST"
+      tags: ["billing"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `billing.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/billing/profile:
+    get:
+      summary: "The organisation's details for GST invoices (legal name, optional GSTIN, address, state), or a suggestion from the organisation"
+      tags: ["billing"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `billing.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    put:
+      summary: "Save them; the GSTIN's check character and state code are checked. Used for invoices issued from now on (20/min)"
+      tags: ["billing"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `billing.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/billing/invoices:
+    get:
+      summary: "The organisation's GST invoices and credit notes (kind), newest first; a credit note names the invoice it reduces"
+      tags: ["billing"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `billing.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/billing/credit-notes/{creditNoteId}:
+    get:
+      summary: "One credit note as printed: the invoice it reduces, the reason, amounts with CGST + SGST or IGST, and how the money was returned"
+      tags: ["billing"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `billing.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: creditNoteId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/billing/invoices/{invoiceId}:
+    get:
+      summary: "One invoice as printed: seller, buyer, place of supply, lines with SAC, CGST + SGST or IGST, total, payment"
+      tags: ["billing"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `billing.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: invoiceId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/billing/quote:
+    post:
+      summary: "What paying for a plan, period and extras would cost now: NEW, RENEWAL (from the end of the paid period) or CHANGE (an upgrade, charged the difference for the share of the period left); 409 CHANGE_AT_RENEWAL for anything smaller mid-period (60/min)"
+      tags: ["billing"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `billing.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/billing/checkout:
+    post:
+      summary: "Start paying online (Cashfree): plan, period, extras and a mobile number; the server works out the amount from the catalogue and returns a Cashfree payment session (10/min)"
+      tags: ["billing"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `billing.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/billing/orders:
+    get:
+      summary: "The organisation's payments, newest first"
+      tags: ["billing"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `billing.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/billing/orders/{orderId}:
+    get:
+      summary: "A payment's status; while open, asks Cashfree first and applies it once paid"
+      tags: ["billing"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `billing.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: orderId, in: path, required: true, schema: { type: string } }
       responses:
         "2XX": { description: OK }
         "4XX": { $ref: "#/components/responses/Error" }
@@ -1107,7 +1418,7 @@ paths:
         "4XX": { $ref: "#/components/responses/Error" }
   /organisations/{organisationId}/reports/lead-scores:
     get:
-      summary: "Scores for up to 500 open leads"
+      summary: "Scores for up to 500 open leads: score, band, top reasons and the full breakdown"
       tags: ["reports"]
       security: 
         - session: []
@@ -1162,6 +1473,253 @@ paths:
       responses:
         "2XX": { description: OK }
         "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/knowledge/files:
+    get:
+      summary: "Company knowledge files (pitch deck, company documents), without their text, plus upload limits and whether storage is set up"
+      tags: ["knowledge"]
+      security: 
+        - session: []
+      description: "Requires an active membership and the `companyKnowledge` feature."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    post:
+      summary: "Upload a file: the raw bytes as the body; type is taken from the bytes (PDF, DOCX, PPTX, text, Markdown), at most 25 MB"
+      tags: ["knowledge"]
+      security: 
+        - session: []
+      description: "Requires an active membership and the `companyKnowledge` feature. Permission: `settings.manage`. Text is read and kept for AI, which uses it only once `aiUse` is on. 400 `FILE_EMPTY`, `FILE_TYPE_NOT_ALLOWED`; 409 `FILE_DUPLICATE`, `PITCH_DECK_EXISTS`, `FILE_LIMIT_REACHED`; 413 `FILE_TOO_LARGE`; 503 `FILE_STORAGE_NOT_SET_UP`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: kind, in: query, required: true, schema: { type: string, enum: [PITCH_DECK, DOCUMENT] } }
+        - { name: name, in: query, required: true, schema: { type: string, maxLength: 300 } }
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: { type: string, format: binary }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/knowledge/files/{fileId}:
+    patch:
+      summary: "Turn AI use on or off for a file, or change its kind"
+      tags: ["knowledge"]
+      security: 
+        - session: []
+      description: "Requires an active membership and the `companyKnowledge` feature. Permission: `settings.manage`. Body `{ aiUse?, kind? }`. 409 `FILE_HAS_NO_TEXT`, `PITCH_DECK_EXISTS`; 404 `FILE_NOT_FOUND`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: fileId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: "Delete a file and its stored copy"
+      tags: ["knowledge"]
+      security: 
+        - session: []
+      description: "Requires an active membership and the `companyKnowledge` feature. Permission: `settings.manage`. 404 `FILE_NOT_FOUND`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: fileId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/knowledge/files/{fileId}/download:
+    get:
+      summary: "Download a file (as an attachment)"
+      tags: ["knowledge"]
+      security: 
+        - session: []
+      description: "Requires an active membership and the `companyKnowledge` feature. 404 `FILE_NOT_FOUND`; 503 `FILE_UNAVAILABLE`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: fileId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/ai/settings:
+    get:
+      summary: "AI settings: Zyva's AI or the business's own provider, whether reply suggestions are on, and saved keys (last 4 characters only)"
+      tags: ["ai"]
+      security: 
+        - session: []
+      description: "Requires an active membership."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    put:
+      summary: "Choose Zyva's AI (PLATFORM) or a provider with a saved key, and turn reply suggestions on or off"
+      tags: ["ai"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `integrations.manage`. Body `{ provider, replySuggestions }`. `AI_KEY_MISSING` (409)."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/ai/keys/{provider}/check:
+    post:
+      summary: "Check a key with the provider and list the models it offers; nothing is saved"
+      tags: ["ai"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `integrations.manage`. Body `{ apiKey }`. `AI_KEY_INVALID` (400), `AI_PROVIDER_UNAVAILABLE` (503)."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: provider, in: path, required: true, schema: { type: string, enum: [anthropic, openai, google] } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/ai/keys/{provider}:
+    put:
+      summary: "Save a key (checked again, stored encrypted, never returned) with a model the provider offers"
+      tags: ["ai"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `integrations.manage`. Body `{ apiKey, model }`. `AI_MODEL_UNKNOWN` (400)."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: provider, in: path, required: true, schema: { type: string, enum: [anthropic, openai, google] } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    patch:
+      summary: "Change the model for a saved key"
+      tags: ["ai"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `integrations.manage`. Body `{ model }`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: provider, in: path, required: true, schema: { type: string, enum: [anthropic, openai, google] } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: "Remove a key; if it was in use, the business goes back to Zyva's AI"
+      tags: ["ai"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `integrations.manage`. `AI_KEY_NOT_FOUND` (404)."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: provider, in: path, required: true, schema: { type: string, enum: [anthropic, openai, google] } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/ai/keys/{provider}/models:
+    get:
+      summary: "Models the provider offers to the saved key"
+      tags: ["ai"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `integrations.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: provider, in: path, required: true, schema: { type: string, enum: [anthropic, openai, google] } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/inbox/conversations/{id}/suggest-reply:
+    post:
+      summary: "A suggested reply for an Inbox conversation from the chosen AI; nothing is sent or saved"
+      tags: ["ai"]
+      security: 
+        - session: []
+      description: "Requires an active membership and the `messaging` and `aiReplies` features. Permission: `records.write`. Sends the latest 20 messages and the published Company knowledge to the chosen provider. Zyva's AI is capped per day (`AI_REPLIES_DAILY_LIMIT`, 429 `AI_DAILY_LIMIT`). 409: `AI_REPLIES_OFF`, `AI_KEY_MISSING`, `AI_NOTHING_TO_REPLY`. 503: `AI_KEY_REJECTED`, `AI_BUSY`, `AI_DECLINED`, `AI_MODEL_UNAVAILABLE`, `AI_PROVIDER_UNAVAILABLE`, `AI_NOT_SET_UP`, `AI_EMPTY`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/inbox/conversations:
+    get:
+      summary: "Inbox conversations, latest first, with the last message and whether WhatsApp's 24-hour reply window is open"
+      tags: ["inbox"]
+      security: 
+        - session: []
+      description: "Requires an active membership and the `messaging` feature. Returns `{ data, nextCursor }`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: status, in: query, required: false, schema: { type: string, enum: [OPEN, RESOLVED], default: OPEN } }
+        - { name: view, in: query, required: false, schema: { type: string, enum: [all, mine, unassigned], default: all } }
+        - { name: q, in: query, required: false, description: "Customer name or phone", schema: { type: string, maxLength: 100 } }
+        - { name: cursor, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 100, default: 30 } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/inbox/counts:
+    get:
+      summary: "Open, mine, unassigned and unread conversation counts"
+      tags: ["inbox"]
+      security: 
+        - session: []
+      description: "Requires an active membership and the `messaging` feature."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/inbox/conversations/{id}:
+    get:
+      summary: "A conversation and its thread: every message with the customer on that channel (latest 200), the reply window and whether a reply is allowed"
+      tags: ["inbox"]
+      security: 
+        - session: []
+      description: "Requires an active membership and the `messaging` feature. `CONVERSATION_NOT_FOUND` outside this workspace."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    patch:
+      summary: "Assign (an active member, or null) or resolve/reopen"
+      tags: ["inbox"]
+      security: 
+        - session: []
+      description: "Requires an active membership and the `messaging` feature. Permission: `records.write`. Body `{ status?, assignedUserId? }`. `ASSIGNEE_NOT_MEMBER` (409)."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/inbox/conversations/{id}/read:
+    post:
+      summary: "Mark the conversation read"
+      tags: ["inbox"]
+      security: 
+        - session: []
+      description: "Requires an active membership and the `messaging` feature. Permission: `records.write`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/inbox/conversations/{id}/messages:
+    post:
+      summary: "Reply with free text (WhatsApp, within 24 hours of the customer's last message); queued and sent by the worker"
+      tags: ["inbox"]
+      security: 
+        - session: []
+      description: "Requires an active membership and the `messaging` feature. Permission: `records.write`. Body `{ body }` (1-4096 characters). 409 codes: `WHATSAPP_WINDOW_CLOSED` (send an approved template through POST /messages instead), `MESSAGE_BLOCKED` (consent withdrawn), `CHANNEL_NOT_SET_UP`, `INBOX_CHANNEL_UNSUPPORTED`. An unassigned conversation is assigned to the person replying."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
   /organisations/{organisationId}/messaging/channels:
     get:
       summary: "Messaging channels (credentials never returned)"
@@ -1179,7 +1737,7 @@ paths:
       tags: ["messaging"]
       security: 
         - session: []
-      description: "Requires an active membership. Permission: `integrations.manage`."
+      description: "Requires an active membership. Permission: `integrations.manage`. WhatsApp: Zyva asks Meta whether the token controls the phone-number ID; the result is `verified`, and when it is false, `verifyError` is `WHATSAPP_NUMBER_NOT_VERIFIED` or `WHATSAPP_NUMBER_IN_USE` (another workspace verified it). Customer replies reach only a verified workspace. The channel is saved either way."
       parameters:
         - { name: organisationId, in: path, required: true, schema: { type: string } }
       responses:
@@ -1187,7 +1745,7 @@ paths:
         "4XX": { $ref: "#/components/responses/Error" }
   /organisations/{organisationId}/messaging/templates:
     get:
-      summary: "Message templates"
+      summary: "Message templates (?sendable=true: published WhatsApp, email and SMS only)"
       tags: ["messaging"]
       security: 
         - session: []
@@ -1198,7 +1756,7 @@ paths:
         "2XX": { description: OK }
         "4XX": { $ref: "#/components/responses/Error" }
     post:
-      summary: "Create a template"
+      summary: "Create a template (published at once unless publish: false)"
       tags: ["messaging"]
       security: 
         - session: []
@@ -1208,9 +1766,383 @@ paths:
       responses:
         "2XX": { description: OK }
         "4XX": { $ref: "#/components/responses/Error" }
-  /organisations/{organisationId}/messaging/templates/{templateId}:
+  /organisations/{organisationId}/logo:
+    get:
+      summary: "The organisation's logo image (404 LOGO_NOT_FOUND; ?v=version caches for good)"
+      tags: ["logo"]
+      security: 
+        - session: []
+      description: "Requires an active membership."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    put:
+      summary: "Upload the logo: { image: base64 } PNG, JPEG or WebP, 512 KB, 16-4096 px; metadata removed (LOGO_INVALID, LOGO_TOO_LARGE, LOGO_DIMENSIONS)"
+      tags: ["logo"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `settings.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
     delete:
-      summary: "Archive a template"
+      summary: "Remove the logo"
+      tags: ["logo"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `settings.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /public/lead-capture/{key}/logo:
+    get:
+      summary: "Logo shown on the public enquiry form (404 when none or the form is off)"
+      tags: ["public"]
+      security: []
+      parameters:
+        - { name: key, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/prospecting/connection:
+    get:
+      summary: "Is a Google Maps key connected: key hint, requests made, last used; never the key"
+      tags: ["prospecting"]
+      security: 
+        - session: []
+      description: "Requires an active membership and the `prospecting` feature. Permission: `prospects.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    put:
+      summary: "Save the business's Google Maps key { apiKey }, after Google accepts a test request (MAPS_REQUEST_FAILED with reason KEY_REJECTED / QUOTA / UNAVAILABLE)"
+      tags: ["prospecting"]
+      security: 
+        - session: []
+      description: "Requires an active membership and the `prospecting` feature. Permission: `integrations.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: "Remove the Google Maps key"
+      tags: ["prospecting"]
+      security: 
+        - session: []
+      description: "Requires an active membership and the `prospecting` feature. Permission: `integrations.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/prospecting/search:
+    post:
+      summary: "Search Google Maps { query, pageToken? }: up to 20 live results, each with the lists it's saved to; shown with Google attribution, not stored (MAPS_NOT_CONNECTED)"
+      tags: ["prospecting"]
+      security: 
+        - session: []
+      description: "Requires an active membership and the `prospecting` feature. Permission: `prospects.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/prospecting/lists:
+    get:
+      summary: "Prospect lists with counts by status"
+      tags: ["prospecting"]
+      security: 
+        - session: []
+      description: "Requires an active membership and the `prospecting` feature. Permission: `prospects.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    post:
+      summary: "Create a list { name } (PROSPECT_LIST_NAME_TAKEN)"
+      tags: ["prospecting"]
+      security: 
+        - session: []
+      description: "Requires an active membership and the `prospecting` feature. Permission: `prospects.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/prospecting/lists/{listId}:
+    patch:
+      summary: "Rename a list { name }"
+      tags: ["prospecting"]
+      security: 
+        - session: []
+      description: "Requires an active membership and the `prospecting` feature. Permission: `prospects.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: listId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: "Delete a list and its prospects; leads made from them stay"
+      tags: ["prospecting"]
+      security: 
+        - session: []
+      description: "Requires an active membership and the `prospecting` feature. Permission: `prospects.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: listId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/prospecting/lists/{listId}/prospects:
+    get:
+      summary: "A page of 25 prospects (?status, ?page), each with its place looked up live on Google; place is null if Google can't be reached"
+      tags: ["prospecting"]
+      security: 
+        - session: []
+      description: "Requires an active membership and the `prospecting` feature. Permission: `prospects.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: listId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    post:
+      summary: "Save places { placeIds: up to 20 } to the list; only place IDs are stored; already saved ones are skipped (PROSPECT_LIST_FULL at 1,000)"
+      tags: ["prospecting"]
+      security: 
+        - session: []
+      description: "Requires an active membership and the `prospecting` feature. Permission: `prospects.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: listId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/prospecting/prospects/{prospectId}:
+    get:
+      summary: "One prospect with live details from Google (phone, website, rating)"
+      tags: ["prospecting"]
+      security: 
+        - session: []
+      description: "Requires an active membership and the `prospecting` feature. Permission: `prospects.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: prospectId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    patch:
+      summary: "Update { status: NEW | CONTACTED | NOT_INTERESTED, notes, ownerUserId } (PROSPECT_CONVERTED)"
+      tags: ["prospecting"]
+      security: 
+        - session: []
+      description: "Requires an active membership and the `prospecting` feature. Permission: `prospects.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: prospectId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: "Remove a prospect from its list"
+      tags: ["prospecting"]
+      security: 
+        - session: []
+      description: "Requires an active membership and the `prospecting` feature. Permission: `prospects.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: prospectId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/prospecting/prospects/{prospectId}/convert:
+    post:
+      summary: "Make a customer and lead from details a team member confirmed (quick-lead fields plus companyName); source is Google Maps. Also needs records.write (PROSPECT_CONVERTED)"
+      tags: ["prospecting"]
+      security: 
+        - session: []
+      description: "Requires an active membership and the `prospecting` feature. Permission: `prospects.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: prospectId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/feedback:
+    get:
+      summary: "Customer feedback answers, newest first (?days, ?rating=low|high, ?customerId, ?cursor), with totals: sent, answered, response rate, average and 1-5 distribution"
+      tags: ["feedback"]
+      security: 
+        - session: []
+      description: "Requires an active membership and the `customerFeedback` feature."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/feedback/settings:
+    get:
+      summary: "Feedback request settings (defaults until saved)"
+      tags: ["feedback"]
+      security: 
+        - session: []
+      description: "Requires an active membership and the `customerFeedback` feature."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    put:
+      summary: "Save feedback settings: enabled, templateId (a published email template with {{feedback_link}}; FEEDBACK_TEMPLATE_INVALID), each trigger and its delay in hours, cooldownDays, lowRatingMax, reviewUrl (https)"
+      tags: ["feedback"]
+      security: 
+        - session: []
+      description: "Requires an active membership and the `customerFeedback` feature. Permission: `settings.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/feedback/template:
+    post:
+      summary: "Add and publish the \"How did we do?\" email template, or return it if present (FEEDBACK_TEMPLATE_DRAFT, TEMPLATE_NAME_TAKEN)"
+      tags: ["feedback"]
+      security: 
+        - session: []
+      description: "Requires an active membership and the `customerFeedback` feature. Permission: `settings.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /public/feedback/{requestId}:
+    get:
+      summary: "The customer's feedback page: business name, first name, state OPEN | ANSWERED | EXPIRED (?t=token; FEEDBACK_LINK_INVALID)"
+      tags: ["feedback"]
+      security: []
+      description: "Public: the one-time token in the emailed link identifies the request."
+      parameters:
+        - { name: requestId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    post:
+      summary: "Answer { t, rating 1-5, comment? }; a low rating creates a follow-up; a 4-5 rating returns the review link (FEEDBACK_ALREADY_ANSWERED, FEEDBACK_LINK_EXPIRED)"
+      tags: ["feedback"]
+      security: []
+      description: "Public: the one-time token in the emailed link identifies the request."
+      parameters:
+        - { name: requestId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/ad-leads:
+    get:
+      summary: "Ad platform connections (Google Ads): status, lead count, last lead and test; never the key"
+      tags: ["ad-leads"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `integrations.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/ad-leads/google-ads/key:
+    post:
+      summary: "Connect Google Ads or make a new key; the key is returned once, with the webhook path"
+      tags: ["ad-leads"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `integrations.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/ad-leads/google-ads:
+    patch:
+      summary: "Pause or resume: { active } (AD_CONNECTION_NOT_FOUND)"
+      tags: ["ad-leads"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `integrations.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: "Disconnect Google Ads; leads already received stay"
+      tags: ["ad-leads"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `integrations.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /public/ad-leads/google-ads/{connectionId}:
+    post:
+      summary: "Google Ads lead-form webhook. Body is Google's lead payload with google_key; is_test records a test only; repeated lead_id is accepted once (AD_LEAD_KEY_INVALID, AD_LEADS_OFF, AD_LEAD_NO_CONTACT)"
+      tags: ["public"]
+      security: []
+      parameters:
+        - { name: connectionId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/reports/lead-scoring:
+    get:
+      summary: "How lead scores are worked out: starting points, bands and each rule in words"
+      tags: ["reports"]
+      security: 
+        - session: []
+      description: "Requires an active membership."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/messaging/templates/preview:
+    post:
+      summary: "Fill a template for a sample or real customer; nothing is sent"
+      tags: ["messaging"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Read-only roles are refused."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/messaging/templates/{templateId}:
+    get:
+      summary: "One template, with its unpublished edits (draft)"
+      tags: ["messaging"]
+      security: 
+        - session: []
+      description: "Requires an active membership."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: templateId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    put:
+      summary: "Save edits (basedOn: its revision; 409 TEMPLATE_CHANGED)"
       tags: ["messaging"]
       security: 
         - session: []
@@ -1221,13 +2153,208 @@ paths:
       responses:
         "2XX": { description: OK }
         "4XX": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: "Delete (archive) a template; its name can be used again"
+      tags: ["messaging"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `campaigns.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: templateId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/messaging/templates/{templateId}/publish:
+    post:
+      summary: "Publish (basedOn; 409 TEMPLATE_PUBLISHED, TEMPLATE_IN_USE)"
+      tags: ["messaging"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `campaigns.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: templateId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/messaging/templates/{templateId}/discard:
+    post:
+      summary: "Drop unpublished edits (basedOn)"
+      tags: ["messaging"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `campaigns.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: templateId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/messaging/templates/{templateId}/duplicate:
+    post:
+      summary: "Copy as a new draft"
+      tags: ["messaging"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `campaigns.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: templateId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/messaging/templates/draft:
+    post:
+      summary: "Draft a template with AI from company knowledge (not saved; daily limit)"
+      tags: ["messaging"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `campaigns.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/messaging/starters:
+    get:
+      summary: "Starter templates for the organisation's business template"
+      tags: ["messaging"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `campaigns.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    post:
+      summary: "Add starter email templates"
+      tags: ["messaging"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `campaigns.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/knowledge:
+    get:
+      summary: "Company knowledge"
+      tags: ["knowledge"]
+      security: 
+        - session: []
+      description: "Requires an active membership."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    put:
+      summary: "Save the company tab of the draft (basedOn: the version loaded; 409 KNOWLEDGE_CHANGED if it changed)"
+      tags: ["knowledge"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `settings.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/knowledge/publish:
+    post:
+      summary: "Publish the draft for templates and AI (basedOn: the revision loaded; 409 KNOWLEDGE_CHANGED or KNOWLEDGE_PUBLISHED)"
+      tags: ["knowledge"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `settings.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/knowledge/products:
+    post:
+      summary: "Add a product or service to the draft (at most 30; 400 KNOWLEDGE_LIMIT)"
+      tags: ["knowledge"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `settings.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/knowledge/products/{itemId}:
+    patch:
+      summary: "Edit a product (basedOn: its version; 409 KNOWLEDGE_CHANGED)"
+      tags: ["knowledge"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `settings.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: itemId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: "Remove a product from the draft"
+      tags: ["knowledge"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `settings.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: itemId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/knowledge/stories:
+    post:
+      summary: "Add a customer story, testimonial or result to the draft (at most 50)"
+      tags: ["knowledge"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `settings.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/knowledge/stories/{itemId}:
+    patch:
+      summary: "Edit a story (basedOn: its version; 409 KNOWLEDGE_CHANGED)"
+      tags: ["knowledge"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `settings.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: itemId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: "Remove a story from the draft"
+      tags: ["knowledge"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `settings.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: itemId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
   /organisations/{organisationId}/messages:
     post:
-      summary: "Queue one message (consent checked now and again at send time; blocked messages are recorded)"
+      summary: "Send one message (consent checked; blocked messages are recorded)"
       tags: ["messages"]
       security: 
         - session: []
-      description: "Requires an active membership. Permission: `records.write`. Answers with the message as QUEUED (or BLOCKED / FAILED at once); the background worker sends it. Poll the customer's messages for the result."
+      description: "Requires an active membership. Permission: `records.write`."
       parameters:
         - { name: organisationId, in: path, required: true, schema: { type: string } }
       responses:
@@ -1250,7 +2377,7 @@ paths:
       tags: ["campaigns"]
       security: 
         - session: []
-      description: "Requires an active membership. Permission: `campaigns.manage`. The campaign is created as SENDING and sent by the background worker; `total` is an estimate until the worker fixes the recipient list. Poll GET /campaigns for progress."
+      description: "Requires an active membership. Permission: `campaigns.manage`."
       parameters:
         - { name: organisationId, in: path, required: true, schema: { type: string } }
       responses:
@@ -1411,7 +2538,7 @@ paths:
       summary: "Submit the public enquiry form (8/min per IP; body ≤ 16 KB; optional unticked consent box)"
       tags: ["public"]
       security: []
-      description: "Body (JSON): fullName, phone? | email?, city?, contactConsent?, website (honeypot)."
+      description: "Body (JSON): fullName, phone? | email?, city?, message? (≤ 2000, kept as the enquiry message), utm? ({ utm_source, utm_medium, utm_campaign, utm_content, utm_term }, others ignored), contactConsent?, source? (google-business-profile, chatgpt-ads, google-ads, meta-ads; anything else counts as Website), website (honeypot)."
       parameters:
         - { name: key, in: path, required: true, schema: { type: string } }
       requestBody:
@@ -1419,6 +2546,1008 @@ paths:
         content:
           application/json:
             schema: { type: object }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/auth/login:
+    post:
+      summary: "Admin console sign-in (5/min): always continues to a second factor (or its setup)"
+      tags: ["platform"]
+      security: []
+      description: "Body (JSON): email, password."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/auth/mfa/setup:
+    post:
+      summary: "Set up two-step verification during admin sign-in"
+      tags: ["platform"]
+      security: []
+      description: "Body (JSON): mfaToken."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/auth/mfa/enable:
+    post:
+      summary: "Turn two-step verification on and finish admin sign-in"
+      tags: ["platform"]
+      security: []
+      description: "Body (JSON): mfaToken, code."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/auth/mfa/verify:
+    post:
+      summary: "Second admin sign-in step: TOTP or recovery code"
+      tags: ["platform"]
+      security: []
+      description: "Body (JSON): mfaToken, code."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/auth/logout:
+    post:
+      summary: "End the admin console session"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list)."
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/auth/me:
+    get:
+      summary: "The signed-in platform admin, their permissions, organisation scope and access end date"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list)."
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/auth/invitation:
+    get:
+      summary: "What an admin team invitation offers (query: token)"
+      tags: ["platform"]
+      security: []
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/auth/invitation/accept:
+    post:
+      summary: "Accept an admin team invitation (5/min): existing accounts give their password; new accounts are created verified"
+      tags: ["platform"]
+      security: []
+      description: "Body (JSON): token, password, fullName."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/dashboard:
+    get:
+      summary: "Platform totals"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list)."
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/health:
+    get:
+      summary: "Database, security checks and background jobs"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `system.view`."
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/tenants:
+    get:
+      summary: "Organisations (search; status, plan, industry, support owner and created-date filters; sort; cursor)"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `tenants.view`."
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    post:
+      summary: "Create an organisation and its owner"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `tenants.manage`."
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/tenants/filters:
+    get:
+      summary: "Values for the organisation list filters: plans, industries, support owners"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `tenants.view`."
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/tenants/export:
+    get:
+      summary: "The filtered organisation list as CSV, at most 5,000 rows; also needs tenants.view (10/min)"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `exports.run`."
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/tenants/bulk:
+    post:
+      summary: "Suspend, reactivate or assign a support owner for up to 50 organisations, with a reason (10/min)"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `tenants.manage`."
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/tenants/{id}/subscription:
+    get:
+      summary: "The organisation's subscription (live or latest), items, change history, and the active plans and extras that can be used"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `tenants.view`."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    post:
+      summary: "Start a 30-day trial or a complimentary subscription to an active plan, with extras and a reason (20/min)"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `tenants.manage`."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/tenants/{id}/subscription/cancel:
+    post:
+      summary: "Cancel the live subscription now, or at the end of its period, with a reason"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `tenants.manage`."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/billing/seller:
+    get:
+      summary: "Zyva's details as supplier on GST invoices, whether they are complete, and the GST state codes"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `settings.manage`."
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    put:
+      summary: "Save them (GSTIN, address, state, SAC, invoice number prefix), based on the version read; 409 if changed meanwhile. No payment is taken while they are incomplete"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `settings.manage`."
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/tenants/{id}/invoices/{invoiceId}:
+    get:
+      summary: "One of the organisation's invoices, as printed"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `tenants.view`."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: invoiceId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/tenants/{id}/invoices/issue:
+    post:
+      summary: "Issue invoices, dated today, for applied payments that have none (made before the seller's details were set)"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `payments.record`."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/tenants/{id}/payments/{orderId}/refunds:
+    post:
+      summary: "Refund all or part of a paid payment: amount with GST (at most what is left; 400 REFUND_TOO_LARGE), reason, endSubscription, and for recorded payments the bank reference of the money paid back. Online payments go to Cashfree (outcome pending, succeeded or refused); the credit note is issued, and the plan ended if chosen, when the money is returned. 409 NOT_REFUNDABLE unless paid (10/min)"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `payments.refund`."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: orderId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/tenants/{id}/refunds/{refundId}/check:
+    post:
+      summary: "Read a pending Cashfree refund back from Cashfree now (20/min)"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `payments.refund`."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: refundId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/tenants/{id}/credit-notes/{creditNoteId}:
+    get:
+      summary: "One of the organisation's credit notes, as printed"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `tenants.view`."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: creditNoteId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/tenants/{id}/subscription/payments:
+    post:
+      summary: "Record a bank transfer or cheque: plan, period, extras, the amount received (must equal the catalogue total with GST), reference (unique per organisation) and date; starts or renews a paid plan; 409 for a complimentary plan or a renewal already waiting"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `payments.record`."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/tenants/{id}/subscription/items:
+    post:
+      summary: "Add a module, bundle or add-on to the live subscription"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `tenants.manage`."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/tenants/{id}/subscription/items/{subscriptionItemId}/remove:
+    post:
+      summary: "Remove an extra from the live subscription"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `tenants.manage`."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: subscriptionItemId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/storefront:
+    get:
+      summary: "The customer subscription page as set up (items, texts, billing options, payment switch), what customers would see, items hidden and why, and whether Cashfree keys are set up for each mode"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `plans.manage`."
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    put:
+      summary: "Save the customer subscription page; needs the updatedAt it was based on (409 if someone else saved meanwhile)"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `plans.manage`."
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/entitlements/registry:
+    get:
+      summary: "The entitlement registry: every feature, capacity and allowance key, its type and whether it is enforced"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `tenants.view`."
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/tenants/{id}/limit-overrides:
+    post:
+      summary: "Grant extra capacity on an enforced limit, with a reason and an optional end date (20/min)"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `tenants.manage`."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/tenants/{id}/limit-overrides/{overrideId}/revoke:
+    post:
+      summary: "Revoke a limit override now, with a reason (the row is kept)"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `tenants.manage`."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: overrideId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/tenants/{id}/timeline:
+    get:
+      summary: "Support timeline: admin actions and internal notes, newest first (cursor: before)"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `tenants.view`."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/tenants/{id}/notes:
+    post:
+      summary: "Add an internal note (never shown to the organisation)"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `tenants.view`."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/tenants/{id}/notes/{noteId}:
+    patch:
+      summary: "Pin or unpin a note (its author, or an admin with tenants.manage)"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `tenants.view`."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: noteId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: "Delete a note (its author or a super admin)"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `tenants.view`."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: noteId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/tenants/{id}:
+    get:
+      summary: "One organisation: members, usage, entitlements with their sources, limit overrides, modules, status history, notes, access history, recent activity"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `tenants.view`."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    patch:
+      summary: "Suspend or reactivate (reason required), change plan, support owner or feature switches"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `tenants.manage`."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/tenants/{id}/access:
+    post:
+      summary: "Switch into an organisation for a limited time, with a recorded reason (10/min)"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `tenants.enter`."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/tenants/{id}/access/{grantId}/end:
+    post:
+      summary: "End an access grant"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `tenants.enter`."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: grantId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/users:
+    get:
+      summary: "Users (search, cursor)"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `users.view`."
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/users/{id}:
+    get:
+      summary: "One user: organisations, sign-ins, sessions"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `users.view`."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/users/{id}/{action}:
+    post:
+      summary: "suspend, restore, delete, sign-out or password-reset a user"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `users.manage`."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: action, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/admins:
+    get:
+      summary: "Platform admins, pending invitations and roles"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `admins.manage`."
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    post:
+      summary: "Add an existing verified account as a platform admin (at most the actor's own permissions)"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `admins.manage`."
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/admins/{id}:
+    patch:
+      summary: "Change a platform admin's role, organisation scope, end date or status (never your own)"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `admins.manage`."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: "Remove a platform admin (one super admin always remains)"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `admins.manage`."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/admin-invitations:
+    post:
+      summary: "Invite someone on the admin domain to the admin team by email (replaces an earlier invitation)"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `admins.manage`."
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/admin-invitations/{id}:
+    delete:
+      summary: "Withdraw a pending admin team invitation"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `admins.manage`."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/roles:
+    post:
+      summary: "Create a platform role"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Super admins only."
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/roles/{id}:
+    patch:
+      summary: "Change a platform role"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Super admins only."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: "Delete a platform role nobody holds"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Super admins only."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/settings:
+    get:
+      summary: "Feature defaults, sign-up switch and plans"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `tenants.view`."
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    patch:
+      summary: "Change feature defaults or the sign-up switch"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `settings.manage`."
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/catalogue/items:
+    get:
+      summary: "Catalogue items (plans, modules, bundles, add-ons) with current prices; filter by kind"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `plans.manage`."
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    post:
+      summary: "Create a catalogue item with a first draft version"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `plans.manage`."
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/catalogue/items/{id}:
+    get:
+      summary: "One catalogue item: versions with their problems, price history, module options"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `plans.manage`."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    patch:
+      summary: "Rename, reorder, activate or archive an item (activating needs a published version and a current price, and no placeholder flag)"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `plans.manage`."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/catalogue/items/{id}/versions:
+    post:
+      summary: "New draft version, copied from the published one"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `plans.manage`."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/catalogue/items/{id}/versions/{versionId}:
+    put:
+      summary: "Save a draft's contents: modules, features and limits"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `plans.manage`."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: versionId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/catalogue/items/{id}/versions/{versionId}/publish:
+    post:
+      summary: "Publish a draft (frozen afterwards); retires the version it replaces"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `plans.manage`."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: versionId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/catalogue/items/{id}/prices:
+    post:
+      summary: "Add a price (ends the open price for the same interval when it starts)"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `plans.manage`."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/catalogue/items/{id}/prices/{priceId}:
+    delete:
+      summary: "Remove a price that has not started yet"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `plans.manage`."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: priceId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/catalogue/discounts:
+    get:
+      summary: "Discounts and coupons"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `plans.manage`."
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    post:
+      summary: "Create a discount"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `plans.manage`."
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/catalogue/discounts/{id}:
+    patch:
+      summary: "Rename, activate, archive, or change a discount's end or redemption limit"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `plans.manage`."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/plans:
+    post:
+      summary: "Create a plan"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `plans.manage`."
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/plans/{id}:
+    patch:
+      summary: "Change a plan"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `plans.manage`."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/catalog:
+    get:
+      summary: "Industries and business types, sizes, modules and templates with their versions and usage"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `templates.manage`."
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/catalog/industries/{key}:
+    put:
+      summary: "Create or change an industry"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `templates.manage`. Body (JSON): name, description, icon, position, active."
+      parameters:
+        - { name: key, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/catalog/categories/{key}:
+    put:
+      summary: "Create or change a business type and the template it uses"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `templates.manage`. Body (JSON): industryKey, name, description, icon, position, active, templateKey (null: default template)."
+      parameters:
+        - { name: key, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/catalog/sizes/{size}:
+    patch:
+      summary: "Change a business size (ranges must stay contiguous)"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `templates.manage`. Body (JSON): label, description, minEmployees, maxEmployees, recommendations."
+      parameters:
+        - { name: size, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/catalog/modules/{key}:
+    patch:
+      summary: "Change a module's name, description, availability, plans or order"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `templates.manage`. Body (JSON): name, description, availability, planCodes, position."
+      parameters:
+        - { name: key, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/templates:
+    post:
+      summary: "Create a template with a first draft copied from a published template"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `templates.manage`. Body (JSON): key, name, description, industryKey, basedOn."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/templates/{key}:
+    patch:
+      summary: "Rename, switch off, or make the default template"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `templates.manage`. Body (JSON): name, description, industryKey, active, isDefault."
+      parameters:
+        - { name: key, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/templates/{key}/versions:
+    post:
+      summary: "Create a draft version copied from another version"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `templates.manage`. Body (JSON): fromVersion, notes."
+      parameters:
+        - { name: key, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/templates/{key}/versions/{version}:
+    get:
+      summary: "One version with its definition and any problems"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `templates.manage`."
+      parameters:
+        - { name: key, in: path, required: true, schema: { type: string } }
+        - { name: version, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    put:
+      summary: "Save a draft's definition"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `templates.manage`. Body (JSON): definition, notes."
+      parameters:
+        - { name: key, in: path, required: true, schema: { type: string } }
+        - { name: version, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: "Delete a draft"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `templates.manage`."
+      parameters:
+        - { name: key, in: path, required: true, schema: { type: string } }
+        - { name: version, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/templates/{key}/versions/{version}/preview:
+    post:
+      summary: "What onboarding would recommend from this version for a size"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `templates.manage`. Body (JSON): employeeCount, locationCount, sizeOverride."
+      parameters:
+        - { name: key, in: path, required: true, schema: { type: string } }
+        - { name: version, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/templates/{key}/versions/{version}/publish:
+    post:
+      summary: "Publish a draft; the published version it replaces is retired. Existing organisations are not changed"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `templates.manage`."
+      parameters:
+        - { name: key, in: path, required: true, schema: { type: string } }
+        - { name: version, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/audit:
+    get:
+      summary: "Platform audit log (append-only)"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `audit.view`."
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/logins:
+    get:
+      summary: "Sign-in history, workspace and admin console"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `audit.view`."
       responses:
         "2XX": { description: OK }
         "4XX": { $ref: "#/components/responses/Error" }
@@ -1436,6 +3565,15 @@ paths:
       tags: ["webhooks"]
       security: 
         - metaSignature: []
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /webhooks/cashfree:
+    post:
+      summary: "Cashfree payment and refund webhooks (REFUND_STATUS_WEBHOOK); x-webhook-signature and x-webhook-timestamp required; recorded once; a payment or refund is applied only after it is read back from Cashfree's API"
+      tags: ["webhooks"]
+      security: 
+        - cashfreeSignature: []
       responses:
         "2XX": { description: OK }
         "4XX": { $ref: "#/components/responses/Error" }

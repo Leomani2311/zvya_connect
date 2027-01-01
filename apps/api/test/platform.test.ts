@@ -9,6 +9,7 @@ import { after, before, describe, test } from "node:test";
 import type { INestApplication } from "@nestjs/common";
 import { prisma, runAsSystem, runForTenant } from "@zyva/database";
 import { createApp } from "../src/app.js";
+import { assertSuperAdminRemains } from "../src/modules/platform/platform-admins.service.js";
 import { encryptSecret } from "../src/modules/core/crypto.js";
 import { forgetFeatureDefaults } from "../src/modules/core/features.js";
 import { hashPassword } from "../src/modules/core/password.js";
@@ -203,10 +204,13 @@ describe("platform admins and roles", () => {
     const others = await runAsSystem(() => prisma.platformAdmin.findMany({ where: { superAdmin: true, status: "ACTIVE", userId: { not: superA.userId } }, select: { id: true } }));
     await runAsSystem(() => prisma.platformAdmin.updateMany({ where: { id: { in: others.map((o) => o.id) } }, data: { status: "SUSPENDED" } }));
     try {
+      // Nobody changes their own admin access (so not even the last super admin can step down)...
       const mine = overview.admins.find((x: any) => x.userId === superA.userId);
       const demoteSelf = await call(superCookie, "PATCH", `/platform/admins/${mine.id}`, { status: "SUSPENDED" });
-      assert.equal(demoteSelf.status, 400);
-      assert.match(demoteSelf.body.message, /at least one active super admin/);
+      assert.equal(demoteSelf.status, 403);
+      assert.match(demoteSelf.body.message, /your own admin access/);
+      // ...and any change that would leave no active super admin is refused in the database transaction.
+      await assert.rejects(runAsSystem(() => prisma.$transaction((tx) => assertSuperAdminRemains(tx, superA.userId))), /at least one active super admin/);
     } finally {
       await runAsSystem(() => prisma.platformAdmin.updateMany({ where: { id: { in: others.map((o) => o.id) } }, data: { status: "ACTIVE" } }));
     }
@@ -232,7 +236,7 @@ describe("organisations", () => {
     ok(await call(superCookie, "PATCH", `/platform/tenants/${a.organisationId}`, { status: "SUSPENDED", reason: "Test suspension" }), "suspend");
     assert.equal((await call(a, "GET", `/organisations/${a.organisationId}/customers`)).status, 403);
     ok(await call(b, "GET", `/organisations/${b.organisationId}/customers`), "other organisation unaffected");
-    ok(await call(superCookie, "PATCH", `/platform/tenants/${a.organisationId}`, { status: "ACTIVE" }), "reactivate");
+    ok(await call(superCookie, "PATCH", `/platform/tenants/${a.organisationId}`, { status: "ACTIVE", reason: "Reactivated by the test" }), "reactivate");
     ok(await call(a, "GET", `/organisations/${a.organisationId}/customers`), "open again");
   });
 
@@ -334,6 +338,16 @@ describe("platform tables", () => {
     assert.equal(admins, 0);
     assert.equal(audit, 0);
     await assert.rejects(runForTenant(a.organisationId, () => prisma.platformAdmin.create({ data: { userId: a.userId, superAdmin: true } })));
+  });
+
+  test("a tenant context cannot see or add admin scopes and invitations, even its own organisation's", async () => {
+    const [scopes, invitations] = await runForTenant(a.organisationId, () => Promise.all([
+      prisma.platformAdminScope.count({ where: { organisationId: a.organisationId } }), prisma.platformAdminInvitation.count(),
+    ]));
+    assert.equal(scopes + invitations, 0);
+    const superAdminRecord = await runAsSystem(() => prisma.platformAdmin.findUniqueOrThrow({ where: { userId: superA.userId } }));
+    await assert.rejects(runForTenant(a.organisationId, () => prisma.platformAdminScope.create({ data: { adminId: superAdminRecord.id, organisationId: a.organisationId } })));
+    await assert.rejects(runForTenant(a.organisationId, () => prisma.platformAdminInvitation.create({ data: { email: "x@zyva-admin.test", tokenHash: randomUUID(), expiresAt: new Date(Date.now() + 60_000), invitedById: a.userId } })));
   });
 
   test("the platform audit log and sign-in history cannot be changed", async () => {

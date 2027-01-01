@@ -35,6 +35,8 @@ export class CrmMetadataController {
   @Get("members") members(@RequestCtx() ctx: Ctx) { return this.crm.listMembers(ctx.organisationId); }
   @Get("stages") stages(@RequestCtx() ctx: Ctx, @Query("pipelineId") pipelineId?: string) { return this.crm.listStages(ctx.organisationId, pipelineId); }
   @Get("branches") branches(@RequestCtx() ctx: Ctx) { return this.crm.listBranches(ctx.organisationId); }
+  @Get("branches/overview") @RequirePermission("settings.manage") branchOverview(@RequestCtx() ctx: Ctx) { return this.crm.branchOverview(ctx.organisationId); }
+  @Patch("branches/:branchId") @RequirePermission("settings.manage") updateBranch(@RequestCtx() ctx: Ctx, @Param("branchId") id: string, @Body() body: unknown) { return this.crm.updateBranch(ctx, id, body); }
   @Post("branches") @RequirePermission("settings.manage") createBranch(@RequestCtx() ctx: Ctx, @Body() body: unknown) { return this.crm.createBranch(ctx, body); }
   @Get("analytics/dashboard") dashboard(@RequestCtx() ctx: Ctx) { return this.crm.dashboard(ctx.organisationId); }
   @Get("settings") settings(@RequestCtx() ctx: Ctx) { return this.crm.getOrganisationSettings(ctx.organisationId); }

@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, Post, Req, Res, UseGuards } from "@nestjs/common";
+import { Body, Controller, Delete, ForbiddenException, Get, HttpCode, HttpStatus, Param, Patch, Post, Req, Res, UseGuards } from "@nestjs/common";
 import { Throttle } from "@nestjs/throttler";
 import type { Request, Response } from "express";
 import { AuthService } from "./auth.service.js";
@@ -107,4 +107,18 @@ export class AuthController {
   @Get("me")
   @UseGuards(SessionGuard)
   current(@Req() request: AuthenticatedRequest) { return this.auth.current(request.userId!, request.accessGrant); }
+
+  /** The signed-in person's own name. A platform admin switched into an organisation can't change it from there. */
+  @Patch("me")
+  @UseGuards(SessionGuard)
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  updateProfile(@Req() request: AuthenticatedRequest, @Body() body: unknown) {
+    if (request.accessGrant) throw new ForbiddenException("Change your profile from your own account, not while supporting an organisation");
+    return this.auth.updateProfile(request.userId!, body);
+  }
+
+  /** Every organisation the signed-in person belongs to, with their role and access in each. */
+  @Get("me/organisations")
+  @UseGuards(SessionGuard)
+  organisations(@Req() request: AuthenticatedRequest) { return this.auth.myOrganisations(request.userId!); }
 }

@@ -99,7 +99,7 @@ export class ApiKeyGuard implements CanActivate {
     // System context: the key itself tells us which organisation this is.
     const key = await runAsSystem(() => this.db.client.apiKey.findUnique({ where: { keyHash: hashToken(token) }, include: { organisation: { select: { status: true, featureOverrides: true } } } }));
     if (!key || key.revokedAt || key.organisation.status !== "ACTIVE") throw new UnauthorizedException("Invalid or revoked API key");
-    await assertFeature(key.organisation.featureOverrides, "openApi");
+    await assertFeature(key.organisationId, key.organisation.featureOverrides, "openApi");
     const scope = this.reflector.get<Scope>("apiScope", context.getHandler());
     if (scope && !key.scopes.includes(scope)) throw new ForbiddenException(`This key does not have the ${scope} scope`);
     req.organisationId = key.organisationId;

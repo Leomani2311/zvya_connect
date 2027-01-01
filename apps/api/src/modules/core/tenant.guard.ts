@@ -2,7 +2,7 @@ import { CanActivate, ExecutionContext, ForbiddenException, Injectable, Unauthor
 import { Reflector } from "@nestjs/core";
 import { runAsSystem, setDbContext } from "@zyva/database";
 import { DatabaseService } from "./database.service.js";
-import { effectiveFeatures, featureOff, RequireFeature, type FeatureKey } from "./features.js";
+import { featureOff, organisationFeatures, RequireFeature, type FeatureKey } from "./features.js";
 import { permissionsFor } from "./permissions.js";
 import type { AuthenticatedRequest } from "./request-context.js";
 import { RequirePermission } from "./roles.decorator.js";
@@ -44,7 +44,7 @@ export class TenantGuard implements CanActivate {
     setDbContext({ organisationId });
     const { permissions } = access;
 
-    const features = await effectiveFeatures(access.featureOverrides);
+    const features = await organisationFeatures(organisationId, access.featureOverrides);
     const needed = (this.reflector.getAll(RequireFeature, [context.getClass(), context.getHandler()]) as Array<FeatureKey | undefined>).filter((key): key is FeatureKey => Boolean(key));
     const missing = needed.find((key) => !features[key]);
     if (missing) throw featureOff(missing);

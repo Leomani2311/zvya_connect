@@ -91,13 +91,16 @@ data "aws_cloudfront_cache_policy" "optimized" {
 locals {
   csp_common = join("; ", [
     "default-src 'self'",
-    "script-src 'self' 'unsafe-inline'",
+    # Cashfree's checkout script (Plan & billing), its API calls, frames and the redirect to its
+    # payment page. Check in Cashfree's sandbox after any change: see docs/DEPLOY_WEB.md.
+    "script-src 'self' 'unsafe-inline' https://sdk.cashfree.com",
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data:",
     "font-src 'self'",
-    "connect-src 'self' ${var.api_origin}",
+    "connect-src 'self' ${var.api_origin} https://sdk.cashfree.com https://api.cashfree.com https://sandbox.cashfree.com",
+    "frame-src https://*.cashfree.com",
     "base-uri 'self'",
-    "form-action 'self'",
+    "form-action 'self' https://*.cashfree.com",
     "object-src 'none'",
     "upgrade-insecure-requests",
   ])

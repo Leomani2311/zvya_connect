@@ -6,6 +6,7 @@ import { DatabaseService } from "../core/database.service.js";
 import type { Ctx } from "../core/request-context.js";
 import { parse } from "../core/validation.js";
 import { statusForStage } from "../crm/crm.service.js";
+import { INDUSTRY_LABELS, PIPELINE_TEMPLATES, templateFit } from "./pipeline-templates.js";
 
 const Outcome = z.enum(["OPEN", "WON", "LOST"]);
 const slug = (text: string) => text.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 40) || "field";
@@ -36,6 +37,25 @@ export class SetupService {
     ]);
     const countByStage = new Map(counts.map((c) => [c.stageId, c._count._all]));
     return pipelines.map((p) => ({ ...p, stages: p.stages.map((s) => ({ ...s, leadCount: countByStage.get(s.id) ?? 0 })) }));
+  }
+
+  /**
+   * Ready-made pipelines, best fit for this workspace's business first (from its onboarding profile).
+   * Read-only and global; choosing one posts its stages to createPipeline.
+   */
+  async pipelineTemplates(organisationId: string) {
+    const profile = await this.db.client.organisationProfile.findUnique({ where: { organisationId }, select: { industryKey: true, categoryKey: true } });
+    const industryKey = profile?.industryKey ?? null, categoryKey = profile?.categoryKey ?? null;
+    const category = categoryKey ? await this.db.client.businessCategory.findUnique({ where: { key: categoryKey }, select: { name: true } }) : null;
+    const data = PIPELINE_TEMPLATES
+      .map((t, i) => ({ t, i, fit: templateFit(t, industryKey, categoryKey) }))
+      .sort((a, b) => b.fit - a.fit || a.i - b.i)
+      .map(({ t, fit }) => ({ key: t.key, name: t.name, description: t.description, industry: t.industry, industryName: INDUSTRY_LABELS[t.industry] ?? t.industry, suggested: fit > 0, stages: t.stages }));
+    return {
+      business: industryKey ? { industry: industryKey, industryName: INDUSTRY_LABELS[industryKey] ?? industryKey, category: categoryKey, categoryName: category?.name ?? null } : null,
+      industries: Object.entries(INDUSTRY_LABELS).filter(([k]) => PIPELINE_TEMPLATES.some((t) => t.industry === k)).map(([key, name]) => ({ key, name })),
+      data,
+    };
   }
 
   async createPipeline(ctx: Ctx, input: unknown) {
@@ -159,8 +179,20 @@ export class SetupService {
 
   // ---------- Lead sources ----------
 
-  listSources(organisationId: string, includeInactive = false) {
-    return this.db.client.leadSource.findMany({ where: { organisationId, ...(includeInactive ? {} : { active: true }) }, orderBy: [{ position: "asc" }, { name: "asc" }] });
+  /**
+   * Lead sources. With counts, each also carries `leadCount` (leads with that source, not deleted) and
+   * `recentCount` (of those, created in the last 90 days); sources are matched by name, as leads store them.
+   */
+  async listSources(organisationId: string, includeInactive = false, withCounts = false) {
+    const sources = await this.db.client.leadSource.findMany({ where: { organisationId, ...(includeInactive ? {} : { active: true }) }, orderBy: [{ position: "asc" }, { name: "asc" }] });
+    if (!withCounts) return sources;
+    const since = new Date(Date.now() - 90 * 86_400_000);
+    const [all, recent] = await Promise.all([
+      this.db.client.lead.groupBy({ by: ["source"], where: { organisationId, deletedAt: null }, _count: { _all: true } }),
+      this.db.client.lead.groupBy({ by: ["source"], where: { organisationId, deletedAt: null, createdAt: { gte: since } }, _count: { _all: true } }),
+    ]);
+    const total = new Map(all.map((r) => [r.source, r._count._all])), last = new Map(recent.map((r) => [r.source, r._count._all]));
+    return sources.map((s) => ({ ...s, leadCount: total.get(s.name) ?? 0, recentCount: last.get(s.name) ?? 0 }));
   }
 
   async createSource(ctx: Ctx, input: unknown) {
@@ -173,12 +205,45 @@ export class SetupService {
     } catch (e) { if (isUniqueViolation(e)) throw new ConflictException("That source already exists"); throw e; }
   }
 
+  /**
+   * Rename or switch a source. Records store the source by name, so a rename also moves, in the same
+   * transaction: leads, customers, ad spend, ad-lead connections and automation rule conditions. Sent
+   * campaigns and consent records are history and keep the name they had.
+   */
   async updateSource(ctx: Ctx, id: string, input: unknown) {
     const data = parse(z.object({ name: z.string().trim().min(1).max(80).optional(), active: z.boolean().optional() }), input);
-    const result = await this.db.client.leadSource.updateMany({ where: { id, organisationId: ctx.organisationId }, data });
-    if (!result.count) throw new NotFoundException();
-    await this.audit.record(ctx, { action: "lead_source.updated", objectType: "LeadSource", objectId: id, metadata: { fields: changedFields(data) } });
-    return this.db.client.leadSource.findUniqueOrThrow({ where: { id } });
+    if (!z.uuid().safeParse(id).success) throw new NotFoundException();
+    const o = ctx.organisationId;
+    try {
+      return await this.db.client.$transaction(async (tx) => {
+        const current = await tx.leadSource.findFirst({ where: { id, organisationId: o } });
+        if (!current) throw new NotFoundException();
+        const from = current.name, to = data.name;
+        const renaming = to !== undefined && to !== from;
+        const source = await tx.leadSource.update({ where: { id }, data });
+        if (!renaming) {
+          await this.audit.record(ctx, { action: "lead_source.updated", objectType: "LeadSource", objectId: id, metadata: { fields: changedFields(data) } }, tx);
+          return source;
+        }
+        const [leads, customers, adConnections, spendRows] = [
+          (await tx.lead.updateMany({ where: { organisationId: o, source: from }, data: { source: to } })).count,
+          (await tx.customer.updateMany({ where: { organisationId: o, source: from }, data: { source: to } })).count,
+          (await tx.adLeadConnection.updateMany({ where: { organisationId: o, sourceName: from }, data: { sourceName: to } })).count,
+          (await tx.sourceSpend.updateMany({ where: { organisationId: o, source: from }, data: { source: to } })).count,
+        ];
+        const rules = await tx.automationRule.findMany({ where: { organisationId: o, conditions: { path: ["sources"], array_contains: [from] } }, select: { id: true, conditions: true } });
+        for (const r of rules) {
+          const c = r.conditions as { sources?: string[] };
+          await tx.automationRule.update({ where: { id: r.id }, data: { conditions: { ...c, sources: [...new Set((c.sources ?? []).map((x) => x === from ? to : x))] } } });
+        }
+        const renamed = { leads, customers, adConnections, spendRows, automationRules: rules.length };
+        await this.audit.record(ctx, { action: "lead_source.renamed", objectType: "LeadSource", objectId: id, metadata: { fields: changedFields(data), ...renamed } }, tx);
+        return { ...source, renamed };
+      });
+    } catch (e) {
+      if (isUniqueViolation(e)) throw new ConflictException({ code: "LEAD_SOURCE_NAME_TAKEN", message: "That source already exists, or spend is already recorded under that name for the same month" });
+      throw e;
+    }
   }
 
   // ---------- Custom fields ----------

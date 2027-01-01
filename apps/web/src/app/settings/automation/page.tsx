@@ -1,7 +1,8 @@
 "use client";
 
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
-import { Plus, Trash2, Zap } from "lucide-react";
+import { Check, Plus, Trash2, Zap } from "lucide-react";
+import { dueText, TEMPLATE_GROUPS, WORKFLOW_TEMPLATES, type TemplateGroup, type WorkflowTemplate } from "@/components/workflow-templates";
 import { AppShell } from "@/components/app-shell";
 import { api } from "@/lib/api";
 import { useOrganisationId } from "@/lib/use-organisation";
@@ -27,6 +28,8 @@ export default function AutomationPage() {
   const [form, setForm] = useState(blank);
   const [showForm, setShowForm] = useState(false);
   const [error, setError] = useState("");
+  const [group, setGroup] = useState<TemplateGroup | "all">("all");
+  const [notes, setNotes] = useState<string[]>([]);
   const base = `/organisations/${orgId}`;
 
   const load = useCallback(async () => {
@@ -49,6 +52,26 @@ export default function AutomationPage() {
     return `${when}${ifs ? ` and ${ifs}` : ""}: ${dos.join("; ")}.`;
   }
 
+  /** Fills the rule form from a template, matching stages and sources by name; lists what still needs choosing. */
+  function applyTemplate(t: WorkflowTemplate) {
+    const todo: string[] = [];
+    const stage = t.stage ? pipelines.flatMap((p) => p.stages).find((st) => t.stage!.test(st.name)) : undefined;
+    if (t.stage && !stage) todo.push(`No stage matched ${t.stageHint}. Choose the stage below.`);
+    const matched = t.sources ? sources.filter((src) => t.sources!.test(src.name)).map((src) => src.name) : [];
+    if (t.sources && !matched.length) todo.push(`No lead source matched ${t.sourceHint}. Tick the sources it should run for; with none ticked it runs for every new lead.`);
+    if (t.roundRobin) todo.push(categories.length ? "Choose the team (or the people) who receive leads in turn." : "Choose the people who receive leads in turn.");
+    setForm({
+      ...blank, name: t.name, trigger: t.trigger, toStageId: stage?.id ?? "", sources: matched,
+      rr: Boolean(t.roundRobin), rrMode: categories.length ? "team" : "people",
+      prio: Boolean(t.priority), priority: t.priority ?? "HIGH",
+      task: Boolean(t.task), taskTitle: t.task?.title ?? blank.taskTitle, taskHours: t.task?.dueInHours ?? 1,
+    });
+    setNotes(todo); setError(""); setShowForm(true);
+    requestAnimationFrame(() => document.getElementById("rule-form")?.scrollIntoView({ behavior: "smooth", block: "start" }));
+  }
+  const shown = WORKFLOW_TEMPLATES.filter((t) => group === "all" || t.group === group);
+  const used = new Set(rules.map((r) => r.name));
+
   function submit(e: FormEvent) {
     e.preventDefault();
     const actions: Action[] = [];
@@ -60,14 +83,37 @@ export default function AutomationPage() {
     if (form.rr && (form.rrMode === "team" ? !form.rrTeam : !form.rrUsers.length)) { setError("Choose who should receive leads in turn"); return; }
     if (form.setTeam && !form.team) { setError("Choose the team to put leads in"); return; }
     const conditions = { ...(form.sources.length ? { sources: form.sources } : {}), ...(form.pipelineId ? { pipelineId: form.pipelineId } : {}), ...(form.trigger === "LEAD_STAGE_CHANGED" && form.toStageId ? { toStageId: form.toStageId } : {}) };
-    void run(async () => { await api(`${base}/automations`, { method: "POST", body: JSON.stringify({ name: form.name, trigger: form.trigger, conditions, actions }) }); setForm(blank); setShowForm(false); });
+    void run(async () => { await api(`${base}/automations`, { method: "POST", body: JSON.stringify({ name: form.name, trigger: form.trigger, conditions, actions }) }); setForm(blank); setNotes([]); setShowForm(false); });
   }
 
-  return <AppShell section="Automation">
-    <div className="page-head"><div><div className="eyebrow">Manage</div><h1>Automation</h1><p className="subhead">Rules that run instantly when a lead is created or changes stage: share new enquiries fairly across the team, create the next follow-up, or raise priority.</p></div>
-      <button className="button" onClick={() => setShowForm((v) => !v)}><Plus size={15} /> New rule</button></div>
+  return <AppShell section="Workflows">
+    <div className="page-head"><div><div className="eyebrow">Manage</div><h1>Workflows</h1><p className="subhead">Rules that run instantly when a lead is created or changes stage: share new enquiries fairly across the team, create the next follow-up, or raise priority.</p></div>
+      <button className="button" onClick={() => { setForm(blank); setNotes([]); setShowForm((v) => !v); }}><Plus size={15} /> New rule</button></div>
     {error && <div className="error-box" role="alert" style={{ marginBottom: 14 }}>{error}</div>}
-    {showForm && <form className="panel" style={{ marginBottom: 16 }} onSubmit={submit}>
+    <section className="panel wf-templates" aria-labelledby="wf-templates-title">
+      <div className="panel-heading"><div><div className="panel-title" id="wf-templates-title">Start from a template</div>
+        <div className="panel-description">Ready-made rules for common situations. Pick one, check the details, then save it. Nothing runs until you do.</div></div></div>
+      <div className="wf-chips" role="tablist" aria-label="Template groups">
+        <button role="tab" aria-selected={group === "all"} className={`chip ${group === "all" ? "active" : ""}`} onClick={() => setGroup("all")}>All <span className="tab-count">{WORKFLOW_TEMPLATES.length}</span></button>
+        {TEMPLATE_GROUPS.map((g) => <button key={g.key} role="tab" aria-selected={group === g.key} className={`chip ${group === g.key ? "active" : ""}`} onClick={() => setGroup(g.key)}><g.icon size={13} aria-hidden="true" />{g.label}</button>)}
+      </div>
+      <div className="wf-grid">
+        {shown.map((t) => <article key={t.key} className="wf-card">
+          <div className="wf-card-top"><span className="wf-icon"><t.icon size={16} aria-hidden="true" /></span>{used.has(t.name) && <span className="badge green"><Check size={11} /> Added</span>}</div>
+          <div className="wf-name">{t.name}</div>
+          <p className="wf-summary">{t.summary}</p>
+          <ul className="wf-steps">
+            <li><span>When</span>{t.trigger === "LEAD_CREATED" ? `a lead is created${t.sources ? ` from ${t.sourceHint?.replace(/^your /, "")}` : ""}` : `a lead moves to ${t.stageHint?.replace(/^your /, "")}`}</li>
+            {t.roundRobin && <li><span>Then</span>share it in turn</li>}
+            {t.priority && <li><span>Then</span>set priority to {t.priority.toLowerCase()}</li>}
+            {t.task && <li><span>Then</span>follow-up due in {dueText(t.task.dueInHours)}</li>}
+          </ul>
+          <button className="button secondary compact" onClick={() => applyTemplate(t)}>Use template</button>
+        </article>)}
+      </div>
+    </section>
+    {showForm && <form id="rule-form" className="panel" style={{ marginBottom: 16 }} onSubmit={submit}>
+      {notes.length > 0 && <div className="form-message" role="status"><strong>Check before saving</strong><ul className="wf-notes">{notes.map((n) => <li key={n}>{n}</li>)}</ul></div>}
       <div className="form-grid">
         <div className="field"><label htmlFor="r-name">Rule name</label><input id="r-name" required maxLength={120} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="e.g. Share walk-ins between front desk" /></div>
         <div className="field"><label htmlFor="r-trigger">When</label><select id="r-trigger" className="select-control" value={form.trigger} onChange={(e) => setForm({ ...form, trigger: e.target.value as Rule["trigger"] })}><option value="LEAD_CREATED">A lead is created</option><option value="LEAD_STAGE_CHANGED">A lead moves to a stage</option></select></div>
@@ -95,18 +141,19 @@ export default function AutomationPage() {
         {form.prio && <select className="select-control" value={form.priority} onChange={(e) => setForm({ ...form, priority: e.target.value })}>{["LOW", "NORMAL", "HIGH", "URGENT"].map((p) => <option key={p} value={p}>{p[0] + p.slice(1).toLowerCase()}</option>)}</select>}</div>
       <div className="action-box"><label><input type="checkbox" checked={form.task} onChange={(e) => setForm({ ...form, task: e.target.checked })} /> <b>Create a follow-up</b></label>
         {form.task && <div className="form-grid"><div className="field"><label htmlFor="t-title">Title</label><input id="t-title" maxLength={160} value={form.taskTitle} onChange={(e) => setForm({ ...form, taskTitle: e.target.value })} /></div>
-          <div className="field"><label htmlFor="t-due">Due after (hours)</label><input id="t-due" type="number" min={0} max={1440} value={form.taskHours} onChange={(e) => setForm({ ...form, taskHours: Number(e.target.value) })} /></div>
+          <div className="field"><label htmlFor="t-due">Due after (hours)</label><input id="t-due" type="number" min={0} max={1440} step="any" value={form.taskHours} onChange={(e) => setForm({ ...form, taskHours: Number(e.target.value) })} /></div>
           <div className="field"><label htmlFor="t-who">For</label><select id="t-who" className="select-control" value={form.taskAssign} onChange={(e) => setForm({ ...form, taskAssign: e.target.value })}><option value="LEAD_OWNER">The lead owner</option>{members.map((m) => <option key={m.user.id} value={m.user.id}>{m.user.fullName}</option>)}</select></div></div>}</div>
       <div className="form-actions" style={{ marginTop: 12 }}><button className="button">Save rule</button><button type="button" className="button secondary" onClick={() => setShowForm(false)}>Cancel</button></div>
       <p className="form-hint">Actions run in the order shown: team, then assignment, so a follow-up for “the lead owner” goes to the person just assigned.</p>
     </form>}
+    <div className="section-head"><h2>Your rules</h2><span className="muted">{rules.length ? `${rules.filter((r) => r.active).length} active` : ""}</span></div>
     <section className="panel">
       {rules.length ? rules.map((r) => <div className="task-row" key={r.id} style={{ alignItems: "center" }}>
         <Zap size={16} color={r.active ? "var(--brand-blue)" : "var(--faint)"} />
         <div style={{ flex: 1 }}><div className="task-title">{r.name} {!r.active && <span className="badge">paused</span>}</div><div className="task-meta">{describe(r)}</div><div className="task-meta">Ran {r.runCount} {r.runCount === 1 ? "time" : "times"}{r.lastRunAt ? ` · last ${new Date(r.lastRunAt).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}` : ""}</div></div>
         <button className="chip-button" onClick={() => void run(() => api(`${base}/automations/${r.id}`, { method: "PATCH", body: JSON.stringify({ active: !r.active }) }))}>{r.active ? "Pause" : "Resume"}</button>
         <button className="chip-button" aria-label={`Delete ${r.name}`} onClick={() => void run(() => api(`${base}/automations/${r.id}`, { method: "DELETE" }))}><Trash2 size={11} /></button>
-      </div>) : <div className="empty"><div className="empty-icon"><Zap size={17} /></div><strong>No rules yet</strong><p>A common first rule: when a Walk-in or Phone call lead is created, assign it in turn to the front-desk team and add a follow-up due in 1 hour.</p></div>}
+      </div>) : <div className="empty"><div className="empty-icon"><Zap size={17} /></div><strong>No rules yet</strong><p>Start from a template above, or create your own with New rule.</p></div>}
     </section>
   </AppShell>;
 }

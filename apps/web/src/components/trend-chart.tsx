@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 
 // Deep sky blue and pastel purple from the theme: both ≥3:1 against white, so thin lines stay visible.
 export const SERIES_COLORS = ["#0284c7", "#9275f5"] as const;
@@ -17,7 +17,18 @@ export function TrendChart({ data, series, height = 220 }: { data: Point[]; seri
   const [asTable, setAsTable] = useState(false);
   const chartId = useId().replace(/:/g, "");
   const svgRef = useRef<SVGSVGElement>(null);
-  const width = 720, pad = { top: 14, right: 86, bottom: 26, left: 34 };
+  const boxRef = useRef<HTMLDivElement>(null);
+  // Drawn at the container's real width, so text and line weights stay at their pixel sizes
+  // instead of being scaled up with the viewBox on wide screens.
+  const [width, setWidth] = useState(720);
+  useEffect(() => {
+    const box = boxRef.current;
+    if (!box) return;
+    const observer = new ResizeObserver(([entry]) => { const w = Math.round(entry!.contentRect.width); if (w > 0) setWidth(w); });
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, [asTable]);
+  const pad = { top: 14, right: 86, bottom: 26, left: 34 };
   const innerW = width - pad.left - pad.right, innerH = height - pad.top - pad.bottom;
 
   const { max, ticks, x, y } = useMemo(() => {
@@ -31,9 +42,9 @@ export function TrendChart({ data, series, height = 220 }: { data: Point[]; seri
       y: (v: number) => pad.top + innerH - (v / top) * innerH,
     };
   }, [data, series, innerW, innerH, pad.left, pad.top]);
+  const labelEvery = Math.max(1, Math.ceil(data.length / Math.max(2, Math.floor(innerW / 90))));
 
   const fmtDay = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
-  const labelEvery = Math.max(1, Math.ceil(data.length / 7));
 
   function onMove(e: React.PointerEvent<SVGSVGElement>) {
     const rect = svgRef.current!.getBoundingClientRect();
@@ -50,7 +61,7 @@ export function TrendChart({ data, series, height = 220 }: { data: Point[]; seri
     {asTable ? <div className="table-wrap" style={{ maxHeight: height + 40 }}><table><thead><tr><th>Date</th>{series.map((s) => <th key={s.key}>{s.label}</th>)}</tr></thead><tbody>
       {data.map((d) => <tr key={d.date}><td>{fmtDay(d.date)}</td>{series.map((s) => <td key={s.key}>{d[s.key]}</td>)}</tr>)}
     </tbody></table></div> :
-    <div style={{ position: "relative" }}>
+    <div ref={boxRef} style={{ position: "relative" }}>
       <svg ref={svgRef} viewBox={`0 0 ${width} ${height}`} width="100%" role="img" aria-label={`${series.map((s) => s.label).join(" and ")} per day`} onPointerMove={onMove} onPointerLeave={() => setHover(null)} style={{ display: "block", touchAction: "pan-y" }}>
         {ticks.map((t) => <g key={t}><line x1={pad.left} x2={pad.left + innerW} y1={y(t)} y2={y(t)} stroke="#e3e9f2" strokeWidth={1} /><text x={pad.left - 6} y={y(t)} dy="0.32em" textAnchor="end" fontSize={10} fill="#6b7a90">{t}</text></g>)}
         {data.map((d, i) => i % labelEvery === 0 || i === data.length - 1 ? <text key={d.date} x={x(i)} y={height - 8} textAnchor="middle" fontSize={10} fill="#6b7a90">{fmtDay(d.date)}</text> : null)}
@@ -68,8 +79,8 @@ export function TrendChart({ data, series, height = 220 }: { data: Point[]; seri
           const last = data.at(-1);
           return <g key={s.key}>
             {area && <path d={area} fill={`url(#${chartId}-fill-${si})`} stroke="none" />}
-            <path d={path} fill="none" stroke={SERIES_COLORS[si]} strokeWidth={2.5} strokeLinejoin="round" strokeLinecap="round" filter={`url(#${chartId}-lift)`} />
-            {last && <text x={x(data.length - 1) + 8} y={y(Number(last[s.key]) || 0)} dy="0.32em" fontSize={11} fill="#0b1f3a">{s.label}</text>}
+            <path d={path} fill="none" stroke={SERIES_COLORS[si]} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" filter={`url(#${chartId}-lift)`} />
+            {last && <text x={x(data.length - 1) + 8} y={y(Number(last[s.key]) || 0)} dy="0.32em" fontSize={11} fontWeight={600} fill={SERIES_COLORS[si]}>{s.label}</text>}
             {hover !== null && <circle cx={x(hover)} cy={y(Number(data[hover]![s.key]) || 0)} r={4.5} fill={SERIES_COLORS[si]} stroke="#fff" strokeWidth={2} />}
           </g>;
         })}

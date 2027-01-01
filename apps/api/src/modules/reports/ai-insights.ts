@@ -3,7 +3,7 @@ import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod";
 
 export const InsightsSchema = z.object({
-  headline: z.string().describe("One sentence summarising the period for a clinic owner"),
+  headline: z.string().describe("One sentence summarising the period for the business owner"),
   insights: z.array(z.object({
     title: z.string(),
     finding: z.string().describe("What the numbers show, citing the specific figures"),
@@ -13,12 +13,12 @@ export const InsightsSchema = z.object({
 });
 export type Insights = z.infer<typeof InsightsSchema>;
 
-const SYSTEM = `You are a growth analyst for small healthcare clinics in India using a CRM for enquiries, follow-ups and appointments.
-You receive aggregated numbers for one period. Find the 3-5 most useful observations for the clinic owner and give each one concrete action.
+const SYSTEM = `You are a growth analyst for small and growing businesses of any kind in India using a CRM for enquiries, follow-ups and appointments or bookings.
+You receive aggregated numbers for one period. Find the 3-5 most useful observations for the business owner and give each one concrete action.
 Rules:
 - Use only the numbers provided. Quote figures exactly; never invent data or benchmarks.
 - When a sample is small (under ~20 leads), say the signal is early instead of drawing strong conclusions.
-- Focus on enquiry handling, follow-up speed, appointment show-up, source performance and spend. Never give medical or clinical advice.
+- Focus on enquiry handling, follow-up speed, appointment show-up, source performance and spend. Never give medical, legal or financial advice.
 - "Conversions" are recorded outcomes (leads moved to a won stage), not attribution.
 - Plain, friendly English. Currency is Indian rupees (₹).`;
 

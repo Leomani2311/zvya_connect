@@ -43,7 +43,7 @@ Browser code never receives provider access tokens or AWS credentials. The web s
 
 ## Domain modules
 
-- Identity & access: users, sessions, invitations, role grants, audit events.
+- Identity & access: users, sessions, invitations, role grants, audit events. Identity, organisation, membership and onboarding state are separate entities: an account exists before any organisation, and one person can belong to several organisations.
 - Organisation: tenant lifecycle, branches, preferences, plan/limits.
 - CRM: customers, tags, sources, consent events, custom fields (typed and bounded).
 - Leads: pipeline stages, assignment history, status history, conversion.
@@ -52,10 +52,33 @@ Browser code never receives provider access tokens or AWS credentials. The web s
 - Campaigns (later): audience snapshot, consent eligibility, provider submission and event ledger.
 - Integrations: encrypted connection metadata, OAuth lifecycle, webhook inbox/deduplication.
 - Billing (later): local plan catalogue, provider customer/subscription/payment ledger.
+- Business templates & onboarding (`apps/api/src/modules/onboarding`): a global catalogue (industries, business types, sizes, modules), versioned templates, a pure recommendation engine, per-user onboarding sessions, and one-transaction provisioning. Each organisation keeps a profile with a copy of its configuration, so template changes never reach existing organisations. Template administration is in the platform module. See [ONBOARDING.md](ONBOARDING.md).
 
 ## Tenant isolation
 
 Every tenant-owned table carries `organisation_id`; composite foreign keys ensure related rows share a tenant. Authenticated request context resolves a member and organisation. Repository methods require a tenant context, with no global list method available to normal application code. PostgreSQL RLS is an additional control, not the only one: transaction-local tenant context is set on every request/job transaction and policies deny absent context. Background jobs carry tenant ID and validate ownership before work. Platform support access uses separate permissions, reason capture, time-bounded elevation, and audit logs.
+
+### Modules and feature switches
+
+Module gating reuses the feature switches rather than adding a second permission system. A feature is on for an organisation when all of these hold:
+
+- the platform default allows it;
+- the organisation's own override allows it;
+- for organisations created from a template, at least one enabled module governs it (`PlatformModule.featureKeys`).
+
+Every key an organisation can be entitled to is listed once, in the entitlement registry (`core/entitlement-registry.ts`): on/off features, capacities (members, customers, branches) and monthly allowances (messages, AI credits), each with a stable camelCase key, a type and whether the server enforces it yet. The feature switches are the registry's features. Keys are stored in overrides, defaults and module definitions, so they are never renamed or reused. A test checks the catalogue file against the registry, and the API logs an error at start-up for any module in the database that names an unknown key.
+
+One rule decides each kind of entitlement: `composeFeatures()` for features (it also names the deciding layer) and `limitFromPlan()` for limits. `entitlementsFor()` (`core/entitlements.ts`) combines both with their reasons. `organisationFeatures()` computes this for `TenantGuard`, the API-key guard, the public enquiry form and the automation engine, so a switched-off module is refused on the server, not just hidden in the UI. Organisations without a template profile are unaffected.
+
+```mermaid
+flowchart LR
+  S[Sign up: account only] --> V[Verify email] --> L[Sign in]
+  L -->|no organisation| O[Onboarding wizard: autosaved session]
+  O -->|confirm| P[Provision: one transaction]
+  P --> D[Dashboard: modules decide navigation and features]
+  T[(Published template version)] --> O
+  T -. copied into .-> P
+```
 
 ## API and application conventions
 

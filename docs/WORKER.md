@@ -72,6 +72,27 @@ channel settings for each batch, just before sending. Consent withdrawn after a 
 respected, and so is a deleted customer or a channel switched off. The API also checks consent when
 a message is queued, so a blocked message is reported at once.
 
+## Subscription sweep
+
+Besides queued jobs, each worker checks every 5 minutes for subscriptions whose period has ended,
+and moves them on: trials and complimentary subscriptions expire, those set to end are cancelled,
+and paid ones become past due (`core/subscription-lifecycle.ts`). Each change is a guarded update,
+so several workers can run the sweep at once. Features and limits don't depend on it: a period
+that has run out already counts as lapsed.
+
+The same sweep, in this order:
+
+1. **Renewal switches** (`billing/orders.ts` `switchDueRenewals`): a renewal paid with a different
+   plan, extras or billing period switches the subscription's items when the new period starts.
+   Each order is locked and marked `switchedAt`, so it is done once.
+2. The period-end moves above. Paid subscriptions become past due and keep working for 7 days.
+3. **Renewal reminders** (`queueRenewalReminders`): for paid subscriptions, an
+   `email.billing_reminder` job a week before the period ends, the day before, and once in the grace
+   week, to members who manage billing. The job id is derived from the subscription, period end and
+   stage, so each is queued once; completed jobs are kept 14 days, longer than any stage. The
+   handler skips a reminder that no longer applies (renewed, cancelled, ended). Nothing is queued
+   while `EMAIL_FROM` is unset.
+
 ## Settings
 
 | Variable | Default | Meaning |

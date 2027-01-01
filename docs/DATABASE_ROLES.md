@@ -41,7 +41,10 @@ only makes the check stricter.
 
 - The runtime role is not a superuser and has no `BYPASSRLS`.
 - Every table with an `organisationId` column, plus `Organisation` and `Membership`, has RLS enabled
-  **and forced**, with at least one policy (SQL function `zyva_rls_report()`).
+  **and forced**, with at least one policy (SQL function `zyva_rls_report()`). The same check covers
+  the business-template catalogue tables (readable by everyone, written only in the system
+  context) and `OnboardingSession`. Its `user_owned` policy limits each row to the user in
+  `app.user_id`.
 - The append-only triggers on `AuditLog` and `ConsentRecord` exist and are enabled.
 - The runtime role is not a member of `zyva_system`. With role separation on, `DATABASE_SYSTEM_URL`
   is set and logs in as `zyva_system`, which is not a superuser and has no `BYPASSRLS`.

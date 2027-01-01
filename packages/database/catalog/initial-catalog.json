@@ -1,0 +1,157 @@
+{
+  "_comment": "Initial business catalogue loaded by migration 20261231073024_business_templates (generated with scripts/catalog-sql.mjs). After that, platform admins manage it in the admin console; editing this file changes nothing in a database that has already migrated.",
+  "sizes": [
+    { "size": "MICRO", "label": "Micro", "minEmployees": 1, "maxEmployees": 10, "description": "1–10 people, usually one location",
+      "recommendations": { "automationLevel": "basic", "aiAgentCapacity": 1, "dashboard": "essentials", "integrations": ["whatsapp", "website_form"] } },
+    { "size": "SMALL", "label": "Small", "minEmployees": 11, "maxEmployees": 50, "description": "11–50 people",
+      "recommendations": { "automationLevel": "standard", "aiAgentCapacity": 2, "dashboard": "team", "integrations": ["whatsapp", "website_form", "email_ses", "sms_msg91"] } },
+    { "size": "MEDIUM", "label": "Medium", "minEmployees": 51, "maxEmployees": 250, "description": "51–250 people, often several locations",
+      "recommendations": { "automationLevel": "advanced", "aiAgentCapacity": 5, "dashboard": "operations", "integrations": ["whatsapp", "website_form", "email_ses", "sms_msg91", "open_api", "webhooks"] } },
+    { "size": "LARGE", "label": "Large", "minEmployees": 251, "maxEmployees": 1000, "description": "251–1,000 people",
+      "recommendations": { "automationLevel": "advanced", "aiAgentCapacity": 10, "dashboard": "operations", "integrations": ["whatsapp", "website_form", "email_ses", "sms_msg91", "open_api", "webhooks"] } },
+    { "size": "ENTERPRISE", "label": "Enterprise", "minEmployees": 1001, "maxEmployees": null, "description": "More than 1,000 people",
+      "recommendations": { "automationLevel": "advanced", "aiAgentCapacity": 25, "dashboard": "operations", "integrations": ["whatsapp", "website_form", "email_ses", "sms_msg91", "open_api", "webhooks"] } }
+  ],
+  "modules": [
+    { "key": "crm", "name": "Customer Management", "description": "Customer records with tags, custom fields, consent history, duplicate merging and CSV import and export.", "category": "Core", "icon": "ContactRound", "core": true, "dependencies": [], "availability": "AVAILABLE", "featureKeys": [], "permissions": ["records.write", "customers.import", "customers.export", "customers.merge", "customers.delete"] },
+    { "key": "leads", "name": "Lead Management", "description": "Enquiries from every source, quick capture and the website enquiry form.", "category": "Core", "icon": "Target", "core": true, "dependencies": ["crm"], "availability": "AVAILABLE", "featureKeys": [], "permissions": ["records.write"] },
+    { "key": "pipeline", "name": "Sales Pipeline", "description": "Configurable pipelines and stages, a board view and conversion tracking.", "category": "Core", "icon": "Kanban", "core": true, "dependencies": ["leads"], "availability": "AVAILABLE", "featureKeys": [], "permissions": ["records.write", "settings.manage"] },
+    { "key": "followups", "name": "Follow-up Automation", "description": "Follow-up tasks with due dates, owners and overdue tracking for every enquiry.", "category": "Core", "icon": "CheckSquare", "core": true, "dependencies": ["crm"], "availability": "AVAILABLE", "featureKeys": [], "permissions": ["records.write"] },
+    { "key": "tasks", "name": "Task Management", "description": "A shared action list for the team, by due date and assignee.", "category": "Core", "icon": "ListChecks", "core": true, "dependencies": [], "availability": "AVAILABLE", "featureKeys": [], "permissions": ["records.write"] },
+    { "key": "team", "name": "Team Management", "description": "Invitations, roles and permissions, team categories, branches and shifts.", "category": "Core", "icon": "UsersRound", "core": true, "dependencies": [], "availability": "AVAILABLE", "featureKeys": [], "permissions": ["team.manage"] },
+    { "key": "communication", "name": "Customer Communication", "description": "One-to-one email, SMS and WhatsApp messages with approved templates, checked against consent.", "category": "Engagement", "icon": "MessageSquare", "core": false, "dependencies": ["crm"], "availability": "AVAILABLE", "featureKeys": ["messaging", "companyKnowledge"], "permissions": ["records.write", "integrations.manage"] },
+    { "key": "appointments", "name": "Appointment Management", "description": "Bookings against staff shifts, availability, show-up and no-show tracking.", "category": "Operations", "icon": "CalendarClock", "core": false, "dependencies": ["crm"], "availability": "AVAILABLE", "featureKeys": ["appointments"], "permissions": ["records.write"] },
+    { "key": "marketing", "name": "Marketing Automation", "description": "Campaigns to a filtered audience that only reach people with current consent, with STOP opt-out.", "category": "Engagement", "icon": "Megaphone", "core": false, "dependencies": ["communication"], "availability": "AVAILABLE", "featureKeys": ["campaigns"], "permissions": ["campaigns.manage"] },
+    { "key": "reports", "name": "Reporting and Analytics", "description": "Funnel, sources and spend, team response times, appointments and AI summaries built from totals only.", "category": "Insights", "icon": "ChartNoAxesCombined", "core": false, "dependencies": ["leads"], "availability": "AVAILABLE", "featureKeys": ["reports", "aiInsights"], "permissions": ["reports.insights", "reports.spend"] },
+    { "key": "workflows", "name": "Workflow Automation", "description": "Rules that assign, prioritise and create follow-ups when a lead arrives or moves stage.", "category": "Automation", "icon": "Zap", "core": false, "dependencies": ["leads"], "availability": "AVAILABLE", "featureKeys": ["automation"], "permissions": ["settings.manage"] },
+    { "key": "integrations", "name": "Integration Management", "description": "API keys with scopes and signed outbound webhooks for other systems.", "category": "Platform", "icon": "Plug", "core": false, "dependencies": [], "availability": "AVAILABLE", "featureKeys": ["openApi"], "permissions": ["integrations.manage"] },
+    { "key": "payments", "name": "Payment Management", "description": "Payment links, receipts and payment status on customer records.", "category": "Operations", "icon": "IndianRupee", "core": false, "dependencies": ["crm"], "availability": "COMING_SOON", "featureKeys": [], "permissions": [] },
+    { "key": "support", "name": "Customer Support", "description": "A shared inbox for customer questions and complaints, with ownership and response times.", "category": "Engagement", "icon": "LifeBuoy", "core": false, "dependencies": ["crm", "communication"], "availability": "COMING_SOON", "featureKeys": [], "permissions": [] },
+    { "key": "ai_agents", "name": "AI Agents", "description": "Assistants that draft replies and suggest next steps for staff to approve. They never act on their own and never give clinical advice.", "category": "Automation", "icon": "Bot", "core": false, "dependencies": ["workflows", "reports"], "availability": "COMING_SOON", "featureKeys": [], "permissions": [] }
+  ],
+  "industries": [
+    { "key": "healthcare", "name": "Healthcare", "icon": "HeartPulse", "description": "Clinics, hospitals, diagnostics, pharmacies and care at home",
+      "categories": [["clinic", "Clinic"], ["hospital", "Hospital"], ["dental_clinic", "Dental Clinic"], ["diagnostic_centre", "Diagnostic Centre"], ["pharmacy", "Pharmacy"], ["home_healthcare", "Home Healthcare"], ["telemedicine", "Telemedicine"]] },
+    { "key": "education", "name": "Education", "icon": "GraduationCap", "description": "Schools, colleges, coaching and training",
+      "categories": [["school", "School"], ["college", "College"], ["university", "University"], ["coaching_centre", "Coaching Centre"], ["training_institute", "Training Institute"], ["online_education", "Online Education"]] },
+    { "key": "retail", "name": "Retail and Commerce", "icon": "ShoppingBag", "description": "Shops, online stores, wholesale and franchises",
+      "categories": [["retail_shop", "Retail Shop"], ["supermarket", "Supermarket"], ["ecommerce", "E-commerce"], ["wholesale", "Wholesale"], ["distributor", "Distributor"], ["franchise", "Franchise"]] },
+    { "key": "real_estate", "name": "Real Estate", "icon": "Building2", "description": "Agencies, developers, property management and construction",
+      "categories": [["real_estate_agency", "Real Estate Agency"], ["property_developer", "Property Developer"], ["property_management", "Property Management"], ["construction_company", "Construction Company"]] },
+    { "key": "professional_services", "name": "Professional Services", "icon": "Briefcase", "description": "Consulting, agencies, accounting, legal and recruitment",
+      "categories": [["consulting_firm", "Consulting Firm"], ["digital_marketing_agency", "Digital Marketing Agency"], ["accounting_firm", "Accounting Firm"], ["legal_services", "Legal Services"], ["recruitment_agency", "Recruitment Agency"]] },
+    { "key": "manufacturing", "name": "Manufacturing", "icon": "Factory", "description": "Factories, processing and industrial supply",
+      "categories": [["factory", "Factory"], ["textile", "Textile"], ["food_processing", "Food Processing"], ["electronics", "Electronics"], ["industrial_supplier", "Industrial Supplier"]] },
+    { "key": "food_hospitality", "name": "Food and Hospitality", "icon": "UtensilsCrossed", "description": "Restaurants, hotels, cafes and catering",
+      "categories": [["restaurant", "Restaurant"], ["hotel", "Hotel"], ["cafe", "Cafe"], ["catering", "Catering"], ["cloud_kitchen", "Cloud Kitchen"]] },
+    { "key": "logistics", "name": "Logistics", "icon": "Truck", "description": "Transport, delivery, courier and warehousing",
+      "categories": [["transport_company", "Transport Company"], ["delivery_service", "Delivery Service"], ["courier", "Courier"], ["warehouse", "Warehouse"]] },
+    { "key": "technology", "name": "Technology", "icon": "Cpu", "description": "SaaS, IT services, software and startups",
+      "categories": [["saas_company", "SaaS Company"], ["it_services", "IT Services"], ["software_development", "Software Development"], ["technology_startup", "Technology Startup"]] },
+    { "key": "other", "name": "Other Industries", "icon": "Shapes", "description": "Agriculture, automotive, nonprofits, beauty and more",
+      "categories": [["agriculture", "Agriculture"], ["automotive", "Automotive"], ["nonprofit", "Nonprofit"], ["beauty_wellness", "Beauty and Wellness"], ["general", "Other"]] }
+  ],
+  "templates": [
+    {
+      "key": "general_business", "name": "General business", "isDefault": true, "industry": null, "categories": [],
+      "description": "The essentials for any business: customers, enquiries, a sales pipeline and follow-ups, with communication and reports.",
+      "definition": {
+        "modules": {
+          "required": ["crm", "leads", "pipeline", "followups", "tasks", "team"],
+          "recommended": ["communication", "reports", "workflows"],
+          "optional": ["appointments", "marketing", "integrations", "payments", "support", "ai_agents"]
+        },
+        "sizeRules": {
+          "MEDIUM": { "addRecommended": ["integrations", "marketing"] },
+          "LARGE": { "addRecommended": ["integrations", "marketing"] },
+          "ENTERPRISE": { "addRecommended": ["integrations", "marketing"] }
+        },
+        "workflows": [
+          { "key": "new_enquiry_callback", "name": "Call every new enquiry back", "description": "Creates a follow-up for the lead's owner, due two hours after the enquiry arrives.", "module": "workflows", "approvalRequired": true,
+            "automation": { "trigger": "LEAD_CREATED", "conditions": {}, "actions": [{ "type": "CREATE_TASK", "title": "Call the new enquiry back", "dueInHours": 2, "assignTo": "LEAD_OWNER" }] } }
+        ],
+        "aiAgents": [
+          { "key": "enquiry_assistant", "name": "Enquiry assistant", "description": "Drafts a first reply to each new enquiry for a team member to check and send.", "capabilities": ["draft_message"], "forbidden": ["send_without_approval", "change_records"], "requiresApproval": true }
+        ],
+        "roles": [
+          { "key": "sales_executive", "name": "Sales executive", "description": "Works enquiries and follow-ups", "permissions": ["records.write"] },
+          { "key": "operations_manager", "name": "Operations manager", "description": "Runs the team's day-to-day work and reports", "permissions": ["records.write", "customers.import", "customers.export", "reports.insights", "reports.spend", "audit.view"], "sizes": ["SMALL", "MEDIUM", "LARGE", "ENTERPRISE"] }
+        ],
+        "dashboardWidgets": ["customers", "open_leads", "followups_due", "channels"],
+        "integrations": [
+          { "key": "website_form", "name": "Website enquiry form", "module": "leads" },
+          { "key": "email_ses", "name": "Email", "module": "communication" },
+          { "key": "whatsapp", "name": "WhatsApp Business (Meta)", "module": "communication" }
+        ],
+        "settings": {
+          "country": "IN", "currency": "INR", "timezone": "Asia/Kolkata",
+          "pipelineStages": [
+            { "key": "new_lead", "name": "New Lead", "outcome": "OPEN" },
+            { "key": "contacted", "name": "Contacted", "outcome": "OPEN" },
+            { "key": "interested", "name": "Interested", "outcome": "OPEN" },
+            { "key": "follow-up", "name": "Follow-up", "outcome": "OPEN" },
+            { "key": "converted", "name": "Converted", "outcome": "WON" },
+            { "key": "lost", "name": "Lost", "outcome": "LOST" }
+          ],
+          "leadSources": ["Walk-in", "Phone call", "WhatsApp", "Website", "Instagram", "Facebook", "Google Ads", "Referral", "Manual entry", "CSV import"],
+          "recordNotice": "Keep notes to what your team needs to follow up. Do not enter sensitive personal information."
+        }
+      }
+    },
+    {
+      "key": "healthcare_clinic", "name": "Clinic", "isDefault": false, "industry": "healthcare", "categories": ["clinic"],
+      "description": "For clinics that turn enquiries into appointments: consent-aware patient messaging, appointment booking and follow-ups.",
+      "definition": {
+        "modules": {
+          "required": ["crm", "leads", "pipeline", "followups", "tasks", "team"],
+          "recommended": ["communication", "appointments", "marketing", "reports", "workflows", "payments", "support", "ai_agents"],
+          "optional": ["integrations"]
+        },
+        "sizeRules": {
+          "MICRO": { "removeRecommended": ["marketing"] },
+          "MEDIUM": { "addRecommended": ["integrations"] },
+          "LARGE": { "addRecommended": ["integrations"] },
+          "ENTERPRISE": { "addRecommended": ["integrations"] }
+        },
+        "workflows": [
+          { "key": "new_enquiry_callback", "name": "Call every new enquiry back", "description": "Creates a follow-up for the lead's owner, due two hours after the enquiry arrives.", "module": "workflows", "approvalRequired": true,
+            "automation": { "trigger": "LEAD_CREATED", "conditions": {}, "actions": [{ "type": "CREATE_TASK", "title": "Call the new enquiry back", "dueInHours": 2, "assignTo": "LEAD_OWNER" }] } },
+          { "key": "website_enquiry_priority", "name": "Prioritise website enquiries", "description": "Website enquiries are usually ready to book: they are marked high priority.", "module": "workflows", "approvalRequired": true,
+            "automation": { "trigger": "LEAD_CREATED", "conditions": { "sources": ["Website"] }, "actions": [{ "type": "SET_PRIORITY", "priority": "HIGH" }] } },
+          { "key": "interested_offer_slots", "name": "Offer appointment times to interested enquiries", "description": "When a lead moves to Interested, creates a follow-up to share appointment times within a day.", "module": "workflows", "approvalRequired": true,
+            "automation": { "trigger": "LEAD_STAGE_CHANGED", "conditions": { "toStageKey": "interested" }, "actions": [{ "type": "CREATE_TASK", "title": "Share appointment times", "dueInHours": 24, "assignTo": "LEAD_OWNER" }] } }
+        ],
+        "aiAgents": [
+          { "key": "enquiry_assistant", "name": "Enquiry assistant", "description": "Drafts a first reply to each new enquiry for the front desk to check and send.", "capabilities": ["draft_message"], "forbidden": ["clinical_advice", "diagnosis", "prescribing", "send_without_approval", "change_records"], "requiresApproval": true },
+          { "key": "followup_coach", "name": "Follow-up coach", "description": "Suggests who to call next from overdue follow-ups and missed appointments.", "capabilities": ["suggest_task"], "forbidden": ["clinical_advice", "send_without_approval", "change_records"], "requiresApproval": true },
+          { "key": "insights_analyst", "name": "Insights analyst", "description": "A weekly plain-English summary of enquiries, conversions and show-ups, from totals only.", "capabilities": ["read_aggregates"], "forbidden": ["read_customer_records", "clinical_advice"], "requiresApproval": false }
+        ],
+        "roles": [
+          { "key": "front_desk", "name": "Front desk", "description": "Answers enquiries, books appointments and records walk-ins", "permissions": ["records.write"] },
+          { "key": "telecaller", "name": "Tele-caller", "description": "Calls enquiries back and works the follow-up list", "permissions": ["records.write"], "sizes": ["SMALL", "MEDIUM", "LARGE", "ENTERPRISE"] },
+          { "key": "clinic_manager", "name": "Clinic manager", "description": "Runs the front office, campaigns and reports", "permissions": ["records.write", "customers.import", "customers.export", "campaigns.manage", "reports.insights", "reports.spend", "audit.view"], "sizes": ["SMALL", "MEDIUM", "LARGE", "ENTERPRISE"] }
+        ],
+        "dashboardWidgets": ["customers", "open_leads", "followups_due", "appointments_today", "show_up_rate", "channels"],
+        "integrations": [
+          { "key": "whatsapp", "name": "WhatsApp Business (Meta)", "module": "communication" },
+          { "key": "sms_msg91", "name": "SMS (MSG91, DLT templates)", "module": "communication" },
+          { "key": "email_ses", "name": "Email", "module": "communication" },
+          { "key": "website_form", "name": "Website enquiry form", "module": "leads" }
+        ],
+        "settings": {
+          "country": "IN", "currency": "INR", "timezone": "Asia/Kolkata",
+          "pipelineStages": [
+            { "key": "new_lead", "name": "New enquiry", "outcome": "OPEN" },
+            { "key": "contacted", "name": "Contacted", "outcome": "OPEN" },
+            { "key": "interested", "name": "Interested", "outcome": "OPEN" },
+            { "key": "appointment_booked", "name": "Appointment booked", "outcome": "OPEN" },
+            { "key": "converted", "name": "Visited", "outcome": "WON" },
+            { "key": "lost", "name": "Lost", "outcome": "LOST" }
+          ],
+          "leadSources": ["Walk-in", "Phone call", "WhatsApp", "Website", "Instagram", "Facebook", "Google Ads", "Referral", "Manual entry", "CSV import"],
+          "recordNotice": "Do not enter medical or treatment information."
+        }
+      }
+    }
+  ]
+}

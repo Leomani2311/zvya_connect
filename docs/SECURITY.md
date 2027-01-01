@@ -17,6 +17,30 @@ still open. This is not a compliance certification or legal opinion. Related:
 - Tests cover SELECT, INSERT, UPDATE and DELETE against another tenant, table by table. They also
   cover raw SQL, interactive transactions, concurrent requests, API-key and public-form paths.
 
+### Onboarding and business templates
+- Onboarding sessions are visible only to their owner (row-level security on `app.user_id`).
+- A platform admin who has switched into an organisation cannot use the onboarding routes.
+- Creating an organisation:
+  - needs a verified account and an explicit confirmation;
+  - is rate limited (10 per minute per client);
+  - is capped per owner (`ONBOARDING_MAX_OWNED_ORGANISATIONS`, default 10);
+  - closes when sign-ups are closed (`registration.open`);
+  - happens in one transaction that a repeated or concurrent request cannot duplicate.
+- Switched-off modules are refused by the server, not only hidden. Only `settings.manage` can
+  switch modules or approve workflow presets.
+- Template workflows are created inactive and run only after approval. Their presets can't name
+  people or send messages.
+- AI agent presets always forbid these actions:
+  - clinical advice, diagnosis and prescribing
+  - sending without approval
+  - deleting records
+  - changing consent
+
+  An agent that drafts or suggests anything must require approval. AI agents aren't built yet,
+  so presets are stored as unavailable and cannot be switched on.
+- Catalogue and template changes need the platform permission `templates.manage`. Published
+  template versions are frozen in the database.
+
 ### Accounts and sessions
 - Passwords: Argon2id, 12–128 characters. Login takes the same time whether or not the email exists.
 - Sessions: 32-byte random tokens, stored as SHA-256 hashes. The cookie is `httpOnly`,
@@ -118,8 +142,39 @@ Audited events:
   streaming; an interrupted download is also recorded), deletes, consent grants and withdrawals.
 - **Integrations and messaging:** settings, automations, API keys and webhooks, messages and
   campaigns, AI insight requests.
+- **Onboarding and modules:** organisation created from a template; module switched on, off or
+  requested; workflow preset approved or set aside.
+- **Template administration (platform audit):** industries, business types, sizes, modules,
+  templates, and versions created, edited, published or deleted.
+- **Admin team (platform audit):** admins invited, added, promoted, demoted, changed (role,
+  organisations, end date), suspended, reactivated and removed; invitations withdrawn and accepted.
 
 Metadata holds field names and counts, never customer content.
+
+## Admin team access
+
+- **Who decides.** Super admins can do everything. An admin with `admins.manage` can invite and
+  change admins who are not super admins, but only with roles whose permissions they hold
+  themselves, and never an admin who has permissions they lack. Nobody can change their own
+  admin access. Creating super admins and editing roles stay with super admins: a role edit
+  changes everyone holding it, the editor included.
+- **Limited admins.** An admin can be limited to some organisations (`PlatformAdminScope`). They
+  then keep only the organisation and user permissions of their role. Organisations and users
+  outside the scope answer 404, lists leave them out, and the overview drops platform-wide
+  figures. Platform admins' own accounts are never inside a scope. Changing an admin's access
+  ends the organisation workspaces they have open.
+- **Temporary admins.** `PlatformAdmin.accessExpiresAt` ends access at that time: sign-in and
+  every request check it. Super admins can't be limited or temporary (a database CHECK as well).
+- **Invitations.** Sent only to the admin email domain. The link is single-use, lasts 7 days and
+  is stored as a hash; inviting the same address again replaces the earlier link. Accepting
+  proves the address. An existing account must also give its password, and a new account is
+  created already verified. Two-step verification is set up at the first admin sign-in. Access is
+  checked again on acceptance: if the sender has since lost the rights, or the role or
+  organisations are gone, the link no longer works. The email job is skipped when the link is no
+  longer valid.
+- **Tables.** `PlatformAdminScope` and `PlatformAdminInvitation` have forced row-level security
+  with the `platform_only` policy. No tenant context can read or write them, even for its own
+  organisation. The startup self-check covers both.
 
 ## Review findings (Phase 1D)
 

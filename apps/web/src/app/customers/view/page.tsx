@@ -10,7 +10,7 @@ import { api } from "@/lib/api";
 import { useOrganisationId } from "@/lib/use-organisation";
 
 type Consent = { id: string; channel: string; purpose: string; action: "GRANTED" | "WITHDRAWN"; source: string; evidenceRef: string | null; occurredAt: string };
-type Customer = { id: string; fullName: string; phone: string | null; email: string | null; city: string | null; source: string | null; status: string; createdAt: string; customFields: FieldValues | null; consents: Consent[]; leads: Array<{ id: string; status: string; source: string; createdAt: string }>; tasks: Array<{ id: string; title: string; dueAt: string; status: string }> };
+type Customer = { id: string; fullName: string; phone: string | null; email: string | null; city: string | null; companyName: string | null; source: string | null; status: string; createdAt: string; customFields: FieldValues | null; consents: Consent[]; leads: Array<{ id: string; status: string; source: string; createdAt: string }>; tasks: Array<{ id: string; title: string; dueAt: string; status: string }> };
 
 export default function CustomerDetailPage() {
   // Static export: one page for every customer, with the id in the query string (/customers/view?id=…).
@@ -49,7 +49,7 @@ export default function CustomerDetailPage() {
     {customer && <div className="profile-grid">
       <div style={{ display: "grid", gap: 16, alignContent: "start" }}>
         <section className="panel"><div className="panel-heading"><div><div className="panel-title">Contact details</div><div className="panel-description">Customer relationship information</div></div></div><div className="profile-data">
-          <ProfileItem label="Phone" value={customer.phone || "Not provided"} /><ProfileItem label="Email" value={customer.email || "Not provided"} /><ProfileItem label="City" value={customer.city || "Not provided"} /><ProfileItem label="Source" value={customer.source || "Not recorded"} /><ProfileItem label="Added" value={new Date(customer.createdAt).toLocaleDateString("en-IN", { dateStyle: "medium" })} /><CustomFieldValues defs={fieldDefs} values={customer.customFields} />
+          <ProfileItem label="Phone" value={customer.phone || "Not provided"} /><ProfileItem label="Email" value={customer.email || "Not provided"} /><ProfileItem label="City" value={customer.city || "Not provided"} /><CompanyItem organisationId={organisationId} customerId={customer.id} value={customer.companyName} onSaved={(companyName) => setCustomer({ ...customer, companyName })} /><ProfileItem label="Source" value={customer.source || "Not recorded"} /><ProfileItem label="Added" value={new Date(customer.createdAt).toLocaleDateString("en-IN", { dateStyle: "medium" })} /><CustomFieldValues defs={fieldDefs} values={customer.customFields} />
         </div></section>
         <section className="panel"><div className="panel-heading"><div><div className="panel-title">Leads and follow-ups</div><div className="panel-description">Open relationship work linked to this contact</div></div></div>
           {customer.leads.length || customer.tasks.length ? <div className="activity-list">{customer.leads.map((lead) => <div className="activity-item" key={lead.id}><div className="activity-icon"><Check size={14} /></div><div><div className="activity-text">Lead from {lead.source} · {lead.status.toLowerCase()}</div><div className="activity-time">Added {new Date(lead.createdAt).toLocaleDateString("en-IN", { dateStyle: "medium" })}</div></div></div>)}{customer.tasks.map((task) => <div className="activity-item" key={task.id}><div className="activity-icon"><Check size={14} /></div><div><div className="activity-text">{task.title}</div><div className="activity-time">Due {new Date(task.dueAt).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}</div></div></div>)}</div> : <div className="empty"><p>No leads or open follow-ups linked yet.</p></div>}
@@ -75,3 +75,21 @@ export default function CustomerDetailPage() {
 }
 
 function ProfileItem({ label, value }: { label: string; value: string }) { return <div><div className="profile-label">{label}</div><div className="profile-value">{value}</div></div>; }
+
+/** The customer's company ({{company_name}} in templates), edited in place. */
+function CompanyItem({ organisationId, customerId, value, onSaved }: { organisationId: string; customerId: string; value: string | null; onSaved: (v: string | null) => void }) {
+  const [editing, setEditing] = useState(false);
+  const [text, setText] = useState(value ?? "");
+  const [error, setError] = useState("");
+  async function save(e: FormEvent) {
+    e.preventDefault(); setError("");
+    try {
+      await api(`/organisations/${organisationId}/customers/${customerId}`, { method: "PATCH", body: JSON.stringify({ companyName: text.trim() || null }) });
+      onSaved(text.trim() || null); setEditing(false);
+    } catch (err) { setError(err instanceof Error ? err.message : "Could not save"); }
+  }
+  if (!editing) return <div><div className="profile-label">Company</div><div className="profile-value">{value || "Not provided"} <button type="button" className="inline-edit" onClick={() => { setText(value ?? ""); setEditing(true); }}>Edit</button></div></div>;
+  return <form onSubmit={save}><div className="profile-label">Company</div>
+    <span className="inline-form"><input aria-label="Company" maxLength={200} value={text} autoFocus onChange={(e) => setText(e.target.value)} /><button className="chip-button">Save</button><button type="button" className="chip-button" onClick={() => setEditing(false)}>Cancel</button></span>
+    {error && <small className="error-text">{error}</small>}</form>;
+}

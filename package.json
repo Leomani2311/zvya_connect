@@ -15,7 +15,8 @@
     "demo:seed": "pnpm db:generate && pnpm --filter @zyva/database build && dotenv -e .env -- pnpm --filter @zyva/api demo:seed",
     "demo:seed:bulk": "pnpm db:generate && pnpm --filter @zyva/database build && dotenv -e .env -- pnpm --filter @zyva/api demo:seed:bulk",
     "secrets:reencrypt": "pnpm --filter @zyva/database build && dotenv -e .env -- pnpm --filter @zyva/api secrets:reencrypt",
-    "superadmin": "pnpm --filter @zyva/database build && dotenv -e .env -- pnpm --filter @zyva/api superadmin"
+    "superadmin": "pnpm --filter @zyva/database build && dotenv -e .env -- pnpm --filter @zyva/api superadmin",
+    "catalogue:placeholders": "pnpm --filter @zyva/database build && dotenv -e .env -- pnpm --filter @zyva/api catalogue:placeholders"
   },
   "pnpm": {
     "overrides": {

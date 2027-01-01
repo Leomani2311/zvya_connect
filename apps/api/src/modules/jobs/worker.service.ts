@@ -80,6 +80,8 @@ export class JobWorker {
       "webhook.deliver": (job, ctx) => this.webhooks.deliverJob(job.payload, ctx.receiveCount),
       "email.account": (job) => this.emails.account(job.payload),
       "email.invitation": (job) => this.emails.invitation(job.organisationId!, job.payload),
+      "email.platform_invitation": (job) => this.emails.platformInvitation(job.payload),
+      "email.billing_reminder": (job) => this.emails.billingReminder(job.payload),
     };
   }
 

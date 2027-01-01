@@ -12,6 +12,7 @@ enum OrganisationStatus {
   SUSPENDED
   DELETED
 }
+
 enum MembershipRole {
   OWNER
   ADMIN
@@ -22,51 +23,61 @@ enum MembershipRole {
   /// Permissions come from the organisation-defined Role in Membership.customRoleId
   CUSTOM
 }
+
 enum MembershipStatus {
   INVITED
   ACTIVE
   SUSPENDED
 }
+
 enum CustomerStatus {
   PROSPECT
   ACTIVE
   INACTIVE
 }
+
 enum ConsentAction {
   GRANTED
   WITHDRAWN
 }
+
 enum ConsentChannel {
   WHATSAPP
   EMAIL
   SMS
   PHONE
 }
+
 enum LeadPriority {
   LOW
   NORMAL
   HIGH
   URGENT
 }
+
 enum LeadStatus {
   OPEN
   CONVERTED
   LOST
 }
+
 enum TaskStatus {
   OPEN
   COMPLETED
   CANCELLED
 }
+
 enum StageOutcome {
   OPEN
   WON
   LOST
 }
+
 enum CustomFieldEntity {
   CUSTOMER
   LEAD
 }
+
 enum CustomFieldType {
   TEXT
   NUMBER
@@ -74,6 +85,7 @@ enum CustomFieldType {
   SELECT
   BOOLEAN
 }
+
 enum AppointmentStatus {
   SCHEDULED
   CONFIRMED
@@ -81,14 +93,17 @@ enum AppointmentStatus {
   NO_SHOW
   CANCELLED
 }
+
 enum AutomationTrigger {
   LEAD_CREATED
   LEAD_STAGE_CHANGED
 }
+
 enum MessagePurpose {
   MARKETING
   SERVICE
 }
+
 enum MessageStatus {
   QUEUED
   SENT
@@ -96,163 +111,239 @@ enum MessageStatus {
   READ
   FAILED
   BLOCKED
+  /// An inbound message from the customer
+  RECEIVED
 }
+
+enum MessageDirection {
+  OUTBOUND
+  INBOUND
+}
+
+enum ConversationStatus {
+  OPEN
+  RESOLVED
+}
+
+enum KnowledgeFileKind {
+  PITCH_DECK
+  DOCUMENT
+}
+
+/// Whether text could be read from an uploaded file.
+enum KnowledgeFileText {
+  EXTRACTED
+  NO_TEXT
+  FAILED
+}
+
+/// AI providers a business can connect with its own key.
+enum AiProvider {
+  ANTHROPIC
+  OPENAI
+  GOOGLE
+}
+
 enum CampaignStatus {
   DRAFT
   SENDING
   SENT
   FAILED
 }
+
 enum IntegrationProvider {
   META_WHATSAPP
   META_INSTAGRAM
   META_FACEBOOK
 }
+
 enum IntegrationEventStatus {
   RECEIVED
   PROCESSING
   PROCESSED
   FAILED
 }
+
 enum PlatformAdminStatus {
   ACTIVE
   SUSPENDED
 }
 
 model Organisation {
-  id          String             @id @default(uuid()) @db.Uuid
-  name        String             @db.VarChar(180)
-  publicLeadKey String            @unique @default(uuid()) @db.VarChar(64)
-  status      OrganisationStatus @default(ACTIVE)
-  timezone    String             @default("Asia/Kolkata") @db.VarChar(64)
-  industry    String?            @db.VarChar(80)
-  gstin       String?            @db.VarChar(15)
+  id                   String                     @id @default(uuid()) @db.Uuid
+  name                 String                     @db.VarChar(180)
+  publicLeadKey        String                     @unique @default(uuid()) @db.VarChar(64)
+  status               OrganisationStatus         @default(ACTIVE)
+  timezone             String                     @default("Asia/Kolkata") @db.VarChar(64)
+  industry             String?                    @db.VarChar(80)
+  gstin                String?                    @db.VarChar(15)
   /// Public link to the organisation's privacy notice, shown on the website enquiry form.
-  privacyNoticeUrl String?       @db.VarChar(500)
+  privacyNoticeUrl     String?                    @db.VarChar(500)
   /// Version label of that notice (e.g. "2026-12"), stored with every consent given on the form.
-  privacyNoticeVersion String?   @db.VarChar(40)
+  privacyNoticeVersion String?                    @db.VarChar(40)
   /// Subscription plan (limits). Null: no limits.
-  planId      String?            @db.Uuid
+  planId               String?                    @db.Uuid
   /// Per-organisation feature switches set by platform admins, e.g. {"campaigns": false}. Keys not
   /// listed follow the platform default (PlatformSetting "features.defaults").
-  featureOverrides Json          @default("{}")
-  createdAt   DateTime           @default(now())
-  updatedAt   DateTime           @updatedAt
-  deletedAt   DateTime?
-  plan        Plan?              @relation(fields: [planId], references: [id], onDelete: Restrict)
-  accessGrants TenantAccessGrant[]
-  branches    Branch[]
-  memberships Membership[]
-  customers   Customer[]
-  tags        Tag[]
-  stages      LeadStage[]
-  leads       Lead[]
-  tasks       FollowUpTask[]
-  consents    ConsentRecord[]
-  auditLogs   AuditLog[]
-  integrationEvents IntegrationEvent[]
-  pipelines   Pipeline[]
-  customFields CustomFieldDefinition[]
-  leadSources LeadSource[]
-  appointments Appointment[]
-  automationRules AutomationRule[]
-  sourceSpends SourceSpend[]
-  channelConfigs ChannelConfig[]
-  messageTemplates MessageTemplate[]
-  messages    Message[]
-  campaigns   Campaign[]
-  webhookEndpoints WebhookEndpoint[]
-  apiKeys     ApiKey[]
-  roles       Role[]
-  teamCategories TeamCategory[]
-  shifts      Shift[]
-  shiftAssignments ShiftAssignment[]
+  featureOverrides     Json                       @default("{}")
+  /// Platform admin responsible for supporting this organisation (admin console only).
+  supportOwnerUserId   String?                    @db.Uuid
+  createdAt            DateTime                   @default(now())
+  updatedAt            DateTime                   @updatedAt
+  deletedAt            DateTime?
+  plan                 Plan?                      @relation(fields: [planId], references: [id], onDelete: Restrict)
+  supportOwner         User?                      @relation("OrganisationSupportOwner", fields: [supportOwnerUserId], references: [id], onDelete: SetNull)
+  statusChanges        OrganisationStatusChange[]
+  limitOverrides       OrganisationLimitOverride[]
+  subscriptions        Subscription[]
+  paymentOrders        PaymentOrder[]
+  billingProfile       BillingProfile?
+  logo                 OrganisationLogo?
+  adLeadConnections    AdLeadConnection[]
+  placesConnection     PlacesConnection?
+  prospectLists        ProspectList[]
+  prospects            Prospect[]
+  feedbackSettings     FeedbackSettings?
+  feedbackRequests     FeedbackRequest[]
+  conversations        Conversation[]
+  aiProviderKeys       AiProviderKey[]
+  aiSettings           AiSettings?
+  knowledgeFiles       KnowledgeFile[]
+  invoices             Invoice[]
+  refunds              Refund[]
+  creditNotes          CreditNote[]
+  companyKnowledge     CompanyKnowledge?
+  knowledgeProducts    KnowledgeProduct[]
+  knowledgeStories     KnowledgeStory[]
+  knowledgePublications KnowledgePublication[]
+  adminNotes           OrganisationNote[]
+  accessGrants         TenantAccessGrant[]
+  platformAdminScopes  PlatformAdminScope[]
+  branches             Branch[]
+  memberships          Membership[]
+  customers            Customer[]
+  tags                 Tag[]
+  stages               LeadStage[]
+  leads                Lead[]
+  tasks                FollowUpTask[]
+  consents             ConsentRecord[]
+  auditLogs            AuditLog[]
+  integrationEvents    IntegrationEvent[]
+  pipelines            Pipeline[]
+  customFields         CustomFieldDefinition[]
+  leadSources          LeadSource[]
+  appointments         Appointment[]
+  automationRules      AutomationRule[]
+  sourceSpends         SourceSpend[]
+  channelConfigs       ChannelConfig[]
+  messageTemplates     MessageTemplate[]
+  messages             Message[]
+  campaigns            Campaign[]
+  webhookEndpoints     WebhookEndpoint[]
+  apiKeys              ApiKey[]
+  roles                Role[]
+  teamCategories       TeamCategory[]
+  shifts               Shift[]
+  shiftAssignments     ShiftAssignment[]
+  /// Set when the organisation was created from a business template (onboarding). Absent for
+  /// organisations created before templates existed: they keep every module their features allow.
+  profile              OrganisationProfile?
+  modules              OrganisationModule[]
+  workflows            OrganisationWorkflow[]
+
   @@index([status, createdAt])
 }
 
 model Branch {
-  id             String       @id @default(uuid()) @db.Uuid
-  organisationId String       @db.Uuid
-  name           String       @db.VarChar(120)
-  city           String?      @db.VarChar(100)
-  timezone       String?      @db.VarChar(64)
-  active         Boolean      @default(true)
-  createdAt      DateTime     @default(now())
-  updatedAt      DateTime     @updatedAt
-  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  id             String         @id @default(uuid()) @db.Uuid
+  organisationId String         @db.Uuid
+  name           String         @db.VarChar(120)
+  city           String?        @db.VarChar(100)
+  timezone       String?        @db.VarChar(64)
+  active         Boolean        @default(true)
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+  organisation   Organisation   @relation(fields: [organisationId], references: [id], onDelete: Restrict)
   customers      Customer[]
   leads          Lead[]
   tasks          FollowUpTask[]
   appointments   Appointment[]
   memberships    Membership[]
   shifts         Shift[]
+
   @@unique([organisationId, id])
   @@unique([organisationId, name])
   @@index([organisationId, active])
 }
 
 model User {
-  id             String       @id @default(uuid()) @db.Uuid
-  email          String       @unique @db.VarChar(320)
-  emailNormalized String      @unique @db.VarChar(320)
-  fullName       String       @db.VarChar(180)
-  passwordHash   String       @db.VarChar(255)
-  emailVerifiedAt DateTime?
-  disabledAt     DateTime?
+  id                     String               @id @default(uuid()) @db.Uuid
+  email                  String               @unique @db.VarChar(320)
+  emailNormalized        String               @unique @db.VarChar(320)
+  fullName               String               @db.VarChar(180)
+  passwordHash           String               @db.VarChar(255)
+  emailVerifiedAt        DateTime?
+  disabledAt             DateTime?
   /// AES-256-GCM encrypted TOTP secret. Set during setup; active only once mfaEnabledAt is set.
-  mfaSecretEnc   String?      @db.VarChar(512)
-  mfaEnabledAt   DateTime?
+  mfaSecretEnc           String?              @db.VarChar(512)
+  mfaEnabledAt           DateTime?
   /// Last accepted TOTP time step, so a code cannot be replayed.
-  mfaLastStep    Int?
+  mfaLastStep            Int?
   /// Consecutive failed sign-in attempts (wrong password or second-factor code); reset on success.
-  failedAuthCount Int         @default(0)
+  failedAuthCount        Int                  @default(0)
   /// Sign-in refused until this time after repeated failures (1, 2, 4 … 30 minutes).
-  authLockedUntil DateTime?
+  authLockedUntil        DateTime?
   /// Deleted by a platform admin: cannot sign in; can be restored (it then stays disabled until reactivated).
-  deletedAt      DateTime?
-  createdAt      DateTime     @default(now())
-  updatedAt      DateTime     @updatedAt
-  platformAdmin  PlatformAdmin?
-  tenantAccessGrants TenantAccessGrant[]
-  memberships    Membership[]
-  sessions       Session[]
-  mfaRecoveryCodes MfaRecoveryCode[]
-  mfaChallenges  MfaChallenge[]
-  verificationTokens VerificationToken[]
-  passwordResetTokens PasswordResetToken[]
-  assignedCustomers Customer[] @relation("CustomerAssignee")
-  assignedLeads  Lead[]       @relation("LeadAssignee")
-  assignedTasks  FollowUpTask[] @relation("TaskAssignee")
-  actedLeadEvents LeadEvent[] @relation("LeadEventActor")
-  assignedAppointments Appointment[] @relation("AppointmentAssignee")
-  auditLogs      AuditLog[]
+  deletedAt              DateTime?
+  createdAt              DateTime             @default(now())
+  updatedAt              DateTime             @updatedAt
+  platformAdmin          PlatformAdmin?
+  supportedOrganisations Organisation[]       @relation("OrganisationSupportOwner")
+  tenantAccessGrants     TenantAccessGrant[]
+  memberships            Membership[]
+  sessions               Session[]
+  mfaRecoveryCodes       MfaRecoveryCode[]
+  mfaChallenges          MfaChallenge[]
+  verificationTokens     VerificationToken[]
+  passwordResetTokens    PasswordResetToken[]
+  onboardingSessions     OnboardingSession[]
+  assignedCustomers      Customer[]           @relation("CustomerAssignee")
+  assignedLeads          Lead[]               @relation("LeadAssignee")
+  assignedTasks          FollowUpTask[]       @relation("TaskAssignee")
+  assignedConversations  Conversation[]       @relation("ConversationAssignee")
+  actedLeadEvents        LeadEvent[]          @relation("LeadEventActor")
+  assignedAppointments   Appointment[]        @relation("AppointmentAssignee")
+  auditLogs              AuditLog[]
+  ownedProspects         Prospect[]           @relation("ProspectOwner")
+
   @@index([disabledAt])
 }
 
 model Membership {
-  id             String           @id @default(uuid()) @db.Uuid
-  organisationId String           @db.Uuid
-  userId         String           @db.Uuid
-  role           MembershipRole
-  status         MembershipStatus @default(INVITED)
+  id                String            @id @default(uuid()) @db.Uuid
+  organisationId    String            @db.Uuid
+  userId            String            @db.Uuid
+  role              MembershipRole
+  status            MembershipStatus  @default(INVITED)
   /// Set when role is CUSTOM
-  customRoleId   String?          @db.Uuid
-  teamCategoryId String?          @db.Uuid
-  branchId       String?          @db.Uuid
+  customRoleId      String?           @db.Uuid
+  teamCategoryId    String?           @db.Uuid
+  branchId          String?           @db.Uuid
   /// SHA-256 of the pending invitation token; cleared when the invitation is accepted
-  inviteTokenHash String?         @unique @db.VarChar(128)
-  inviteExpiresAt DateTime?
-  invitedById    String?          @db.Uuid
+  inviteTokenHash   String?           @unique @db.VarChar(128)
+  inviteExpiresAt   DateTime?
+  invitedById       String?           @db.Uuid
   /// The invitation created this user's account, so accepting it sets their name and password
-  inviteCreatedUser Boolean       @default(false)
-  createdAt      DateTime         @default(now())
-  updatedAt      DateTime         @updatedAt
-  organisation   Organisation    @relation(fields: [organisationId], references: [id], onDelete: Restrict)
-  user           User             @relation(fields: [userId], references: [id], onDelete: Restrict)
-  customRole     Role?            @relation(fields: [organisationId, customRoleId], references: [organisationId, id], onDelete: Restrict)
-  teamCategory   TeamCategory?    @relation(fields: [organisationId, teamCategoryId], references: [organisationId, id], onDelete: Restrict)
-  branch         Branch?          @relation(fields: [organisationId, branchId], references: [organisationId, id], onDelete: Restrict)
-  shiftAssignments ShiftAssignment[]
+  inviteCreatedUser Boolean           @default(false)
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+  organisation      Organisation      @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  user              User              @relation(fields: [userId], references: [id], onDelete: Restrict)
+  customRole        Role?             @relation(fields: [organisationId, customRoleId], references: [organisationId, id], onDelete: Restrict)
+  teamCategory      TeamCategory?     @relation(fields: [organisationId, teamCategoryId], references: [organisationId, id], onDelete: Restrict)
+  branch            Branch?           @relation(fields: [organisationId, branchId], references: [organisationId, id], onDelete: Restrict)
+  shiftAssignments  ShiftAssignment[]
+
   @@unique([organisationId, userId])
   @@unique([organisationId, id])
   @@index([userId, status])
@@ -269,6 +360,7 @@ model Role {
   updatedAt      DateTime     @updatedAt
   organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict)
   memberships    Membership[]
+
   @@unique([organisationId, id])
   @@unique([organisationId, name])
 }
@@ -285,27 +377,29 @@ model TeamCategory {
   organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict)
   memberships    Membership[]
   leads          Lead[]
+
   @@unique([organisationId, id])
   @@unique([organisationId, name])
 }
 
 /// A recurring working shift, e.g. "Morning" 09:00–13:00 on Monday–Saturday.
 model Shift {
-  id             String       @id @default(uuid()) @db.Uuid
-  organisationId String       @db.Uuid
-  branchId       String?      @db.Uuid
-  name           String       @db.VarChar(80)
+  id             String            @id @default(uuid()) @db.Uuid
+  organisationId String            @db.Uuid
+  branchId       String?           @db.Uuid
+  name           String            @db.VarChar(80)
   /// Local times as HH:MM; endTime before startTime means the shift runs past midnight
-  startTime      String       @db.VarChar(5)
-  endTime        String       @db.VarChar(5)
+  startTime      String            @db.VarChar(5)
+  endTime        String            @db.VarChar(5)
   /// Days of the week, 0 = Sunday … 6 = Saturday
   days           Int[]
-  active         Boolean      @default(true)
-  createdAt      DateTime     @default(now())
-  updatedAt      DateTime     @updatedAt
-  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict)
-  branch         Branch?      @relation(fields: [organisationId, branchId], references: [organisationId, id], onDelete: Restrict)
+  active         Boolean           @default(true)
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+  organisation   Organisation      @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  branch         Branch?           @relation(fields: [organisationId, branchId], references: [organisationId, id], onDelete: Restrict)
   assignments    ShiftAssignment[]
+
   @@unique([organisationId, id])
   @@unique([organisationId, name])
 }
@@ -319,51 +413,55 @@ model ShiftAssignment {
   organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict)
   shift          Shift        @relation(fields: [organisationId, shiftId], references: [organisationId, id], onDelete: Cascade)
   membership     Membership   @relation(fields: [organisationId, membershipId], references: [organisationId, id], onDelete: Cascade)
+
   @@unique([shiftId, membershipId])
   @@index([organisationId, membershipId])
 }
 
 model Session {
-  id        String   @id @default(uuid()) @db.Uuid
-  userId    String   @db.Uuid
-  tokenHash String   @unique @db.VarChar(128)
-  expiresAt DateTime
-  createdAt DateTime @default(now())
+  id            String             @id @default(uuid()) @db.Uuid
+  userId        String             @db.Uuid
+  tokenHash     String             @unique @db.VarChar(128)
+  expiresAt     DateTime
+  createdAt     DateTime           @default(now())
   /// Browser user agent at sign-in, shown in the list of signed-in devices.
-  userAgent String?  @db.VarChar(300)
+  userAgent     String?            @db.VarChar(300)
   /// Updated at most every few minutes while the session is used.
-  lastSeenAt DateTime?
+  lastSeenAt    DateTime?
   /// Platform admin console session (cookie zyva_admin_session). Never accepted by the workspace API.
-  platform  Boolean  @default(false)
+  platform      Boolean            @default(false)
   /// Workspace session opened by a platform admin entering one organisation; ends with the grant.
-  accessGrantId String? @db.Uuid
-  ipAddress String?  @db.VarChar(64)
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  accessGrant TenantAccessGrant? @relation(fields: [accessGrantId], references: [id], onDelete: Cascade)
+  accessGrantId String?            @db.Uuid
+  ipAddress     String?            @db.VarChar(64)
+  user          User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accessGrant   TenantAccessGrant? @relation(fields: [accessGrantId], references: [id], onDelete: Cascade)
+
   @@index([userId, expiresAt])
   @@index([expiresAt])
   @@index([accessGrantId])
 }
 
 model VerificationToken {
-  id        String   @id @default(uuid()) @db.Uuid
-  userId    String   @db.Uuid
-  tokenHash String   @unique @db.VarChar(128)
-  expiresAt DateTime
+  id         String    @id @default(uuid()) @db.Uuid
+  userId     String    @db.Uuid
+  tokenHash  String    @unique @db.VarChar(128)
+  expiresAt  DateTime
   consumedAt DateTime?
-  createdAt DateTime @default(now())
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt  DateTime  @default(now())
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
   @@index([userId, expiresAt])
 }
 
 model PasswordResetToken {
-  id        String   @id @default(uuid()) @db.Uuid
-  userId    String   @db.Uuid
-  tokenHash String   @unique @db.VarChar(128)
-  expiresAt DateTime
+  id         String    @id @default(uuid()) @db.Uuid
+  userId     String    @db.Uuid
+  tokenHash  String    @unique @db.VarChar(128)
+  expiresAt  DateTime
   consumedAt DateTime?
-  createdAt DateTime @default(now())
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt  DateTime  @default(now())
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
   @@index([userId, expiresAt])
 }
 
@@ -374,6 +472,7 @@ model MfaRecoveryCode {
   usedAt    DateTime?
   createdAt DateTime  @default(now())
   user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
   @@index([userId])
 }
 
@@ -389,40 +488,45 @@ model MfaChallenge {
   platform   Boolean   @default(false)
   createdAt  DateTime  @default(now())
   user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
   @@index([userId, expiresAt])
 }
 
 model Customer {
-  id               String        @id @default(uuid()) @db.Uuid
-  organisationId   String        @db.Uuid
-  branchId         String?       @db.Uuid
-  assignedUserId   String?       @db.Uuid
-  fullName         String        @db.VarChar(180)
-  phone            String?       @db.VarChar(32)
-  phoneNormalized  String?       @db.VarChar(32)
-  email            String?       @db.VarChar(320)
-  emailNormalized  String?       @db.VarChar(320)
-  city             String?       @db.VarChar(100)
-  preferredChannel ConsentChannel?
-  source           String?       @db.VarChar(80)
-  status           CustomerStatus @default(PROSPECT)
+  id                String          @id @default(uuid()) @db.Uuid
+  organisationId    String          @db.Uuid
+  branchId          String?         @db.Uuid
+  assignedUserId    String?         @db.Uuid
+  fullName          String          @db.VarChar(180)
+  phone             String?         @db.VarChar(32)
+  phoneNormalized   String?         @db.VarChar(32)
+  email             String?         @db.VarChar(320)
+  emailNormalized   String?         @db.VarChar(320)
+  city              String?         @db.VarChar(100)
+  /// The company the customer works for, when they buy for a business ({{company_name}}).
+  companyName       String?         @db.VarChar(200)
+  preferredChannel  ConsentChannel?
+  source            String?         @db.VarChar(80)
+  status            CustomerStatus  @default(PROSPECT)
   /// Values for this organisation's custom fields, keyed by CustomFieldDefinition.key
-  customFields     Json?
+  customFields      Json?
   lastInteractionAt DateTime?
-  createdAt        DateTime      @default(now())
-  updatedAt        DateTime      @updatedAt
-  deletedAt        DateTime?
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+  deletedAt         DateTime?
   /// Set when this customer was merged into another; their consents and history count for that customer.
-  mergedIntoId     String?       @db.Uuid
-  organisation     Organisation  @relation(fields: [organisationId], references: [id], onDelete: Restrict)
-  branch           Branch?       @relation(fields: [organisationId, branchId], references: [organisationId, id], onDelete: Restrict)
-  assignedUser     User?         @relation("CustomerAssignee", fields: [assignedUserId], references: [id], onDelete: SetNull)
-  tagAssignments   CustomerTag[]
-  consents         ConsentRecord[]
-  leads            Lead[]
-  tasks            FollowUpTask[]
-  appointments     Appointment[]
-  messages         Message[]
+  mergedIntoId      String?         @db.Uuid
+  organisation      Organisation    @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  branch            Branch?         @relation(fields: [organisationId, branchId], references: [organisationId, id], onDelete: Restrict)
+  assignedUser      User?           @relation("CustomerAssignee", fields: [assignedUserId], references: [id], onDelete: SetNull)
+  tagAssignments    CustomerTag[]
+  consents          ConsentRecord[]
+  leads             Lead[]
+  tasks             FollowUpTask[]
+  appointments      Appointment[]
+  messages          Message[]
+  conversations     Conversation[]
+
   @@unique([organisationId, id])
   @@index([organisationId, createdAt])
   @@index([organisationId, phoneNormalized])
@@ -432,12 +536,13 @@ model Customer {
 }
 
 model Tag {
-  id             String       @id @default(uuid()) @db.Uuid
-  organisationId String       @db.Uuid
-  name           String       @db.VarChar(60)
-  createdAt      DateTime     @default(now())
-  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  id             String        @id @default(uuid()) @db.Uuid
+  organisationId String        @db.Uuid
+  name           String        @db.VarChar(60)
+  createdAt      DateTime      @default(now())
+  organisation   Organisation  @relation(fields: [organisationId], references: [id], onDelete: Restrict)
   assignments    CustomerTag[]
+
   @@unique([organisationId, id])
   @@unique([organisationId, name])
 }
@@ -449,6 +554,7 @@ model CustomerTag {
   createdAt      DateTime @default(now())
   customer       Customer @relation(fields: [organisationId, customerId], references: [organisationId, id], onDelete: Cascade)
   tag            Tag      @relation(fields: [organisationId, tagId], references: [organisationId, id], onDelete: Cascade)
+
   @@id([organisationId, customerId, tagId])
   @@index([organisationId, tagId])
 }
@@ -465,8 +571,9 @@ model ConsentRecord {
   policyVersion  String?        @db.VarChar(40)
   occurredAt     DateTime
   recordedAt     DateTime       @default(now())
-  organisation   Organisation  @relation(fields: [organisationId], references: [id], onDelete: Restrict)
-  customer       Customer      @relation(fields: [organisationId, customerId], references: [organisationId, id], onDelete: Restrict)
+  organisation   Organisation   @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  customer       Customer       @relation(fields: [organisationId, customerId], references: [organisationId, id], onDelete: Restrict)
+
   @@unique([organisationId, id])
   @@index([organisationId, customerId, channel, purpose, occurredAt])
 }
@@ -483,6 +590,7 @@ model Pipeline {
   updatedAt      DateTime     @updatedAt
   organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict)
   stages         LeadStage[]
+
   @@unique([organisationId, id])
   @@unique([organisationId, name])
   @@index([organisationId, position])
@@ -503,6 +611,7 @@ model LeadStage {
   organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict)
   pipeline       Pipeline     @relation(fields: [organisationId, pipelineId], references: [organisationId, id], onDelete: Restrict)
   leads          Lead[]
+
   @@unique([organisationId, id])
   @@unique([pipelineId, key])
   @@index([pipelineId, position])
@@ -517,6 +626,7 @@ model LeadSource {
   active         Boolean      @default(true)
   createdAt      DateTime     @default(now())
   organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+
   @@unique([organisationId, name])
   @@index([organisationId, active, position])
 }
@@ -537,32 +647,34 @@ model CustomFieldDefinition {
   createdAt      DateTime          @default(now())
   updatedAt      DateTime          @updatedAt
   organisation   Organisation      @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+
   @@unique([organisationId, entity, key])
   @@index([organisationId, entity, position])
 }
 
 /// A booked visit or consultation slot. Purpose text only; never clinical notes.
 model Appointment {
-  id             String            @id @default(uuid()) @db.Uuid
-  organisationId String            @db.Uuid
-  branchId       String?           @db.Uuid
-  customerId     String            @db.Uuid
-  leadId         String?           @db.Uuid
-  assignedUserId String?           @db.Uuid
-  title          String            @db.VarChar(120)
-  startsAt       DateTime
-  endsAt         DateTime
-  status         AppointmentStatus @default(SCHEDULED)
+  id                    String            @id @default(uuid()) @db.Uuid
+  organisationId        String            @db.Uuid
+  branchId              String?           @db.Uuid
+  customerId            String            @db.Uuid
+  leadId                String?           @db.Uuid
+  assignedUserId        String?           @db.Uuid
+  title                 String            @db.VarChar(120)
+  startsAt              DateTime
+  endsAt                DateTime
+  status                AppointmentStatus @default(SCHEDULED)
   reminderMinutesBefore Int?
-  reminderTaskId String?           @db.Uuid
-  statusChangedAt DateTime?
-  createdAt      DateTime          @default(now())
-  updatedAt      DateTime          @updatedAt
-  organisation   Organisation      @relation(fields: [organisationId], references: [id], onDelete: Restrict)
-  branch         Branch?           @relation(fields: [organisationId, branchId], references: [organisationId, id], onDelete: Restrict)
-  customer       Customer          @relation(fields: [organisationId, customerId], references: [organisationId, id], onDelete: Restrict)
-  lead           Lead?             @relation(fields: [organisationId, leadId], references: [organisationId, id], onDelete: Restrict)
-  assignedUser   User?             @relation("AppointmentAssignee", fields: [assignedUserId], references: [id], onDelete: SetNull)
+  reminderTaskId        String?           @db.Uuid
+  statusChangedAt       DateTime?
+  createdAt             DateTime          @default(now())
+  updatedAt             DateTime          @updatedAt
+  organisation          Organisation      @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  branch                Branch?           @relation(fields: [organisationId, branchId], references: [organisationId, id], onDelete: Restrict)
+  customer              Customer          @relation(fields: [organisationId, customerId], references: [organisationId, id], onDelete: Restrict)
+  lead                  Lead?             @relation(fields: [organisationId, leadId], references: [organisationId, id], onDelete: Restrict)
+  assignedUser          User?             @relation("AppointmentAssignee", fields: [assignedUserId], references: [id], onDelete: SetNull)
+
   @@unique([organisationId, id])
   @@index([organisationId, startsAt])
   @@index([organisationId, assignedUserId, startsAt])
@@ -570,40 +682,62 @@ model Appointment {
 }
 
 model Lead {
-  id             String       @id @default(uuid()) @db.Uuid
-  organisationId String       @db.Uuid
-  branchId       String?      @db.Uuid
-  customerId     String       @db.Uuid
-  stageId        String       @db.Uuid
-  assignedUserId String?      @db.Uuid
+  id             String         @id @default(uuid()) @db.Uuid
+  organisationId String         @db.Uuid
+  branchId       String?        @db.Uuid
+  customerId     String         @db.Uuid
+  stageId        String         @db.Uuid
+  assignedUserId String?        @db.Uuid
   /// The team (category) responsible for this lead
-  teamCategoryId String?      @db.Uuid
-  source         String       @db.VarChar(80)
+  teamCategoryId String?        @db.Uuid
+  source         String         @db.VarChar(80)
   sourceDetail   Json?
-  priority       LeadPriority @default(NORMAL)
-  status         LeadStatus   @default(OPEN)
-  followUpAt    DateTime?
-  convertedAt   DateTime?
-  lostAt        DateTime?
-  lostReason    String?       @db.VarChar(240)
-  customFields  Json?
-  createdAt     DateTime      @default(now())
-  updatedAt     DateTime      @updatedAt
-  deletedAt     DateTime?
-  organisation  Organisation  @relation(fields: [organisationId], references: [id], onDelete: Restrict)
-  branch        Branch?       @relation(fields: [organisationId, branchId], references: [organisationId, id], onDelete: Restrict)
-  customer      Customer      @relation(fields: [organisationId, customerId], references: [organisationId, id], onDelete: Restrict)
-  stage         LeadStage     @relation(fields: [organisationId, stageId], references: [organisationId, id], onDelete: Restrict)
-  assignedUser  User?         @relation("LeadAssignee", fields: [assignedUserId], references: [id], onDelete: SetNull)
-  teamCategory  TeamCategory? @relation(fields: [organisationId, teamCategoryId], references: [organisationId, id], onDelete: Restrict)
-  events        LeadEvent[]
-  tasks         FollowUpTask[]
-  appointments  Appointment[]
+  priority       LeadPriority   @default(NORMAL)
+  status         LeadStatus     @default(OPEN)
+  followUpAt     DateTime?
+  convertedAt    DateTime?
+  lostAt         DateTime?
+  lostReason     String?        @db.VarChar(240)
+  /// Why it was lost, from a fixed list, so reports and scoring can count it. lostReason holds any note.
+  lostReasonCode LostReasonCode?
+  /// What the person wrote or asked for, in their words (form message, ad form answers, staff notes).
+  enquiryMessage String?        @db.VarChar(2000)
+  /// The product or service they're interested in (Company knowledge).
+  productId      String?        @db.Uuid
+  /// First time the business acted on the lead: a stage move, a message sent or an appointment booked.
+  firstContactAt DateTime?
+  customFields   Json?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+  deletedAt      DateTime?
+  organisation   Organisation   @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  branch         Branch?        @relation(fields: [organisationId, branchId], references: [organisationId, id], onDelete: Restrict)
+  customer       Customer       @relation(fields: [organisationId, customerId], references: [organisationId, id], onDelete: Restrict)
+  stage          LeadStage      @relation(fields: [organisationId, stageId], references: [organisationId, id], onDelete: Restrict)
+  assignedUser   User?          @relation("LeadAssignee", fields: [assignedUserId], references: [id], onDelete: SetNull)
+  teamCategory   TeamCategory?  @relation(fields: [organisationId, teamCategoryId], references: [organisationId, id], onDelete: Restrict)
+  product        KnowledgeProduct? @relation(fields: [organisationId, productId], references: [organisationId, id], onDelete: Restrict)
+  events         LeadEvent[]
+  tasks          FollowUpTask[]
+  appointments   Appointment[]
+
   @@unique([organisationId, id])
   @@index([organisationId, stageId, createdAt])
   @@index([organisationId, assignedUserId, status])
   @@index([organisationId, followUpAt])
   @@index([organisationId, teamCategoryId, status])
+  @@index([organisationId, productId])
+}
+
+enum LostReasonCode {
+  PRICE
+  TIMING
+  COMPETITOR
+  NO_RESPONSE
+  NOT_A_FIT
+  NO_LONGER_NEEDED
+  SPAM_OR_DUPLICATE
+  OTHER
 }
 
 model LeadEvent {
@@ -618,59 +752,63 @@ model LeadEvent {
   createdAt      DateTime @default(now())
   lead           Lead     @relation(fields: [organisationId, leadId], references: [organisationId, id], onDelete: Cascade)
   actor          User?    @relation("LeadEventActor", fields: [actorUserId], references: [id], onDelete: SetNull)
+
   @@index([organisationId, leadId, createdAt])
 }
 
 model FollowUpTask {
-  id             String     @id @default(uuid()) @db.Uuid
-  organisationId String     @db.Uuid
-  branchId       String?    @db.Uuid
-  customerId     String?    @db.Uuid
-  leadId         String?    @db.Uuid
-  assignedUserId String?    @db.Uuid
-  title          String     @db.VarChar(180)
+  id             String       @id @default(uuid()) @db.Uuid
+  organisationId String       @db.Uuid
+  branchId       String?      @db.Uuid
+  customerId     String?      @db.Uuid
+  leadId         String?      @db.Uuid
+  assignedUserId String?      @db.Uuid
+  title          String       @db.VarChar(180)
   dueAt          DateTime
-  status         TaskStatus @default(OPEN)
+  status         TaskStatus   @default(OPEN)
   completedAt    DateTime?
-  createdAt      DateTime   @default(now())
-  updatedAt      DateTime   @updatedAt
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
   organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict)
-  branch         Branch?    @relation(fields: [organisationId, branchId], references: [organisationId, id], onDelete: Restrict)
-  customer       Customer?  @relation(fields: [organisationId, customerId], references: [organisationId, id], onDelete: Restrict)
-  lead           Lead?      @relation(fields: [organisationId, leadId], references: [organisationId, id], onDelete: Restrict)
-  assignedUser   User?      @relation("TaskAssignee", fields: [assignedUserId], references: [id], onDelete: SetNull)
+  branch         Branch?      @relation(fields: [organisationId, branchId], references: [organisationId, id], onDelete: Restrict)
+  customer       Customer?    @relation(fields: [organisationId, customerId], references: [organisationId, id], onDelete: Restrict)
+  lead           Lead?        @relation(fields: [organisationId, leadId], references: [organisationId, id], onDelete: Restrict)
+  assignedUser   User?        @relation("TaskAssignee", fields: [assignedUserId], references: [id], onDelete: SetNull)
+
   @@unique([organisationId, id])
   @@index([organisationId, status, dueAt])
   @@index([organisationId, assignedUserId, status, dueAt])
 }
 
 model AuditLog {
-  id             String   @id @default(uuid()) @db.Uuid
-  organisationId String   @db.Uuid
-  actorUserId    String?  @db.Uuid
-  action         String   @db.VarChar(100)
-  objectType     String   @db.VarChar(80)
-  objectId       String?  @db.Uuid
-  requestId      String?  @db.VarChar(80)
+  id             String       @id @default(uuid()) @db.Uuid
+  organisationId String       @db.Uuid
+  actorUserId    String?      @db.Uuid
+  action         String       @db.VarChar(100)
+  objectType     String       @db.VarChar(80)
+  objectId       String?      @db.Uuid
+  requestId      String?      @db.VarChar(80)
   metadata       Json?
-  createdAt      DateTime @default(now())
+  createdAt      DateTime     @default(now())
   organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict)
-  actor          User?    @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
+  actor          User?        @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
+
   @@index([organisationId, createdAt])
   @@index([organisationId, objectType, objectId])
 }
 
 model IntegrationEvent {
-  id             String   @id @default(uuid()) @db.Uuid
-  organisationId String?  @db.Uuid
-  provider       IntegrationProvider
-  providerEventId String  @db.VarChar(200)
-  payloadDigest  String   @db.VarChar(128)
-  status         IntegrationEventStatus @default(RECEIVED)
-  receivedAt     DateTime @default(now())
-  processedAt    DateTime?
-  failureCode    String?  @db.VarChar(80)
-  organisation   Organisation? @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  id              String                 @id @default(uuid()) @db.Uuid
+  organisationId  String?                @db.Uuid
+  provider        IntegrationProvider
+  providerEventId String                 @db.VarChar(200)
+  payloadDigest   String                 @db.VarChar(128)
+  status          IntegrationEventStatus @default(RECEIVED)
+  receivedAt      DateTime               @default(now())
+  processedAt     DateTime?
+  failureCode     String?                @db.VarChar(80)
+  organisation    Organisation?          @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+
   @@unique([provider, providerEventId])
   @@index([status, receivedAt])
   @@index([organisationId, receivedAt])
@@ -678,23 +816,25 @@ model IntegrationEvent {
 
 /// "When <trigger> and <conditions>, do <actions>". Runs inside the same transaction as the lead change.
 model AutomationRule {
-  id             String            @id @default(uuid()) @db.Uuid
-  organisationId String            @db.Uuid
-  name           String            @db.VarChar(120)
-  active         Boolean           @default(true)
+  id             String                @id @default(uuid()) @db.Uuid
+  organisationId String                @db.Uuid
+  name           String                @db.VarChar(120)
+  active         Boolean               @default(true)
   trigger        AutomationTrigger
   /// { sources?: string[], pipelineId?: uuid, toStageId?: uuid, priorities?: LeadPriority[] }
-  conditions     Json              @default("{}")
+  conditions     Json                  @default("{}")
   /// Ordered list: ASSIGN_ROUND_ROBIN { userIds } | CREATE_TASK { title, dueInHours, assignTo } | SET_PRIORITY { priority }
   actions        Json
   /// Round-robin position; incremented atomically each time the rule assigns a lead.
-  rrCursor       Int               @default(0)
-  runCount       Int               @default(0)
+  rrCursor       Int                   @default(0)
+  runCount       Int                   @default(0)
   lastRunAt      DateTime?
-  position       Int               @default(0)
-  createdAt      DateTime          @default(now())
-  updatedAt      DateTime          @updatedAt
-  organisation   Organisation      @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  position       Int                   @default(0)
+  createdAt      DateTime              @default(now())
+  updatedAt      DateTime              @updatedAt
+  organisation   Organisation          @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  workflow       OrganisationWorkflow?
+
   @@unique([organisationId, id])
   @@index([organisationId, trigger, active, position])
 }
@@ -711,6 +851,7 @@ model SourceSpend {
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
   organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+
   @@unique([organisationId, source, month])
   @@index([organisationId, month])
 }
@@ -726,91 +867,239 @@ model ChannelConfig {
   sender         String         @db.VarChar(200)
   credentialsEnc String?        @db.Text
   active         Boolean        @default(true)
+  /// WhatsApp: when Meta confirmed that this workspace's token controls the phone-number ID.
+  /// Inbound messages are routed only to the one active, verified workspace for a number
+  /// (partial unique index in the migration).
+  verifiedAt     DateTime?
   createdAt      DateTime       @default(now())
   updatedAt      DateTime       @updatedAt
   organisation   Organisation   @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+
   @@unique([organisationId, channel])
 }
 
+/// Where a template is used. WhatsApp, email and SMS are sent by ZyvaConnect; LinkedIn messages
+/// and call scripts are copied out by a person (LinkedIn does not allow automated messaging).
+enum TemplateChannel {
+  WHATSAPP
+  EMAIL
+  SMS
+  LINKEDIN
+  CALL
+}
+
+enum TemplateStage {
+  INTRODUCTION
+  ICEBREAKER
+  FOLLOW_UP
+  CLOSING
+}
+
+enum TemplateStatus {
+  /// Never published: cannot be sent or used in a campaign.
+  DRAFT
+  /// The columns hold the published text; unpublished edits wait in `draft`.
+  PUBLISHED
+}
+
 model MessageTemplate {
-  id             String         @id @default(uuid()) @db.Uuid
-  organisationId String         @db.Uuid
-  name           String         @db.VarChar(120)
-  channel        ConsentChannel
-  purpose        MessagePurpose
-  subject        String?        @db.VarChar(200)
-  /// Text with {{first_name}}, {{full_name}}, {{clinic_name}} placeholders
-  body           String         @db.Text
+  id               String         @id @default(uuid()) @db.Uuid
+  organisationId   String         @db.Uuid
+  name             String         @db.VarChar(120)
+  channel          TemplateChannel
+  purpose          MessagePurpose
+  stage            TemplateStage?
+  subject          String?        @db.VarChar(200)
+  /// Text with placeholders (PLACEHOLDERS in apps/api knowledge.ts); {{clinic_name}} is kept as an
+  /// older name for {{business_name}}. With richText (email only), a small markdown subset.
+  body             String         @db.Text
+  richText         Boolean        @default(false)
+  /// How AI should write or adapt messages from this template.
+  aiInstructions   String         @default("") @db.VarChar(1000)
+  /// The Company knowledge product that {{product_name}} names (looked up in the published knowledge).
+  productId        String?        @db.Uuid
+  status           TemplateStatus @default(PUBLISHED)
+  /// Unpublished edits to a published template (TemplateContent in apps/api templates.ts).
+  draft            Json?
+  /// Increases with every save, so two people cannot overwrite each other.
+  revision         Int            @default(1)
+  /// 1, 2, 3 ... with each publish; 0 while never published.
+  publishedVersion Int            @default(1)
+  publishedAt      DateTime?
   /// Approved WhatsApp template name (required to start WhatsApp conversations)
-  providerTemplate String?      @db.VarChar(120)
-  language       String         @default("en") @db.VarChar(10)
-  archivedAt     DateTime?
-  createdAt      DateTime       @default(now())
-  updatedAt      DateTime       @updatedAt
-  organisation   Organisation   @relation(fields: [organisationId], references: [id], onDelete: Restrict)
-  messages       Message[]
-  campaigns      Campaign[]
+  providerTemplate String?        @db.VarChar(120)
+  language         String         @default("en") @db.VarChar(10)
+  /// A starter template copied from the business template: its key there, so it is added once.
+  starterKey       String?        @db.VarChar(60)
+  /// Written with AI (Company knowledge) and reviewed by a person before it was saved.
+  aiDrafted        Boolean        @default(false)
+  archivedAt       DateTime?
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+  organisation     Organisation   @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  messages         Message[]
+  campaigns        Campaign[]
+
   @@unique([organisationId, id])
   @@unique([organisationId, name])
 }
 
 model Message {
-  id             String         @id @default(uuid()) @db.Uuid
-  organisationId String         @db.Uuid
-  customerId     String         @db.Uuid
-  campaignId     String?        @db.Uuid
-  templateId     String?        @db.Uuid
-  channel        ConsentChannel
-  purpose        MessagePurpose
-  toAddress      String         @db.VarChar(320)
-  body           String         @db.Text
-  status         MessageStatus  @default(QUEUED)
-  blockedReason  String?        @db.VarChar(200)
-  error          String?        @db.VarChar(500)
-  providerMessageId String?     @db.VarChar(200)
-  sentByUserId   String?        @db.Uuid
+  id                String           @id @default(uuid()) @db.Uuid
+  organisationId    String           @db.Uuid
+  customerId        String           @db.Uuid
+  campaignId        String?          @db.Uuid
+  templateId        String?          @db.Uuid
+  channel           ConsentChannel
+  purpose           MessagePurpose
+  toAddress         String           @db.VarChar(320)
+  body              String           @db.Text
+  status            MessageStatus    @default(QUEUED)
+  blockedReason     String?          @db.VarChar(200)
+  error             String?          @db.VarChar(500)
+  providerMessageId String?          @db.VarChar(200)
+  sentByUserId      String?          @db.Uuid
   /// Set by the worker just before it calls the provider. A QUEUED message with this set was
   /// interrupted mid-send: it is marked FAILED, never sent again (no duplicate texts).
-  sendStartedAt  DateTime?
-  createdAt      DateTime       @default(now())
-  updatedAt      DateTime       @updatedAt
-  organisation   Organisation   @relation(fields: [organisationId], references: [id], onDelete: Restrict)
-  customer       Customer       @relation(fields: [organisationId, customerId], references: [organisationId, id], onDelete: Restrict)
-  template       MessageTemplate? @relation(fields: [organisationId, templateId], references: [organisationId, id], onDelete: Restrict)
-  campaign       Campaign?      @relation(fields: [organisationId, campaignId], references: [organisationId, id], onDelete: Restrict)
+  sendStartedAt     DateTime?
+  /// OUTBOUND (sent by the business) or INBOUND (a customer's reply, status RECEIVED). For both,
+  /// toAddress is the customer's address.
+  direction         MessageDirection @default(OUTBOUND)
+  /// The Inbox conversation this message is part of (set for inbound messages and Inbox replies).
+  conversationId    String?          @db.Uuid
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+  organisation      Organisation     @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  customer          Customer         @relation(fields: [organisationId, customerId], references: [organisationId, id], onDelete: Restrict)
+  conversation      Conversation?    @relation(fields: [organisationId, conversationId], references: [organisationId, id], onDelete: Restrict)
+  template          MessageTemplate? @relation(fields: [organisationId, templateId], references: [organisationId, id], onDelete: Restrict)
+  campaign          Campaign?        @relation(fields: [organisationId, campaignId], references: [organisationId, id], onDelete: Restrict)
+
+  /// A campaign messages each customer at most once, however often its job is delivered.
+  @@unique([organisationId, campaignId, customerId])
   @@index([organisationId, customerId, createdAt])
   @@index([organisationId, campaignId])
   @@index([providerMessageId])
-  /// A campaign messages each customer at most once, however often its job is delivered.
-  @@unique([organisationId, campaignId, customerId])
+  @@index([organisationId, conversationId, createdAt])
+}
+
+/// A business's own AI provider key (bring your own key). Encrypted at rest (purpose
+/// "ai-provider-key"), never returned; checked with the provider before it is saved.
+model AiProviderKey {
+  id             String       @id @default(uuid()) @db.Uuid
+  organisationId String       @db.Uuid
+  provider       AiProvider
+  keyEnc         String       @db.Text
+  /// Last 4 characters, to tell keys apart.
+  keyHint        String       @db.VarChar(8)
+  /// The model to use, chosen from the provider's own model list when the key was checked.
+  model          String       @db.VarChar(120)
+  /// Requests made with this key, for the business to compare with its provider's bill.
+  requestCount   Int          @default(0)
+  lastUsedAt     DateTime?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+
+  @@unique([organisationId, provider])
+}
+
+/// Which AI a business uses and for what. provider null: Zyva's own AI (the platform's key).
+model AiSettings {
+  id               String       @id @default(uuid()) @db.Uuid
+  organisationId   String       @unique @db.Uuid
+  provider         AiProvider?
+  /// Suggested replies in the Inbox. Off until someone turns it on; staff review and send every reply.
+  replySuggestions Boolean      @default(false)
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+  organisation     Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+}
+
+/// A file uploaded to Company knowledge (the pitch deck, company documents). The bytes live in object
+/// storage (S3, server-side encrypted) under storageKey; the text read from them is kept here so AI
+/// can use it, but only when aiUse is on. At most one PITCH_DECK per organisation (partial unique index).
+model KnowledgeFile {
+  id               String            @id @default(uuid()) @db.Uuid
+  organisationId   String            @db.Uuid
+  kind             KnowledgeFileKind
+  /// The name shown and used on download, cleaned of path parts and control characters.
+  name             String            @db.VarChar(200)
+  /// Taken from the bytes, never from the browser.
+  contentType      String            @db.VarChar(120)
+  byteSize         Int
+  sha256           String            @db.Char(64)
+  storageKey       String            @unique @db.VarChar(300)
+  textStatus       KnowledgeFileText
+  /// Text read from the file, capped; null when none could be read.
+  text             String?           @db.Text
+  textChars        Int               @default(0)
+  /// Off until someone turns it on: only then is the text sent to the chosen AI provider.
+  aiUse            Boolean           @default(false)
+  uploadedByUserId String?           @db.Uuid
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+  organisation     Organisation      @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+
+  @@unique([organisationId, sha256])
+  @@index([organisationId, createdAt])
+}
+
+/// An Inbox thread: one per customer and channel. Inbound messages reopen it; staff reply,
+/// assign and resolve it. Messages keep the content; this row keeps the state.
+model Conversation {
+  id             String             @id @default(uuid()) @db.Uuid
+  organisationId String             @db.Uuid
+  customerId     String             @db.Uuid
+  channel        ConsentChannel
+  status         ConversationStatus @default(OPEN)
+  assignedUserId String?            @db.Uuid
+  /// Inbound messages not yet read by staff
+  unreadCount    Int                @default(0)
+  lastMessageAt  DateTime           @default(now())
+  /// The customer's last message; WhatsApp allows free-text replies for 24 hours after it.
+  lastInboundAt  DateTime?
+  resolvedAt     DateTime?
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+  organisation   Organisation       @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  customer       Customer           @relation(fields: [organisationId, customerId], references: [organisationId, id], onDelete: Restrict)
+  assignedUser   User?              @relation("ConversationAssignee", fields: [assignedUserId], references: [id], onDelete: SetNull)
+  messages       Message[]
+
+  @@unique([organisationId, id])
+  @@unique([organisationId, customerId, channel])
+  @@index([organisationId, status, lastMessageAt])
+  @@index([organisationId, assignedUserId, status])
 }
 
 model Campaign {
-  id             String         @id @default(uuid()) @db.Uuid
-  organisationId String         @db.Uuid
-  name           String         @db.VarChar(120)
-  channel        ConsentChannel
-  templateId     String         @db.Uuid
+  id                String          @id @default(uuid()) @db.Uuid
+  organisationId    String          @db.Uuid
+  name              String          @db.VarChar(120)
+  channel           ConsentChannel
+  templateId        String          @db.Uuid
   /// { sources?: string[], statuses?: CustomerStatus[] }
-  audience       Json           @default("{}")
-  status         CampaignStatus @default(DRAFT)
-  total          Int            @default(0)
-  sent           Int            @default(0)
-  failed         Int            @default(0)
-  blocked        Int            @default(0)
-  createdByUserId String?       @db.Uuid
-  startedAt      DateTime?
-  finishedAt     DateTime?
+  audience          Json            @default("{}")
+  status            CampaignStatus  @default(DRAFT)
+  total             Int             @default(0)
+  sent              Int             @default(0)
+  failed            Int             @default(0)
+  blocked           Int             @default(0)
+  createdByUserId   String?         @db.Uuid
+  startedAt         DateTime?
+  finishedAt        DateTime?
   /// When the worker wrote one QUEUED message per recipient (the audience is fixed from then on).
   recipientsReadyAt DateTime?
   /// Run lock: the worker sending this campaign, and until when its claim holds unless renewed.
-  leaseOwner     String?        @db.VarChar(100)
-  leaseUntil     DateTime?
-  createdAt      DateTime       @default(now())
-  updatedAt      DateTime       @updatedAt
-  organisation   Organisation   @relation(fields: [organisationId], references: [id], onDelete: Restrict)
-  template       MessageTemplate @relation(fields: [organisationId, templateId], references: [organisationId, id], onDelete: Restrict)
-  messages       Message[]
+  leaseOwner        String?         @db.VarChar(100)
+  leaseUntil        DateTime?
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+  organisation      Organisation    @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  template          MessageTemplate @relation(fields: [organisationId, templateId], references: [organisationId, id], onDelete: Restrict)
+  messages          Message[]
+
   @@unique([organisationId, id])
   @@index([organisationId, createdAt])
 }
@@ -831,39 +1120,42 @@ model OutboxJob {
   attempts        Int       @default(0)
   completedAt     DateTime?
   lastError       String?   @db.VarChar(500)
+
   @@index([publishedAt, createdAt])
 }
 
 /// Outgoing webhook: Zyva POSTs signed JSON events to this HTTPS URL.
 model WebhookEndpoint {
-  id             String       @id @default(uuid()) @db.Uuid
-  organisationId String       @db.Uuid
-  url            String       @db.VarChar(500)
-  secretEnc      String       @db.Text
-  events         String[]
-  active         Boolean      @default(true)
-  lastStatus     Int?
+  id              String       @id @default(uuid()) @db.Uuid
+  organisationId  String       @db.Uuid
+  url             String       @db.VarChar(500)
+  secretEnc       String       @db.Text
+  events          String[]
+  active          Boolean      @default(true)
+  lastStatus      Int?
   lastDeliveredAt DateTime?
-  failureCount   Int          @default(0)
-  createdAt      DateTime     @default(now())
-  updatedAt      DateTime     @updatedAt
-  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  failureCount    Int          @default(0)
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+  organisation    Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+
   @@index([organisationId, active])
 }
 
 /// Key for the open API. Only a SHA-256 hash is stored; the full key is shown once.
 model ApiKey {
-  id             String       @id @default(uuid()) @db.Uuid
-  organisationId String       @db.Uuid
-  name           String       @db.VarChar(120)
-  prefix         String       @db.VarChar(16)
-  keyHash        String       @unique @db.VarChar(128)
-  scopes         String[]
-  lastUsedAt     DateTime?
-  revokedAt      DateTime?
-  createdByUserId String?     @db.Uuid
-  createdAt      DateTime     @default(now())
-  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  id              String       @id @default(uuid()) @db.Uuid
+  organisationId  String       @db.Uuid
+  name            String       @db.VarChar(120)
+  prefix          String       @db.VarChar(16)
+  keyHash         String       @unique @db.VarChar(128)
+  scopes          String[]
+  lastUsedAt      DateTime?
+  revokedAt       DateTime?
+  createdByUserId String?      @db.Uuid
+  createdAt       DateTime     @default(now())
+  organisation    Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+
   @@index([organisationId])
 }
 
@@ -874,28 +1166,72 @@ model ApiKey {
 /// Operator of the whole platform. Only users whose email is on SUPER_ADMIN_EMAIL_DOMAIN can hold
 /// this. Super admins have every platform permission; other admins get their role's permissions.
 model PlatformAdmin {
-  id          String              @id @default(uuid()) @db.Uuid
-  userId      String              @unique @db.Uuid
-  superAdmin  Boolean             @default(false)
-  roleId      String?             @db.Uuid
-  status      PlatformAdminStatus @default(ACTIVE)
-  createdById String?             @db.Uuid
-  createdAt   DateTime            @default(now())
-  updatedAt   DateTime            @updatedAt
-  user        User                @relation(fields: [userId], references: [id], onDelete: Restrict)
-  role        PlatformRole?       @relation(fields: [roleId], references: [id], onDelete: Restrict)
+  id              String               @id @default(uuid()) @db.Uuid
+  userId          String               @unique @db.Uuid
+  superAdmin      Boolean              @default(false)
+  roleId          String?              @db.Uuid
+  status          PlatformAdminStatus  @default(ACTIVE)
+  createdById     String?              @db.Uuid
+  /// Access ends at this time (temporary admins). Null: no end. Never set for super admins.
+  accessExpiresAt DateTime?
+  /// Last admin console request (updated at most once a minute).
+  lastActiveAt    DateTime?
+  createdAt       DateTime             @default(now())
+  updatedAt       DateTime             @updatedAt
+  user            User                 @relation(fields: [userId], references: [id], onDelete: Restrict)
+  role            PlatformRole?        @relation(fields: [roleId], references: [id], onDelete: Restrict)
+  /// Organisations this admin is limited to. None: every organisation. Never set for super admins.
+  scopes          PlatformAdminScope[]
+
   @@index([superAdmin, status])
+}
+
+/// Limits a platform admin to one organisation (with others: a set). Platform-only table.
+model PlatformAdminScope {
+  id             String        @id @default(uuid()) @db.Uuid
+  adminId        String        @db.Uuid
+  organisationId String        @db.Uuid
+  createdAt      DateTime      @default(now())
+  admin          PlatformAdmin @relation(fields: [adminId], references: [id], onDelete: Cascade)
+  organisation   Organisation  @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+
+  @@unique([adminId, organisationId])
+  @@index([organisationId])
+}
+
+/// Invitation to join the admin team, sent by email; single use, expires after 7 days.
+/// At most one pending invitation per email (partial unique index in the migration).
+model PlatformAdminInvitation {
+  id              String        @id @default(uuid()) @db.Uuid
+  email           String        @db.VarChar(320)
+  superAdmin      Boolean       @default(false)
+  roleId          String?       @db.Uuid
+  /// Organisation scope the admin gets on accepting (empty: every organisation).
+  organisationIds String[]      @db.Uuid
+  accessExpiresAt DateTime?
+  tokenHash       String        @unique @db.VarChar(128)
+  expiresAt       DateTime
+  invitedById     String        @db.Uuid
+  acceptedAt      DateTime?
+  acceptedUserId  String?       @db.Uuid
+  revokedAt       DateTime?
+  revokedById     String?       @db.Uuid
+  createdAt       DateTime      @default(now())
+  role            PlatformRole? @relation(fields: [roleId], references: [id], onDelete: SetNull)
+
+  @@index([email])
 }
 
 /// Named set of platform permission keys (apps/api platform/platform-permissions.ts).
 model PlatformRole {
-  id          String          @id @default(uuid()) @db.Uuid
-  name        String          @unique @db.VarChar(80)
-  description String?         @db.VarChar(240)
+  id          String                    @id @default(uuid()) @db.Uuid
+  name        String                    @unique @db.VarChar(80)
+  description String?                   @db.VarChar(240)
   permissions String[]
-  createdAt   DateTime        @default(now())
-  updatedAt   DateTime        @updatedAt
+  createdAt   DateTime                  @default(now())
+  updatedAt   DateTime                  @updatedAt
   admins      PlatformAdmin[]
+  invitations PlatformAdminInvitation[]
 }
 
 /// Subscription plan: list price and usage limits. A null limit means unlimited.
@@ -933,6 +1269,7 @@ model PlatformAuditLog {
   userAgent   String?  @db.VarChar(300)
   metadata    Json?
   createdAt   DateTime @default(now())
+
   @@index([createdAt])
   @@index([targetType, targetId])
   @@index([tenantId, createdAt])
@@ -950,6 +1287,7 @@ model LoginEvent {
   ipAddress String?  @db.VarChar(64)
   userAgent String?  @db.VarChar(300)
   createdAt DateTime @default(now())
+
   @@index([createdAt])
   @@index([userId, createdAt])
 }
@@ -967,7 +1305,1100 @@ model TenantAccessGrant {
   organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict)
   user           User         @relation(fields: [userId], references: [id], onDelete: Restrict)
   sessions       Session[]
+
   @@unique([organisationId, id])
   @@index([organisationId, createdAt])
   @@index([userId, expiresAt])
+}
+
+// ---------- Business templates and onboarding ----------
+// Global catalogue (Industry … BusinessTemplateVersion): read by anyone, written only in the
+// system context by platform admins, like Plan and PlatformSetting. Organisation* tables are
+// tenant-owned. OnboardingSession belongs to one user.
+
+enum BusinessSize {
+  MICRO
+  SMALL
+  MEDIUM
+  LARGE
+  ENTERPRISE
+}
+
+enum ModuleAvailability {
+  /// Built: can be switched on.
+  AVAILABLE
+  /// Listed so customers can see and ask for it, but cannot be switched on yet.
+  COMING_SOON
+  /// No longer offered to new organisations.
+  RETIRED
+}
+
+enum TemplateVersionStatus {
+  DRAFT
+  PUBLISHED
+  RETIRED
+}
+
+enum OrganisationModuleStatus {
+  ENABLED
+  DISABLED
+  /// The organisation wants a module that is not available yet.
+  REQUESTED
+}
+
+enum OrganisationWorkflowKind {
+  AUTOMATION
+  AI_AGENT
+}
+
+enum OrganisationWorkflowStatus {
+  /// Created from the template, waiting for someone with settings.manage to approve it.
+  PENDING_APPROVAL
+  ACTIVE
+  DISMISSED
+  /// Its module is not available yet (e.g. AI agents): kept as a preset only.
+  UNAVAILABLE
+}
+
+enum OnboardingStatus {
+  IN_PROGRESS
+  COMPLETED
+  ABANDONED
+}
+
+/// A sector such as Healthcare or Education.
+model Industry {
+  id          String             @id @default(uuid()) @db.Uuid
+  key         String             @unique @db.VarChar(60)
+  name        String             @db.VarChar(120)
+  description String?            @db.VarChar(400)
+  icon        String?            @db.VarChar(40)
+  position    Int                @default(0)
+  active      Boolean            @default(true)
+  createdAt   DateTime           @default(now())
+  updatedAt   DateTime           @updatedAt
+  categories  BusinessCategory[]
+  templates   BusinessTemplate[]
+
+  @@index([active, position])
+}
+
+/// A kind of business within an industry (Clinic, School …). Uses its own template, or the default one.
+model BusinessCategory {
+  id          String            @id @default(uuid()) @db.Uuid
+  industryId  String            @db.Uuid
+  key         String            @unique @db.VarChar(60)
+  name        String            @db.VarChar(120)
+  description String?           @db.VarChar(400)
+  icon        String?           @db.VarChar(40)
+  position    Int               @default(0)
+  active      Boolean           @default(true)
+  templateId  String?           @db.Uuid
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+  industry    Industry          @relation(fields: [industryId], references: [id], onDelete: Restrict)
+  template    BusinessTemplate? @relation(fields: [templateId], references: [id], onDelete: Restrict)
+
+  @@index([industryId, active, position])
+}
+
+/// Employee bands and what each size suggests. No prices: plans are separate.
+model BusinessSizeProfile {
+  size            BusinessSize @id
+  label           String       @db.VarChar(60)
+  minEmployees    Int
+  /// Null: no upper bound.
+  maxEmployees    Int?
+  description     String?      @db.VarChar(300)
+  /// { automationLevel, aiAgentCapacity, dashboard, integrations }: defaults a template can refine.
+  recommendations Json         @default("{}")
+  position        Int          @default(0)
+  updatedAt       DateTime     @updatedAt
+}
+
+/// One product module. `featureKeys` are the feature switches (core/features.ts) it governs; a
+/// module with none is always on (`core`).
+model PlatformModule {
+  key           String               @id @db.VarChar(40)
+  name          String               @db.VarChar(80)
+  description   String               @db.VarChar(400)
+  category      String               @db.VarChar(40)
+  icon          String?              @db.VarChar(40)
+  core          Boolean              @default(false)
+  dependencies  String[]
+  availability  ModuleAvailability   @default(AVAILABLE)
+  featureKeys   String[]
+  /// Plan codes the module may be used with; empty: every plan.
+  planCodes     String[]
+  defaultConfig Json                 @default("{}")
+  /// Workspace permissions (core/permissions.ts) that its screens use.
+  permissions   String[]
+  position      Int                  @default(0)
+  createdAt     DateTime             @default(now())
+  updatedAt     DateTime             @updatedAt
+  organisations OrganisationModule[]
+
+  @@index([availability, position])
+}
+
+/// A reusable business configuration. Its content lives in versions; organisations keep the version they used.
+model BusinessTemplate {
+  id          String                    @id @default(uuid()) @db.Uuid
+  key         String                    @unique @db.VarChar(60)
+  name        String                    @db.VarChar(120)
+  description String?                   @db.VarChar(400)
+  industryId  String?                   @db.Uuid
+  /// Used by categories without a template of their own. At most one.
+  isDefault   Boolean                   @default(false)
+  active      Boolean                   @default(true)
+  createdAt   DateTime                  @default(now())
+  updatedAt   DateTime                  @updatedAt
+  industry    Industry?                 @relation(fields: [industryId], references: [id], onDelete: Restrict)
+  versions    BusinessTemplateVersion[]
+  categories  BusinessCategory[]
+  profiles    OrganisationProfile[]
+}
+
+/// One version of a template. `definition` is checked against TemplateDefinition
+/// (apps/api/src/modules/onboarding/template-definition.ts). Published and retired versions cannot
+/// be changed (trigger zyva_template_version_frozen): edit by creating a new version.
+model BusinessTemplateVersion {
+  id            String                @id @default(uuid()) @db.Uuid
+  templateId    String                @db.Uuid
+  version       Int
+  status        TemplateVersionStatus @default(DRAFT)
+  definition    Json
+  notes         String?               @db.VarChar(500)
+  createdById   String?               @db.Uuid
+  publishedById String?               @db.Uuid
+  publishedAt   DateTime?
+  createdAt     DateTime              @default(now())
+  template      BusinessTemplate      @relation(fields: [templateId], references: [id], onDelete: Restrict)
+  profiles      OrganisationProfile[]
+
+  @@unique([templateId, version])
+  @@index([templateId, status])
+}
+
+/// What an organisation was set up as, with a copy of the template configuration at that time.
+/// Later template versions never change it.
+model OrganisationProfile {
+  id                  String                  @id @default(uuid()) @db.Uuid
+  organisationId      String                  @unique @db.Uuid
+  templateId          String                  @db.Uuid
+  templateVersionId   String                  @db.Uuid
+  industryKey         String                  @db.VarChar(60)
+  categoryKey         String                  @db.VarChar(60)
+  businessSize        BusinessSize
+  /// True when the owner chose a size other than the one their employee count gives.
+  sizeOverridden      Boolean                 @default(false)
+  employeeCount       Int
+  locationCount       Int
+  businessPhone       String?                 @db.VarChar(32)
+  country             String                  @db.VarChar(2)
+  currency            String                  @db.VarChar(3)
+  addressLine         String?                 @db.VarChar(300)
+  city                String?                 @db.VarChar(120)
+  region              String?                 @db.VarChar(120)
+  postalCode          String?                 @db.VarChar(20)
+  /// The resolved template and the owner's choices, as provisioned.
+  configuration       Json
+  onboardingSessionId String?                 @unique @db.Uuid
+  createdAt           DateTime                @default(now())
+  updatedAt           DateTime                @updatedAt
+  organisation        Organisation            @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  template            BusinessTemplate        @relation(fields: [templateId], references: [id], onDelete: Restrict)
+  templateVersion     BusinessTemplateVersion @relation(fields: [templateVersionId], references: [id], onDelete: Restrict)
+
+  @@unique([organisationId, id])
+}
+
+/// A module's state in one organisation. Organisations with a profile and no ENABLED row for a
+/// module do not have that module's features.
+model OrganisationModule {
+  id             String                   @id @default(uuid()) @db.Uuid
+  organisationId String                   @db.Uuid
+  moduleKey      String                   @db.VarChar(40)
+  status         OrganisationModuleStatus
+  config         Json                     @default("{}")
+  changedById    String?                  @db.Uuid
+  createdAt      DateTime                 @default(now())
+  updatedAt      DateTime                 @updatedAt
+  organisation   Organisation             @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  module         PlatformModule           @relation(fields: [moduleKey], references: [key], onDelete: Restrict)
+
+  @@unique([organisationId, moduleKey])
+  @@unique([organisationId, id])
+  @@index([organisationId, status])
+}
+
+/// A workflow or AI agent preset given to an organisation by its template. Automation presets are
+/// created as inactive automation rules and start only once approved.
+model OrganisationWorkflow {
+  id               String                     @id @default(uuid()) @db.Uuid
+  organisationId   String                     @db.Uuid
+  kind             OrganisationWorkflowKind
+  presetKey        String                     @db.VarChar(60)
+  name             String                     @db.VarChar(120)
+  description      String?                    @db.VarChar(400)
+  moduleKey        String                     @db.VarChar(40)
+  status           OrganisationWorkflowStatus
+  /// Copy of the preset (trigger, actions, or the agent's allowed and forbidden actions).
+  definition       Json
+  automationRuleId String?                    @db.Uuid
+  approvedById     String?                    @db.Uuid
+  approvedAt       DateTime?
+  createdAt        DateTime                   @default(now())
+  updatedAt        DateTime                   @updatedAt
+  organisation     Organisation               @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  automationRule   AutomationRule?            @relation(fields: [organisationId, automationRuleId], references: [organisationId, id], onDelete: Restrict)
+
+  @@unique([organisationId, kind, presetKey])
+  @@unique([organisationId, automationRuleId])
+  @@unique([organisationId, id])
+  @@index([organisationId, status])
+}
+
+/// A user's progress through onboarding, saved as they go. At most one in progress per user
+/// (partial unique index). Completing it creates exactly one organisation, recorded here.
+model OnboardingSession {
+  id                   String           @id @default(uuid()) @db.Uuid
+  userId               String           @db.Uuid
+  status               OnboardingStatus @default(IN_PROGRESS)
+  step                 String           @default("industry") @db.VarChar(40)
+  /// The answers so far, checked against OnboardingDraft on every save.
+  data                 Json             @default("{}")
+  /// Organisation created by completing this session (not named organisationId: not tenant-owned).
+  resultOrganisationId String?          @unique @db.Uuid
+  completedAt          DateTime?
+  createdAt            DateTime         @default(now())
+  updatedAt            DateTime         @updatedAt
+  user                 User             @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([userId, status])
+}
+
+/// Every change of an organisation's status, with who and why. Append-only; platform-only.
+model OrganisationStatusChange {
+  id             String             @id @default(uuid()) @db.Uuid
+  organisationId String             @db.Uuid
+  fromStatus     OrganisationStatus
+  toStatus       OrganisationStatus
+  reason         String             @db.VarChar(500)
+  /// The admin (no foreign key: the row outlives the account).
+  actorUserId    String?            @db.Uuid
+  createdAt      DateTime           @default(now())
+  organisation   Organisation       @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+
+  @@index([organisationId, createdAt])
+}
+
+/// Internal note about an organisation by platform admins. Never shown to the organisation.
+model OrganisationNote {
+  id             String       @id @default(uuid()) @db.Uuid
+  organisationId String       @db.Uuid
+  authorUserId   String?      @db.Uuid
+  body           String       @db.VarChar(2000)
+  pinned         Boolean      @default(false)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+
+  @@index([organisationId, createdAt])
+}
+
+/// Extra capacity a platform admin grants one organisation on top of its plan, e.g. 5 more team
+/// members until a date. Never deleted: revoking keeps the row. The organisation can read its own
+/// rows (its limit checks need them); only the admin console writes.
+model OrganisationLimitOverride {
+  id              String       @id @default(uuid()) @db.Uuid
+  organisationId  String       @db.Uuid
+  /// An enforced limit key from the entitlement registry (core/entitlement-registry.ts).
+  limitKey        String       @db.VarChar(40)
+  /// Added to the plan's limit while active.
+  extra           Int
+  reason          String       @db.VarChar(500)
+  /// Null: until revoked.
+  expiresAt       DateTime?
+  /// The admin (no foreign key: the row outlives the account).
+  createdByUserId String?      @db.Uuid
+  createdAt       DateTime     @default(now())
+  revokedAt       DateTime?
+  revokedByUserId String?      @db.Uuid
+  revokeReason    String?      @db.VarChar(500)
+  organisation    Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+
+  @@index([organisationId, limitKey])
+}
+
+// ---------- Commercial catalogue (Sprint 4d) ----------
+// What Zyva sells, built from entitlement-registry keys and PlatformModule keys. Nothing here is
+// applied to an organisation until subscriptions exist (Sprint 5). Platform-only.
+
+enum CatalogueKind {
+  PLAN
+  MODULE
+  BUNDLE
+  ADDON
+}
+
+enum CatalogueStatus {
+  DRAFT
+  ACTIVE
+  ARCHIVED
+}
+
+enum CatalogueVersionStatus {
+  DRAFT
+  PUBLISHED
+  RETIRED
+}
+
+enum PriceInterval {
+  MONTHLY
+  ANNUAL
+}
+
+enum DiscountKind {
+  PERCENT
+  FIXED
+}
+
+/// A plan, purchasable module, bundle of modules, or add-on (extra capacity).
+model CatalogueItem {
+  id          String             @id @default(uuid()) @db.Uuid
+  kind        CatalogueKind
+  /// Stable machine code, e.g. "growth". Never renamed or reused.
+  code        String             @unique @db.VarChar(40)
+  name        String             @db.VarChar(80)
+  description String             @default("") @db.VarChar(400)
+  status      CatalogueStatus    @default(DRAFT)
+  /// Sample data to be replaced with real plans and prices before anything is sold.
+  placeholder Boolean            @default(false)
+  position    Int                @default(0)
+  createdAt   DateTime           @default(now())
+  updatedAt   DateTime           @updatedAt
+  versions    CatalogueVersion[]
+  prices      CataloguePrice[]
+  subscribed  SubscriptionItem[]
+
+  @@index([kind, status, position])
+}
+
+/// What an item includes. Drafts are edited; a published version is frozen (database trigger), so
+/// what was sold can always be read back. Contents: { moduleKeys, featureKeys, limits }.
+model CatalogueVersion {
+  id            String                 @id @default(uuid()) @db.Uuid
+  itemId        String                 @db.Uuid
+  version       Int
+  status        CatalogueVersionStatus @default(DRAFT)
+  contents      Json                   @default("{}")
+  publishedAt   DateTime?
+  publishedById String?                @db.Uuid
+  createdAt     DateTime               @default(now())
+  updatedAt     DateTime               @updatedAt
+  item          CatalogueItem          @relation(fields: [itemId], references: [id], onDelete: Restrict)
+  subscribed    SubscriptionItem[]
+
+  @@unique([itemId, version])
+}
+
+/// A price for an item. Never edited: a new price with a later start ends the current one.
+model CataloguePrice {
+  id              String        @id @default(uuid()) @db.Uuid
+  itemId          String        @db.Uuid
+  currency        String        @default("INR") @db.Char(3)
+  interval        PriceInterval
+  amountPaise     Int
+  /// Whether amountPaise already includes GST.
+  taxInclusive    Boolean       @default(false)
+  effectiveFrom   DateTime
+  /// Null: until replaced.
+  effectiveTo     DateTime?
+  createdByUserId String?       @db.Uuid
+  createdAt       DateTime      @default(now())
+  item            CatalogueItem @relation(fields: [itemId], references: [id], onDelete: Restrict)
+
+  @@index([itemId, interval, effectiveFrom])
+}
+
+/// A discount or coupon. Redemptions are counted once subscriptions exist.
+model CatalogueDiscount {
+  id             String          @id @default(uuid()) @db.Uuid
+  /// What a customer types, e.g. "LAUNCH20". Stored upper-case.
+  code           String          @unique @db.VarChar(40)
+  name           String          @db.VarChar(80)
+  kind           DiscountKind
+  /// PERCENT: basis points (2000 = 20%). FIXED: paise.
+  value          Int
+  /// Item codes it applies to; empty: every item.
+  appliesTo      String[]
+  validFrom      DateTime
+  validTo        DateTime?
+  maxRedemptions Int?
+  status         CatalogueStatus @default(DRAFT)
+  placeholder    Boolean         @default(false)
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+}
+
+// ---------- Subscriptions (Sprint 5) ----------
+
+enum SubscriptionStatus {
+  TRIALING
+  ACTIVE
+  PAST_DUE
+  CANCELLED
+  EXPIRED
+}
+
+/// How a subscription came about. MANUAL and online payment arrive with payments (5d, Sprint 6).
+enum SubscriptionSource {
+  TRIAL
+  COMPLIMENTARY
+  MANUAL
+  /// Paid online (Cashfree), activated only from a confirmed payment.
+  ONLINE
+}
+
+/// An organisation's subscription to a catalogue plan (and add-ons). At most one is live (trial,
+/// active or past due) per organisation. Status changes follow a fixed set of transitions, checked
+/// by the database too, and each is logged in SubscriptionChange.
+model Subscription {
+  id                 String               @id @default(uuid()) @db.Uuid
+  organisationId     String               @db.Uuid
+  status             SubscriptionStatus
+  source             SubscriptionSource
+  /// Billing interval for paid subscriptions; null for trials and complimentary ones.
+  interval           PriceInterval?
+  currentPeriodStart DateTime
+  /// Null: no end (complimentary until cancelled).
+  currentPeriodEnd   DateTime?
+  trialEndsAt        DateTime?
+  cancelAtPeriodEnd  Boolean              @default(false)
+  endedAt            DateTime?
+  createdByUserId    String?              @db.Uuid
+  createdAt          DateTime             @default(now())
+  updatedAt          DateTime             @updatedAt
+  organisation       Organisation         @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  items              SubscriptionItem[]
+  changes            SubscriptionChange[]
+  paymentOrders      PaymentOrder[]
+
+  @@index([organisationId, status])
+}
+
+/// One thing subscribed to: the plan, or an add-on, module or bundle. Pins the catalogue version
+/// (frozen) and copies the price it was sold at, so later catalogue changes never alter it.
+model SubscriptionItem {
+  id              String           @id @default(uuid()) @db.Uuid
+  subscriptionId  String           @db.Uuid
+  organisationId  String           @db.Uuid
+  itemId          String           @db.Uuid
+  versionId       String           @db.Uuid
+  kind            CatalogueKind
+  /// Copies of the item's code and name when it was added.
+  code            String           @db.VarChar(40)
+  name            String           @db.VarChar(80)
+  quantity        Int              @default(1)
+  /// The catalogue price it was sold at (null: complimentary or trial).
+  priceId         String?          @db.Uuid
+  unitAmountPaise Int              @default(0)
+  taxInclusive    Boolean          @default(false)
+  addedAt         DateTime         @default(now())
+  removedAt       DateTime?
+  subscription    Subscription     @relation(fields: [subscriptionId], references: [id], onDelete: Restrict)
+  item            CatalogueItem    @relation(fields: [itemId], references: [id], onDelete: Restrict)
+  version         CatalogueVersion @relation(fields: [versionId], references: [id], onDelete: Restrict)
+
+  @@index([subscriptionId])
+  @@index([organisationId])
+}
+
+/// What happened to a subscription, who did it and why. Append-only.
+model SubscriptionChange {
+  id             String              @id @default(uuid()) @db.Uuid
+  subscriptionId String              @db.Uuid
+  organisationId String              @db.Uuid
+  action         String              @db.VarChar(40)
+  fromStatus     SubscriptionStatus?
+  toStatus       SubscriptionStatus?
+  reason         String              @db.VarChar(500)
+  /// The admin, or null for the system (e.g. a trial running out).
+  actorUserId    String?             @db.Uuid
+  metadata       Json                @default("{}")
+  createdAt      DateTime            @default(now())
+  subscription   Subscription        @relation(fields: [subscriptionId], references: [id], onDelete: Restrict)
+
+  @@index([subscriptionId, createdAt])
+  @@index([organisationId, createdAt])
+}
+
+// ---------- Payments (Sprint 5e) ----------
+
+enum PaymentOrderPurpose {
+  /// Starts a paid subscription (from none, a trial or one that ended).
+  NEW
+  /// Pays the next period of the paid subscription (its items may change from that period).
+  RENEWAL
+  /// An upgrade during the period: the difference for the time left.
+  CHANGE
+}
+
+/// How a payment arrived: Cashfree checkout, or recorded by a Zyva admin (bank transfer, cheque).
+enum PaymentMethod {
+  CASHFREE
+  MANUAL
+}
+
+enum PaymentOrderStatus {
+  /// Created with Cashfree; not paid (a failed attempt keeps it open).
+  CREATED
+  FAILED
+  PAID
+  EXPIRED
+  CANCELLED
+}
+
+enum PaymentMode {
+  TEST
+  LIVE
+}
+
+/// One Cashfree order. The amount and what it buys are fixed when it is created (from the
+/// catalogue, worked out on the server) and never change; only its status moves, and a paid order
+/// is applied to a subscription once, in the transaction that records the payment.
+model PaymentOrder {
+  id                 String              @id @default(uuid()) @db.Uuid
+  organisationId     String              @db.Uuid
+  /// Our order_id at Cashfree.
+  orderId            String              @unique @db.VarChar(45)
+  purpose            PaymentOrderPurpose
+  status             PaymentOrderStatus  @default(CREATED)
+  method             PaymentMethod       @default(CASHFREE)
+  /// Cashfree's test or live mode (Cashfree payments only).
+  mode               PaymentMode?
+  interval           PriceInterval
+  /// What is bought, copied from the catalogue: [{ itemId, versionId, kind, code, name, quantity,
+  /// priceId, unitAmountPaise, taxInclusive, netPaise, gstPaise, totalPaise }].
+  lines              Json
+  netPaise           Int
+  gstPaise           Int
+  totalPaise         Int
+  gstRateBasisPoints Int
+  currency           String              @default("INR") @db.VarChar(3)
+  /// For RENEWAL and CHANGE: the subscription paid for. For NEW: the one created when it is applied.
+  subscriptionId     String?             @db.Uuid
+  /// The phone number Cashfree asked for (needed by its checkout). Cashfree payments only.
+  customerPhone      String?             @db.VarChar(16)
+  /// Manual payments: the bank or cheque reference the admin recorded.
+  reference          String?             @db.VarChar(100)
+  /// CHANGE: what the charge was worked out from (items before, period, share of it left).
+  basis              Json?
+  /// RENEWAL with different items: when they replace the current ones (the start of the new
+  /// period), and when that was done.
+  switchAt           DateTime?
+  switchedAt         DateTime?
+  cfOrderId          String?             @db.VarChar(64)
+  paymentSessionId   String?             @db.VarChar(400)
+  cfPaymentId        String?             @db.VarChar(64)
+  paidAt             DateTime?
+  appliedAt          DateTime?
+  /// Set when a paid order could not be applied automatically; an admin must look at it.
+  problem            String?             @db.VarChar(500)
+  createdByUserId    String?             @db.Uuid
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
+  organisation       Organisation        @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  subscription       Subscription?       @relation(fields: [subscriptionId], references: [id], onDelete: Restrict)
+  invoice            Invoice?
+  refunds            Refund[]
+
+  @@index([organisationId, createdAt])
+  @@index([status, createdAt])
+}
+
+/// A Cashfree webhook as received (signature checked), kept as evidence and to ignore repeats.
+/// Only the fields needed are kept, not the customer's details. Append-only.
+model PaymentEvent {
+  id          String   @id @default(uuid()) @db.Uuid
+  provider    String   @db.VarChar(20)
+  /// Cashfree's idempotency key header, or a digest of the body.
+  eventKey    String   @db.VarChar(128)
+  type        String   @db.VarChar(60)
+  orderId     String?  @db.VarChar(45)
+  cfPaymentId String?  @db.VarChar(64)
+  paymentStatus String? @db.VarChar(30)
+  /// What was done: applied, failed_recorded, ignored_unknown_order, mismatch, ...
+  outcome     String   @db.VarChar(60)
+  receivedAt  DateTime @default(now())
+
+  @@unique([provider, eventKey])
+  @@index([orderId])
+}
+
+/// An organisation's details for its GST invoices (optional). With a GSTIN it is a business (B2B)
+/// invoice; the state is the place of supply, which decides CGST + SGST or IGST.
+model BillingProfile {
+  organisationId  String       @id @db.Uuid
+  legalName       String       @db.VarChar(200)
+  /// 15 characters; its first two digits are the state code.
+  gstin           String?      @db.VarChar(15)
+  addressLine1    String       @db.VarChar(200)
+  addressLine2    String?      @db.VarChar(200)
+  city            String       @db.VarChar(100)
+  /// GST state code, two digits ("29" Karnataka, "27" Maharashtra …).
+  stateCode       String       @db.VarChar(2)
+  postalCode      String       @db.VarChar(6)
+  updatedByUserId String?      @db.Uuid
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+  organisation    Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+}
+
+enum InvoiceTaxSplit {
+  /// Seller and place of supply in the same state.
+  CGST_SGST
+  /// Different states.
+  IGST
+}
+
+/// A GST tax invoice for one payment, issued in the payment's transaction. Seller and buyer are
+/// copied in as they were, so the invoice never changes afterwards. Append-only.
+model Invoice {
+  id                 String          @id @default(uuid()) @db.Uuid
+  organisationId     String          @db.Uuid
+  paymentOrderId     String          @unique @db.Uuid
+  /// e.g. ZC/26-27/00001 (at most 16 characters, unique).
+  number             String          @unique @db.VarChar(16)
+  /// Indian financial year, April to March: "2026-27".
+  financialYear      String          @db.VarChar(7)
+  sequence           Int
+  issuedAt           DateTime        @default(now())
+  seller             Json
+  buyer              Json
+  placeOfSupply      String          @db.VarChar(2)
+  taxSplit           InvoiceTaxSplit
+  /// [{ description, sac, quantity, taxablePaise }]
+  lines              Json
+  taxablePaise       Int
+  cgstPaise          Int
+  sgstPaise          Int
+  igstPaise          Int
+  totalPaise         Int
+  gstRateBasisPoints Int
+  currency           String          @default("INR") @db.VarChar(3)
+  organisation       Organisation    @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  paymentOrder       PaymentOrder    @relation(fields: [paymentOrderId], references: [id], onDelete: Restrict)
+  creditNotes        CreditNote[]
+
+  @@unique([financialYear, sequence])
+  @@index([organisationId, issuedAt])
+}
+
+/// The last invoice number used in each financial year, and the prefix of that year's series.
+/// Taken with a row lock in the payment's transaction, so numbers have no gaps. Platform only.
+model InvoiceSequence {
+  financialYear String   @id @db.VarChar(7)
+  prefix        String   @db.VarChar(4)
+  lastNumber    Int      @default(0)
+  updatedAt     DateTime @updatedAt
+}
+
+
+
+enum RefundStatus {
+  /// Sent to Cashfree, money not returned yet.
+  PENDING
+  /// Money returned (Cashfree confirmed it, or the admin recorded it as paid back).
+  SUCCEEDED
+  /// Cashfree cancelled or rejected it; nothing was returned.
+  FAILED
+}
+
+/// Money returned against a payment, started by a platform admin (payments.refund). The refunds of
+/// one payment never add up to more than it (checked in the database). Amounts never change.
+model Refund {
+  id                 String        @id @default(uuid()) @db.Uuid
+  organisationId     String        @db.Uuid
+  paymentOrderId     String        @db.Uuid
+  /// Our refund_id at Cashfree (3 to 40 characters), also used for recorded refunds.
+  refundId           String        @unique @db.VarChar(40)
+  method             PaymentMethod
+  mode               PaymentMode?
+  /// With GST; split into net and GST in the payment's proportion.
+  amountPaise        Int
+  netPaise           Int
+  gstPaise           Int
+  reason             String        @db.VarChar(500)
+  /// Recorded refunds: the bank reference of the money paid back.
+  reference          String?       @db.VarChar(100)
+  /// The admin's choice: end the subscription paid for when the money is returned.
+  endSubscription    Boolean
+  status             RefundStatus  @default(PENDING)
+  cfRefundId         String?       @db.VarChar(64)
+  /// Cashfree's last refund_status and its description, as read from its API.
+  providerStatus     String?       @db.VarChar(30)
+  statusDescription  String?       @db.VarChar(300)
+  requestedByUserId  String        @db.Uuid
+  createdAt          DateTime      @default(now())
+  completedAt        DateTime?
+  updatedAt          DateTime      @updatedAt
+  organisation       Organisation  @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  paymentOrder       PaymentOrder  @relation(fields: [paymentOrderId], references: [id], onDelete: Restrict)
+  creditNote         CreditNote?
+
+  @@index([paymentOrderId])
+  @@index([organisationId, createdAt])
+}
+
+/// A GST credit note for a completed refund, against the payment's invoice. Append-only, numbered in
+/// its own series per financial year.
+model CreditNote {
+  id                 String          @id @default(uuid()) @db.Uuid
+  organisationId     String          @db.Uuid
+  refundId           String          @unique @db.Uuid
+  invoiceId          String          @db.Uuid
+  /// e.g. ZCCN/26-27/00001 (at most 16 characters, unique).
+  number             String          @unique @db.VarChar(16)
+  financialYear      String          @db.VarChar(7)
+  sequence           Int
+  issuedAt           DateTime        @default(now())
+  reason             String          @db.VarChar(500)
+  seller             Json
+  buyer              Json
+  placeOfSupply      String          @db.VarChar(2)
+  taxSplit           InvoiceTaxSplit
+  /// [{ description, sac, quantity, taxablePaise }]
+  lines              Json
+  taxablePaise       Int
+  cgstPaise          Int
+  sgstPaise          Int
+  igstPaise          Int
+  totalPaise         Int
+  gstRateBasisPoints Int
+  currency           String          @default("INR") @db.VarChar(3)
+  organisation       Organisation    @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  refund             Refund          @relation(fields: [refundId], references: [id], onDelete: Restrict)
+  invoice            Invoice         @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+
+  @@unique([financialYear, sequence])
+  @@index([organisationId, issuedAt])
+}
+
+/// The last credit note number used in each financial year. Platform only.
+model CreditNoteSequence {
+  financialYear String   @id @db.VarChar(7)
+  prefix        String   @db.VarChar(4)
+  lastNumber    Int      @default(0)
+  updatedAt     DateTime @updatedAt
+}
+
+/// What a business tells ZyvaConnect about itself: used in message templates ({{booking_link}} …)
+/// and as the only source of facts when AI drafts a message. One per organisation.
+/// The draft that people edit (Settings -> Company knowledge). Templates and AI use only what was
+/// last published (KnowledgePublication), never this draft directly.
+model CompanyKnowledge {
+  organisationId    String       @id @db.Uuid
+  /// The name customers know the business by (defaults to the organisation's name).
+  displayName       String?      @db.VarChar(120)
+  /// How the business describes its industry, in its own words (not the onboarding catalogue key).
+  industry          String       @default("") @db.VarChar(120)
+  /// Head-count band: 1-10, 11-50, 51-200, 201-500, 501-1000, 1000+.
+  companySize       String?      @db.VarChar(20)
+  linkedin          String?      @db.VarChar(300)
+  /// What the business does, in its own words.
+  about             String       @default("") @db.VarChar(2000)
+  /// Anything else worth knowing: history, locations, hours, policies.
+  details           String       @default("") @db.VarChar(4000)
+  /// Who its customers are.
+  customers         String       @default("") @db.VarChar(1500)
+  /// [{ question, answer }]
+  faqs              Json         @default("[]")
+  /// How messages should sound.
+  tone              String       @default("") @db.VarChar(300)
+  /// Words, claims or topics messages must never use.
+  avoid             String       @default("") @db.VarChar(1000)
+  website           String?      @db.VarChar(300)
+  bookingLink       String?      @db.VarChar(300)
+  phone             String?      @db.VarChar(20)
+  /// Increases with every save of these fields, so two people cannot overwrite each other. 0 when
+  /// they were never saved (the row was made by adding a product or story).
+  version           Int          @default(1)
+  /// Increases with every change to the draft, products and stories included.
+  revision          Int          @default(1)
+  /// The draft revision that was last published (0: never published).
+  publishedRevision Int          @default(0)
+  updatedByUserId   String?      @db.Uuid
+  createdAt         DateTime     @default(now())
+  updatedAt         DateTime     @updatedAt
+  organisation      Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+}
+
+/// A product, service or package the business offers (Company knowledge -> Products).
+model KnowledgeProduct {
+  id               String       @id @default(uuid()) @db.Uuid
+  organisationId   String       @db.Uuid
+  name             String       @db.VarChar(120)
+  description      String       @default("") @db.VarChar(1000)
+  /// As the business writes it ("From 2,000"); AI quotes it only as written.
+  price            String       @default("") @db.VarChar(60)
+  valueProposition String       @default("") @db.VarChar(500)
+  /// Customer problems it solves (at most 10).
+  painPoints       String[]     @default([])
+  /// Key features (at most 15).
+  features         String[]     @default([])
+  position         Int
+  /// Increases with every save, so two people cannot overwrite each other.
+  version          Int          @default(1)
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+  organisation     Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  leads            Lead[]
+
+  @@unique([organisationId, id])
+  @@index([organisationId, position])
+}
+
+enum KnowledgeStoryKind {
+  CASE_STUDY
+  TESTIMONIAL
+  RESULT
+}
+
+/// A customer story, testimonial or result the business may quote (Company knowledge -> Customers & results).
+model KnowledgeStory {
+  id             String             @id @default(uuid()) @db.Uuid
+  organisationId String             @db.Uuid
+  kind           KnowledgeStoryKind
+  title          String             @default("") @db.VarChar(120)
+  /// Who it is about or from, as the business may name them ("A Pune design studio").
+  customer       String             @default("") @db.VarChar(120)
+  story          String             @db.VarChar(2000)
+  /// Measurable outcomes ("No-shows down 30% in 3 months"), at most 10.
+  outcomes       String[]           @default([])
+  position       Int
+  version        Int                @default(1)
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+  organisation   Organisation       @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+
+  @@unique([organisationId, id])
+  @@index([organisationId, position])
+}
+
+/// A published copy of Company knowledge: what templates and AI use. Never changed once written.
+model KnowledgePublication {
+  id                String       @id @default(uuid()) @db.Uuid
+  organisationId    String       @db.Uuid
+  /// 1, 2, 3 ... per organisation.
+  version           Int
+  /// The draft revision it was published from.
+  revision          Int
+  /// The knowledge as published (PublishedKnowledge in apps/api knowledge.ts).
+  content           Json
+  publishedByUserId String?      @db.Uuid
+  createdAt         DateTime     @default(now())
+  organisation      Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+
+  @@unique([organisationId, version])
+}
+
+
+/// The organisation's own logo, shown in its workspace and on its public enquiry form. Stored in the
+/// database (at most 512 KB, PNG, JPEG or WebP with metadata removed) until file storage exists.
+model OrganisationLogo {
+  organisationId  String       @id @db.Uuid
+  contentType     String       @db.VarChar(20)
+  data            Bytes
+  byteSize        Int
+  sha256          String       @db.Char(64)
+  /// Goes up on every upload, so image URLs can be cached for good.
+  version         Int          @default(1)
+  updatedByUserId String?      @db.Uuid
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+  organisation    Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+}
+
+enum AdPlatform {
+  GOOGLE_ADS
+}
+
+/// An ad platform that sends leads straight in (Google Ads lead-form webhook). The key is what the
+/// platform sends with every lead; only its hash is kept, so it is shown once, when made.
+model AdLeadConnection {
+  id             String       @id @default(uuid()) @db.Uuid
+  organisationId String       @db.Uuid
+  platform       AdPlatform
+  keyHash        String       @db.Char(64)
+  /// Last 4 characters, to tell keys apart.
+  keyHint        String       @db.VarChar(8)
+  /// Lead source recorded on its leads.
+  sourceName     String       @db.VarChar(80)
+  active         Boolean      @default(true)
+  leadCount      Int          @default(0)
+  lastLeadAt     DateTime?
+  lastTestAt     DateTime?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  receipts       AdLeadReceipt[]
+
+  @@unique([organisationId, id])
+  @@unique([organisationId, platform])
+}
+
+/// One row per lead an ad platform delivered, so a retried delivery never creates a second lead.
+model AdLeadReceipt {
+  id             String           @id @default(uuid()) @db.Uuid
+  organisationId String           @db.Uuid
+  connectionId   String           @db.Uuid
+  externalId     String           @db.VarChar(200)
+  leadId         String?          @db.Uuid
+  createdAt      DateTime         @default(now())
+  /// Includes the organisation, so a receipt can only point at its own organisation's connection.
+  connection     AdLeadConnection @relation(fields: [organisationId, connectionId], references: [organisationId, id], onDelete: Cascade)
+
+  @@unique([connectionId, externalId])
+  @@index([organisationId])
+}
+
+/// A business's own Google Maps Platform key, for prospecting (Places API). Sealed with encryptSecret("maps-api-key").
+model PlacesConnection {
+  id             String       @id @default(uuid()) @db.Uuid
+  organisationId String       @unique @db.Uuid
+  keyEnc         String       @db.Text
+  /// Last 4 characters, to tell keys apart.
+  keyHint        String       @db.VarChar(8)
+  /// Requests made to Google with this key (searches and detail look-ups), for the business to compare with its Google bill.
+  requestCount   Int          @default(0)
+  lastUsedAt     DateTime?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+}
+
+/// A named list of businesses found on Google Maps, to work through.
+model ProspectList {
+  id             String       @id @default(uuid()) @db.Uuid
+  organisationId String       @db.Uuid
+  name           String       @db.VarChar(120)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  prospects      Prospect[]
+
+  @@unique([organisationId, id])
+  @@unique([organisationId, name])
+}
+
+enum ProspectStatus {
+  NEW
+  CONTACTED
+  NOT_INTERESTED
+  CONVERTED
+}
+
+/// A business saved from Google Maps. Google's terms allow only the place ID to be stored: its name, phone
+/// and the rest are fetched live. Details become ours only when a team member confirms them on conversion.
+model Prospect {
+  id             String         @id @default(uuid()) @db.Uuid
+  organisationId String         @db.Uuid
+  listId         String         @db.Uuid
+  placeId        String         @db.VarChar(300)
+  status         ProspectStatus @default(NEW)
+  /// The team's own notes.
+  notes          String?        @db.VarChar(2000)
+  ownerUserId    String?        @db.Uuid
+  contactedAt    DateTime?
+  /// The lead it became (no foreign key: leads are soft-deleted and purged with the organisation).
+  leadId         String?        @db.Uuid
+  convertedAt    DateTime?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+  organisation   Organisation   @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  list           ProspectList   @relation(fields: [organisationId, listId], references: [organisationId, id], onDelete: Cascade)
+  owner          User?          @relation("ProspectOwner", fields: [ownerUserId], references: [id], onDelete: SetNull)
+
+  @@unique([organisationId, id])
+  @@unique([listId, placeId])
+  @@index([organisationId, placeId])
+  @@index([organisationId, listId, status])
+}
+
+enum FeedbackTrigger {
+  LEAD_WON
+  LEAD_LOST
+  APPOINTMENT_COMPLETED
+  FOLLOW_UP_DONE
+}
+
+enum FeedbackStatus {
+  /// Waiting for its send time.
+  SCHEDULED
+  /// The email was queued; waiting for the customer.
+  SENT
+  /// Not sent: no email, opted out, asked recently, or the close was undone. See skipReason.
+  SKIPPED
+  ANSWERED
+}
+
+/// How a business asks customers for feedback after something closes. Off until turned on.
+model FeedbackSettings {
+  organisationId          String       @id @db.Uuid
+  enabled                 Boolean      @default(false)
+  /// The SERVICE email template sent; it must contain {{feedback_link}}.
+  templateId              String?      @db.Uuid
+  leadWon                 Boolean      @default(true)
+  leadWonDelayHours       Int          @default(24)
+  appointmentCompleted    Boolean      @default(true)
+  appointmentDelayHours   Int          @default(2)
+  leadLost                Boolean      @default(false)
+  leadLostDelayHours      Int          @default(24)
+  followUpDone            Boolean      @default(false)
+  followUpDelayHours      Int          @default(24)
+  /// A customer is asked at most once in this many days.
+  cooldownDays            Int          @default(30)
+  /// Ratings at or below this create a follow-up to call the customer.
+  lowRatingMax            Int          @default(3)
+  /// Shown to customers who rate 4 or 5 (e.g. the Google review link).
+  reviewUrl               String?      @db.VarChar(500)
+  updatedAt               DateTime     @updatedAt
+  organisation            Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+}
+
+/// One request for feedback, from the close that caused it to the customer's answer.
+model FeedbackRequest {
+  id             String          @id @default(uuid()) @db.Uuid
+  organisationId String          @db.Uuid
+  customerId     String          @db.Uuid
+  trigger        FeedbackTrigger
+  leadId         String?         @db.Uuid
+  appointmentId  String?         @db.Uuid
+  taskId         String?         @db.Uuid
+  status         FeedbackStatus  @default(SCHEDULED)
+  sendAt         DateTime
+  sentAt         DateTime?
+  skipReason     String?         @db.VarChar(200)
+  messageId      String?         @db.Uuid
+  /// SHA-256 of the link token. The token itself is sealed in tokenEnc only until the email is sent.
+  tokenHash      String?         @unique @db.Char(64)
+  tokenEnc       String?         @db.Text
+  expiresAt      DateTime?
+  rating         Int?
+  comment        String?         @db.VarChar(2000)
+  answeredAt     DateTime?
+  /// The follow-up created for a low rating.
+  followUpTaskId String?         @db.Uuid
+  createdAt      DateTime        @default(now())
+  organisation   Organisation    @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+
+  @@unique([organisationId, id])
+  @@unique([trigger, leadId])
+  @@unique([appointmentId])
+  @@unique([taskId])
+  @@index([status, sendAt])
+  @@index([organisationId, customerId, createdAt])
+  @@index([organisationId, answeredAt])
 }

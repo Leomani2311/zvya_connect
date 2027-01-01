@@ -17,6 +17,7 @@ const HEADER_ALIASES: Record<string, string[]> = {
   phone: ["phone", "mobile", "phonenumber", "mobilenumber", "contactnumber", "whatsapp"],
   email: ["email", "emailaddress", "mail"],
   city: ["city", "location", "town"],
+  companyName: ["company", "companyname", "organisation", "organization", "business", "businessname"],
   source: ["source", "leadsource", "channel"],
   status: ["status"],
 };
@@ -26,6 +27,7 @@ const ImportRow = z.object({
   phone: z.string().trim().max(32).optional(),
   email: z.email("Invalid email").trim().max(320).optional(),
   city: z.string().trim().max(100).optional(),
+  companyName: z.string().trim().max(200).optional(),
   source: z.string().trim().max(80).optional(),
   status: z.enum(["PROSPECT", "ACTIVE", "INACTIVE"]).optional(),
 }).refine((row) => Boolean(row.phone || row.email), { message: "Phone or email is required" });
@@ -119,7 +121,7 @@ export class DataService {
       if (earlier !== undefined) { rows.push({ row, status: "duplicate_in_file", fullName, messages: [`Same phone or email as row ${earlier}`], matchesRow: earlier }); continue; }
       for (const key of keys) firstRowByKey.set(key, row);
       rows.push({ row, status: "ready", fullName, messages: [] });
-      ready.push({ organisationId, fullName: data.fullName, phone: data.phone ?? null, phoneNormalized, email, emailNormalized: email, city: data.city ?? null, source: data.source ?? "CSV import", status: data.status ?? "PROSPECT" });
+      ready.push({ organisationId, fullName: data.fullName, phone: data.phone ?? null, phoneNormalized, email, emailNormalized: email, city: data.city ?? null, companyName: data.companyName || null, source: data.source ?? "CSV import", status: data.status ?? "PROSPECT" });
     }
     const summary = { total: rows.length, ready: ready.length, invalid: 0, duplicate_in_file: 0, existing_customer: 0 };
     for (const r of rows) if (r.status !== "ready") summary[r.status]++;
@@ -153,14 +155,15 @@ export class DataService {
   private async *exportCustomers(ctx: Ctx): AsyncGenerator<string> {
     let cursor: string | undefined, count = 0, finished = false;
     try {
-    yield csvRow(["Name", "Phone", "Email", "City", "Source", "Status", "Preferred channel", "Created"]);
+    // Company is last, so tools that read the earlier columns by position keep working.
+    yield csvRow(["Name", "Phone", "Email", "City", "Source", "Status", "Preferred channel", "Created", "Company"]);
     for (;;) {
       const page = await this.db.client.customer.findMany({
         where: { organisationId: ctx.organisationId, deletedAt: null }, orderBy: { id: "asc" }, take: 1000,
         ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
-        select: { id: true, fullName: true, phone: true, email: true, city: true, source: true, status: true, preferredChannel: true, createdAt: true },
+        select: { id: true, fullName: true, phone: true, email: true, city: true, source: true, status: true, preferredChannel: true, createdAt: true, companyName: true },
       });
-      for (const c of page) yield csvRow([c.fullName, c.phone, c.email, c.city, c.source, c.status, c.preferredChannel, c.createdAt]);
+      for (const c of page) yield csvRow([c.fullName, c.phone, c.email, c.city, c.source, c.status, c.preferredChannel, c.createdAt, c.companyName]);
       count += page.length;
       if (page.length < 1000) break;
       cursor = page.at(-1)!.id;
@@ -246,12 +249,14 @@ export class DataService {
 
   async listAuditLogs(organisationId: string, query: Record<string, string | undefined>) {
     const filters = parse(z.object({
-      action: z.string().max(100).optional(), objectType: z.string().max(80).optional(), actorUserId: z.uuid().optional(),
+      action: z.string().max(100).optional(), exclude: z.string().min(1).max(100).optional(), objectType: z.string().max(80).optional(), actorUserId: z.uuid().optional(),
       cursor: z.uuid().optional(), limit: z.coerce.number().int().min(1).max(100).default(50),
     }), query);
     const rows = await this.db.client.auditLog.findMany({
       where: { organisationId,
         ...(filters.action ? { action: { startsWith: filters.action } } : {}),
+        // Leaves out one action prefix, such as "auth." to hide sign-ins and other security events.
+        ...(filters.exclude ? { NOT: { action: { startsWith: filters.exclude } } } : {}),
         ...(filters.objectType ? { objectType: filters.objectType } : {}),
         ...(filters.actorUserId ? { actorUserId: filters.actorUserId } : {}),
       },
