@@ -13,6 +13,7 @@ import { assertAdminNetwork, PlatformGuard, type PlatformRequest } from "./platf
 import { PlatformService, type Admin } from "./platform.service.js";
 import { PlatformTemplatesService } from "./platform-templates.service.js";
 import { PlatformOrganisationsService } from "./platform-organisations.service.js";
+import { PlatformCatalogueService } from "./platform-catalogue.service.js";
 
 const secure = () => process.env.NODE_ENV === "production";
 /** Browser-session cookie (no maxAge): closing the browser ends it; the server also expires it. */
@@ -103,7 +104,7 @@ export class PlatformAuthController {
 @UseGuards(PlatformGuard)
 @Throttle({ default: { limit: 120, ttl: 60_000 } })
 export class PlatformController {
-  constructor(private readonly platform: PlatformService, private readonly admins: PlatformAdminsService, private readonly templates: PlatformTemplatesService, private readonly organisations: PlatformOrganisationsService) {}
+  constructor(private readonly platform: PlatformService, private readonly admins: PlatformAdminsService, private readonly templates: PlatformTemplatesService, private readonly organisations: PlatformOrganisationsService, private readonly catalogue: PlatformCatalogueService) {}
 
   @Get("dashboard") dashboard(@Req() r: PlatformRequest) { return this.platform.dashboard(admin(r)); }
   @Get("health") @RequirePlatform("system.view") health() { return this.platform.health(); }
@@ -162,6 +163,19 @@ export class PlatformController {
   // Plans and platform settings
   @Get("settings") @RequirePlatform("tenants.view") settings() { return this.platform.settings(); }
   @Patch("settings") @RequirePlatform("settings.manage") updateSettings(@Req() r: PlatformRequest, @Body() body: unknown) { return this.platform.updateSettings(admin(r), body); }
+  // Commercial catalogue (nothing is sold from it before subscriptions)
+  @Get("catalogue/items") @RequirePlatform("plans.manage") catalogueItems(@Query() query: Record<string, string>) { return this.catalogue.list(query); }
+  @Get("catalogue/items/:id") @RequirePlatform("plans.manage") catalogueItem(@Param("id") id: string) { return this.catalogue.item(id); }
+  @Post("catalogue/items") @RequirePlatform("plans.manage") createCatalogueItem(@Req() r: PlatformRequest, @Body() body: unknown) { return this.catalogue.create(admin(r), body); }
+  @Patch("catalogue/items/:id") @RequirePlatform("plans.manage") updateCatalogueItem(@Req() r: PlatformRequest, @Param("id") id: string, @Body() body: unknown) { return this.catalogue.update(admin(r), id, body); }
+  @Post("catalogue/items/:id/versions") @RequirePlatform("plans.manage") newCatalogueVersion(@Req() r: PlatformRequest, @Param("id") id: string) { return this.catalogue.newVersion(admin(r), id); }
+  @Put("catalogue/items/:id/versions/:versionId") @RequirePlatform("plans.manage") saveCatalogueDraft(@Req() r: PlatformRequest, @Param("id") id: string, @Param("versionId") versionId: string, @Body() body: unknown) { return this.catalogue.saveDraft(admin(r), id, versionId, body); }
+  @Post("catalogue/items/:id/versions/:versionId/publish") @HttpCode(HttpStatus.OK) @RequirePlatform("plans.manage") publishCatalogueVersion(@Req() r: PlatformRequest, @Param("id") id: string, @Param("versionId") versionId: string) { return this.catalogue.publish(admin(r), id, versionId); }
+  @Post("catalogue/items/:id/prices") @RequirePlatform("plans.manage") addCataloguePrice(@Req() r: PlatformRequest, @Param("id") id: string, @Body() body: unknown) { return this.catalogue.addPrice(admin(r), id, body); }
+  @Delete("catalogue/items/:id/prices/:priceId") @RequirePlatform("plans.manage") removeCataloguePrice(@Req() r: PlatformRequest, @Param("id") id: string, @Param("priceId") priceId: string) { return this.catalogue.removePrice(admin(r), id, priceId); }
+  @Get("catalogue/discounts") @RequirePlatform("plans.manage") discounts() { return this.catalogue.discounts(); }
+  @Post("catalogue/discounts") @RequirePlatform("plans.manage") createDiscount(@Req() r: PlatformRequest, @Body() body: unknown) { return this.catalogue.createDiscount(admin(r), body); }
+  @Patch("catalogue/discounts/:id") @RequirePlatform("plans.manage") updateDiscount(@Req() r: PlatformRequest, @Param("id") id: string, @Body() body: unknown) { return this.catalogue.updateDiscount(admin(r), id, body); }
   @Post("plans") @RequirePlatform("plans.manage") createPlan(@Req() r: PlatformRequest, @Body() body: unknown) { return this.platform.createPlan(admin(r), body); }
   @Patch("plans/:id") @RequirePlatform("plans.manage") updatePlan(@Req() r: PlatformRequest, @Param("id") id: string, @Body() body: unknown) { return this.platform.updatePlan(admin(r), id, body); }
 
@@ -188,6 +202,6 @@ export class PlatformController {
 @Module({
   imports: [AuthModule],
   controllers: [PlatformAuthController, PlatformController],
-  providers: [PlatformService, PlatformAdminsService, PlatformTemplatesService, PlatformOrganisationsService, PlatformGuard],
+  providers: [PlatformService, PlatformAdminsService, PlatformTemplatesService, PlatformOrganisationsService, PlatformCatalogueService, PlatformGuard],
 })
 export class PlatformModule {}

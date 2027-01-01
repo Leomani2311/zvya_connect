@@ -1408,3 +1408,112 @@ model OrganisationLimitOverride {
 
   @@index([organisationId, limitKey])
 }
+
+// ---------- Commercial catalogue (Sprint 4d) ----------
+// What Zyva sells, built from entitlement-registry keys and PlatformModule keys. Nothing here is
+// applied to an organisation until subscriptions exist (Sprint 5). Platform-only.
+
+enum CatalogueKind {
+  PLAN
+  MODULE
+  BUNDLE
+  ADDON
+}
+
+enum CatalogueStatus {
+  DRAFT
+  ACTIVE
+  ARCHIVED
+}
+
+enum CatalogueVersionStatus {
+  DRAFT
+  PUBLISHED
+  RETIRED
+}
+
+enum PriceInterval {
+  MONTHLY
+  ANNUAL
+}
+
+enum DiscountKind {
+  PERCENT
+  FIXED
+}
+
+/// A plan, purchasable module, bundle of modules, or add-on (extra capacity).
+model CatalogueItem {
+  id          String             @id @default(uuid()) @db.Uuid
+  kind        CatalogueKind
+  /// Stable machine code, e.g. "growth". Never renamed or reused.
+  code        String             @unique @db.VarChar(40)
+  name        String             @db.VarChar(80)
+  description String             @default("") @db.VarChar(400)
+  status      CatalogueStatus    @default(DRAFT)
+  /// Sample data to be replaced with real plans and prices before anything is sold.
+  placeholder Boolean            @default(false)
+  position    Int                @default(0)
+  createdAt   DateTime           @default(now())
+  updatedAt   DateTime           @updatedAt
+  versions    CatalogueVersion[]
+  prices      CataloguePrice[]
+
+  @@index([kind, status, position])
+}
+
+/// What an item includes. Drafts are edited; a published version is frozen (database trigger), so
+/// what was sold can always be read back. Contents: { moduleKeys, featureKeys, limits }.
+model CatalogueVersion {
+  id            String                 @id @default(uuid()) @db.Uuid
+  itemId        String                 @db.Uuid
+  version       Int
+  status        CatalogueVersionStatus @default(DRAFT)
+  contents      Json                   @default("{}")
+  publishedAt   DateTime?
+  publishedById String?                @db.Uuid
+  createdAt     DateTime               @default(now())
+  updatedAt     DateTime               @updatedAt
+  item          CatalogueItem          @relation(fields: [itemId], references: [id], onDelete: Restrict)
+
+  @@unique([itemId, version])
+}
+
+/// A price for an item. Never edited: a new price with a later start ends the current one.
+model CataloguePrice {
+  id              String        @id @default(uuid()) @db.Uuid
+  itemId          String        @db.Uuid
+  currency        String        @default("INR") @db.Char(3)
+  interval        PriceInterval
+  amountPaise     Int
+  /// Whether amountPaise already includes GST.
+  taxInclusive    Boolean       @default(false)
+  effectiveFrom   DateTime
+  /// Null: until replaced.
+  effectiveTo     DateTime?
+  createdByUserId String?       @db.Uuid
+  createdAt       DateTime      @default(now())
+  item            CatalogueItem @relation(fields: [itemId], references: [id], onDelete: Restrict)
+
+  @@index([itemId, interval, effectiveFrom])
+}
+
+/// A discount or coupon. Redemptions are counted once subscriptions exist.
+model CatalogueDiscount {
+  id             String          @id @default(uuid()) @db.Uuid
+  /// What a customer types, e.g. "LAUNCH20". Stored upper-case.
+  code           String          @unique @db.VarChar(40)
+  name           String          @db.VarChar(80)
+  kind           DiscountKind
+  /// PERCENT: basis points (2000 = 20%). FIXED: paise.
+  value          Int
+  /// Item codes it applies to; empty: every item.
+  appliesTo      String[]
+  validFrom      DateTime
+  validTo        DateTime?
+  maxRedemptions Int?
+  status         CatalogueStatus @default(DRAFT)
+  placeholder    Boolean         @default(false)
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+}

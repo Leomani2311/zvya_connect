@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { createContext, ReactNode, useContext, useEffect, useState } from "react";
-import { Activity, Building2, ChartNoAxesCombined, LayoutTemplate, ListChecks, LogOut, Menu, ScrollText, Settings2, ShieldCheck, UsersRound, X } from "lucide-react";
+import { Activity, Building2, ChartNoAxesCombined, LayoutTemplate, ListChecks, LogOut, Menu, ScrollText, Settings2, ShieldCheck, Tags, UsersRound, X } from "lucide-react";
 import { api } from "@/lib/api";
 
 export type PlatformAdmin = {
@@ -35,6 +35,7 @@ const SECTIONS: Array<{ label: string; href: string; icon: typeof Building2; per
   { label: "Admin team", href: "/platform/team", icon: ShieldCheck, permission: "admins.manage" },
   { label: "Business templates", href: "/platform/templates", icon: LayoutTemplate, permission: "templates.manage" },
   { label: "Entitlements", href: "/platform/entitlements", icon: ListChecks, permission: "tenants.view" },
+  { label: "Plans & pricing", href: "/platform/catalogue", icon: Tags, permission: "plans.manage", global: true },
   { label: "Plans & settings", href: "/platform/settings", icon: Settings2, permission: "tenants.view", global: true },
   { label: "Audit & sign-ins", href: "/platform/audit", icon: ScrollText, permission: "audit.view" },
   { label: "System health", href: "/platform/health", icon: Activity, permission: "system.view" },

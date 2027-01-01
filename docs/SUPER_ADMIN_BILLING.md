@@ -439,3 +439,43 @@ marked placeholder plans and prices. Each phase needs its own go-ahead.
   - **Migration:** `20270101082508_limit_overrides`, with the rollback script
     `sql/rollback/20270101082508_limit_overrides.sql`. Rolling back drops all overrides, so
     organisations fall back to their plan limits at once.
+- **4d. Commercial catalogue with placeholder data (done).** Sprint 4 is complete.
+  - **Tables:** `CatalogueItem`, `CatalogueVersion`, `CataloguePrice` and `CatalogueDiscount`,
+    all platform-only.
+  - **Deviation from the design (section 3).** One item table, with a `kind` of plan, module,
+    bundle or add-on, instead of separate `BillingPlan`, `BillingModule`, `BillingBundle` and
+    `BillingAddon` tables. They share everything except contents, and contents live in the
+    version.
+  - **Contents:** a version holds `{ moduleKeys, featureKeys, limits }`, written in registry and
+    module keys, never in display labels. The rules are in `contentProblems()`:
+    - Plans include every core module and their modules' dependencies, and state every registry
+      limit, as a number or unlimited (a missing limit is never read as unlimited).
+    - A feature that a module governs comes with that module.
+    - Module items and bundles sell non-core modules only, with no limits.
+    - An add-on raises exactly one limit, by at least 1.
+  - **Versions:** a draft can be saved with problems, which are shown; publishing requires none.
+    A published version is frozen by a database trigger (`zyva_catalogue_version_frozen`) and
+    the version it replaces is retired. An item has at most one draft.
+  - **Prices:** INR, in paise, monthly or annual, with a flag for whether GST is included, and a
+    start and end. A price is never edited (trigger `zyva_price_immutable`). A new price ends the
+    open one for the same interval when it starts. A price that is scheduled but has not started
+    can be removed, and the previous price then runs on. At most one open price per item and
+    interval (unique index). Price changes for one item are serialised with a row lock.
+  - **Activation:** an item needs a published version and a current price. Placeholder items and
+    discounts cannot be activated until the placeholder flag is cleared, and the flag cannot be
+    set again. An item or discount never goes back to draft. Kind and code never change.
+  - **Discounts:** percentage (in basis points) or a fixed amount, valid from and to, a maximum
+    number of uses, and the item codes they apply to (empty: every item). Code, kind, value and
+    what it applies to are fixed once created. Redemptions are counted from Sprint 5.
+  - **Admin console:** Plans & pricing (`plans.manage`, hidden from scoped admins), with tabs
+    for plans, modules, bundles, add-ons and discounts. The item page has a draft editor (modules,
+    features no module covers, limits), the list of problems, publishing, version history and
+    prices.
+  - **Placeholders:** `pnpm catalogue:placeholders` adds 3 plans, a module, a bundle, 2 add-ons
+    and a `LAUNCH20` discount, all marked as placeholders and left as drafts. It is idempotent.
+    The values are invented.
+  - **Legacy plans:** organisations still use `Plan` (Plans & settings) for their limits. Moving
+    them to catalogue plans happens with subscriptions in Sprint 5 ("expand, then contract").
+  - **Migration:** `20270101083613_commercial_catalogue`, with the rollback script
+    `sql/rollback/20270101083613_commercial_catalogue.sql`. Rolling back drops the whole
+    catalogue; nothing is sold from it yet.

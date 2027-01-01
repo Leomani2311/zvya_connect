@@ -13,7 +13,8 @@
     "typecheck": "tsc --noEmit && tsc -p test/tsconfig.json --noEmit",
     "test": "tsc -p test/tsconfig.json && node --test --test-concurrency=1 \"test-dist/test/**/*.test.js\"",
     "secrets:reencrypt": "pnpm build && node dist/reencrypt-secrets.js",
-    "superadmin": "pnpm build && node dist/superadmin.js"
+    "superadmin": "pnpm build && node dist/superadmin.js",
+    "catalogue:placeholders": "pnpm build && node dist/catalogue-placeholders.js"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "1.17.0",
