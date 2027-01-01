@@ -98,7 +98,7 @@ export default function MessagingSettingsPage() {
           <div className="field"><label htmlFor="d-goal">What is the message for?</label><input id="d-goal" required minLength={5} maxLength={300} placeholder="e.g. Thank a customer after their first order" value={ask.goal} onChange={(e) => setAsk({ ...ask, goal: e.target.value })} /></div>
           <button className="button" disabled={drafting}>{drafting ? "Drafting…" : "Draft"}</button>
         </div>
-        <p className="form-hint" style={{ margin: 0 }}>Written only from your <Link href="/settings/knowledge">Company knowledge</Link>. No customer details are sent. You review the draft before it is saved.</p>
+        <p className="form-hint" style={{ margin: 0 }}>Written only from your published <Link href="/settings/knowledge">Company knowledge</Link>. No customer details are sent. You review the draft before it is saved.</p>
       </form>}
       {templates.length ? templates.map((t) => <div className="task-row" key={t.id}>
         <div style={{ flex: 1 }}><div className="task-title">{t.name} <span className="badge">{t.channel.toLowerCase()}</span> <span className={`badge ${t.purpose === "MARKETING" ? "amber" : ""}`}>{t.purpose.toLowerCase()}</span></div><div className="task-meta" style={{ whiteSpace: "pre-wrap" }}>{t.body}</div>{t.providerTemplate && <div className="task-meta">Provider template: {t.providerTemplate} ({t.language})</div>}</div>
@@ -119,7 +119,7 @@ export default function MessagingSettingsPage() {
         <div className="field" style={{ gridColumn: "1/-1" }}><label htmlFor="t-body">Message</label><textarea id="t-body" required maxLength={4000} rows={4} value={tpl.body} onChange={(e) => setTpl({ ...tpl, body: e.target.value })} style={{ border: "1px solid var(--line)", borderRadius: 7, padding: 10, font: "inherit", fontSize: 12 }} /></div>
         {notes.length > 0 && <ul className="draft-notes" style={{ gridColumn: "1/-1" }}>{notes.map((n) => <li key={n}>{n}</li>)}</ul>}
         <div className="form-actions"><button className="button"><Plus size={14} /> Add template</button>{tpl.aiDrafted && <span className="muted">AI draft: read it through before adding</span>}</div>
-        <p className="form-hint">Placeholders: {"{{first_name}}, {{full_name}}, {{business_name}}, {{booking_link}}, {{website}}, {{phone}}"}. The last three come from <Link href="/settings/knowledge">Company knowledge</Link>. For WhatsApp/SMS, the text must match the template approved with the provider, with placeholders in the same order. Never include sensitive personal details.</p>
+        <p className="form-hint">Placeholders: {"{{first_name}}, {{full_name}}, {{business_name}}, {{booking_link}}, {{website}}, {{phone}}"}. The last three come from your published <Link href="/settings/knowledge">Company knowledge</Link>. For WhatsApp/SMS, the text must match the template approved with the provider, with placeholders in the same order. Never include sensitive personal details.</p>
       </form>
     </section>
   </AppShell>;

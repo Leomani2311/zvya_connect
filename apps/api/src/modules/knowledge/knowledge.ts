@@ -1,24 +1,34 @@
-// Company knowledge: what a business tells ZyvaConnect about itself. It fills message placeholders
+// Company knowledge: what a business tells ZyvaConnect about itself (company, products, customer
+// stories). People edit a draft and publish it; the published copy fills message placeholders
 // ({{business_name}}, {{booking_link}} …) and is the only source of facts when AI drafts a message.
 // Industry-neutral: nothing here assumes a kind of business.
 import { z } from "zod";
 import type { Prisma } from "@zyva/database";
 
-type Db = Pick<Prisma.TransactionClient, "companyKnowledge" | "organisation">;
+type Db = Pick<Prisma.TransactionClient, "companyKnowledge" | "organisation" | "knowledgeProduct" | "knowledgeStory" | "knowledgePublication">;
 
 const Url = z.string().trim().max(300).regex(/^https?:\/\/\S+$/, "Start the link with https://");
 const Line = (max: number) => z.string().trim().max(max);
 const optional = <T extends z.ZodTypeAny>(schema: T) => z.union([schema, z.literal("").transform(() => null), z.null()]).optional();
+/** A short list of lines; blank lines are dropped. */
+const Lines = (most: number, max = 200) => z.array(Line(max)).transform((l) => l.filter(Boolean)).pipe(z.array(z.string()).max(most, `At most ${most}`)).default([]);
 
+export const COMPANY_SIZES = ["1-10", "11-50", "51-200", "201-500", "501-1000", "1000+"] as const;
+/** Most products and stories a workspace may keep: a sanity cap, not a plan limit. */
+export const KNOWLEDGE_LIMITS = { products: 30, stories: 50 } as const;
+
+/** The company tab (everything except products and stories). */
 export const KnowledgeInput = z.object({
-  /** The version the form was loaded from (0 when there was none): saving fails if it changed. */
+  /** The version the form was loaded from (0 when the company fields were never saved): saving fails if it changed. */
   basedOn: z.number().int().min(0),
   displayName: optional(Line(120).min(2)),
+  industry: Line(120).default(""),
+  companySize: optional(z.enum(COMPANY_SIZES)),
+  linkedin: optional(z.string().trim().max(300).regex(/^https:\/\/([a-z]{2,3}\.)?linkedin\.com\/\S+$/, "Use your LinkedIn page link, starting https://www.linkedin.com/")),
   about: Line(2000).default(""),
+  details: Line(4000).default(""),
   customers: Line(1500).default(""),
-  offers: z.array(z.object({ name: Line(120).min(2), description: Line(500).default(""), price: Line(60).default("") }).strict()).max(30).default([]),
   faqs: z.array(z.object({ question: Line(300).min(3), answer: Line(1000).min(1) }).strict()).max(30).default([]),
-  proof: z.array(z.object({ text: Line(500).min(3) }).strict()).max(20).default([]),
   tone: Line(300).default(""),
   avoid: Line(1000).default(""),
   website: optional(Url),
@@ -26,27 +36,88 @@ export const KnowledgeInput = z.object({
   phone: optional(z.string().trim().regex(/^\+?[0-9 ()-]{6,20}$/, "Enter a phone number")),
 }).strict();
 
-export type Knowledge = {
-  displayName: string | null; about: string; customers: string; offers: Array<{ name: string; description: string; price: string }>;
-  faqs: Array<{ question: string; answer: string }>; proof: Array<{ text: string }>; tone: string; avoid: string;
-  website: string | null; bookingLink: string | null; phone: string | null; version: number; updatedAt: Date | null;
-};
+export const ProductInput = z.object({
+  name: Line(120).min(2, "Give it a name"),
+  description: Line(1000).default(""),
+  price: Line(60).default(""),
+  valueProposition: Line(500).default(""),
+  painPoints: Lines(10),
+  features: Lines(15),
+}).strict();
+/** An edit carries the version it was loaded from. */
+export const ProductUpdate = ProductInput.extend({ basedOn: z.number().int().min(1) }).strict();
 
-const EMPTY: Omit<Knowledge, "displayName"> = { about: "", customers: "", offers: [], faqs: [], proof: [], tone: "", avoid: "", website: null, bookingLink: null, phone: null, version: 0, updatedAt: null };
+export const StoryInput = z.object({
+  kind: z.enum(["CASE_STUDY", "TESTIMONIAL", "RESULT"]),
+  title: Line(120).default(""),
+  customer: Line(120).default(""),
+  story: Line(2000).min(3, "Write the story, quote or result"),
+  outcomes: Lines(10),
+}).strict();
+export const StoryUpdate = StoryInput.extend({ basedOn: z.number().int().min(1) }).strict();
 
-/** The organisation's knowledge (empty when never saved), with its name for the display name. */
-export async function readKnowledge(db: Db, organisationId: string): Promise<Knowledge & { organisationName: string }> {
-  const [row, org] = await Promise.all([
+export const PublishInput = z.object({ basedOn: z.number().int().min(1) }).strict();
+
+/** What is published: a copy of the draft. Templates and AI use only this. */
+export const PublishedKnowledge = z.object({
+  displayName: z.string().nullable(), industry: z.string(), companySize: z.string().nullable(), linkedin: z.string().nullable(),
+  about: z.string(), details: z.string(), customers: z.string(),
+  faqs: z.array(z.object({ question: z.string(), answer: z.string() })),
+  tone: z.string(), avoid: z.string(), website: z.string().nullable(), bookingLink: z.string().nullable(), phone: z.string().nullable(),
+  products: z.array(z.object({ id: z.string(), name: z.string(), description: z.string(), price: z.string(), valueProposition: z.string(), painPoints: z.array(z.string()), features: z.array(z.string()) })),
+  stories: z.array(z.object({ id: z.string(), kind: z.enum(["CASE_STUDY", "TESTIMONIAL", "RESULT"]), title: z.string(), customer: z.string(), story: z.string(), outcomes: z.array(z.string()) })),
+});
+export type PublishedKnowledge = z.infer<typeof PublishedKnowledge>;
+
+const productFields = { id: true, name: true, description: true, price: true, valueProposition: true, painPoints: true, features: true, version: true, updatedAt: true } as const;
+const storyFields = { id: true, kind: true, title: true, customer: true, story: true, outcomes: true, version: true, updatedAt: true } as const;
+
+/** The draft as people edit it: company fields, products and stories, and where it stands against what is published. */
+export async function readDraft(db: Db, organisationId: string) {
+  const [row, org, products, stories, published] = await Promise.all([
     db.companyKnowledge.findUnique({ where: { organisationId } }),
     db.organisation.findUniqueOrThrow({ where: { id: organisationId }, select: { name: true } }),
+    db.knowledgeProduct.findMany({ where: { organisationId }, orderBy: [{ position: "asc" }, { createdAt: "asc" }], select: productFields }),
+    db.knowledgeStory.findMany({ where: { organisationId }, orderBy: [{ position: "asc" }, { createdAt: "asc" }], select: storyFields }),
+    db.knowledgePublication.findFirst({ where: { organisationId }, orderBy: { version: "desc" }, select: { version: true, createdAt: true, publishedByUserId: true } }),
   ]);
-  if (!row) return { ...EMPTY, displayName: null, organisationName: org.name };
-  return {
-    displayName: row.displayName, about: row.about, customers: row.customers,
-    offers: row.offers as Knowledge["offers"], faqs: row.faqs as Knowledge["faqs"], proof: row.proof as Knowledge["proof"],
-    tone: row.tone, avoid: row.avoid, website: row.website, bookingLink: row.bookingLink, phone: row.phone,
-    version: row.version, updatedAt: row.updatedAt, organisationName: org.name,
+  const company = {
+    displayName: row?.displayName ?? null, industry: row?.industry ?? "", companySize: row?.companySize ?? null, linkedin: row?.linkedin ?? null,
+    about: row?.about ?? "", details: row?.details ?? "", customers: row?.customers ?? "", faqs: (row?.faqs ?? []) as PublishedKnowledge["faqs"],
+    tone: row?.tone ?? "", avoid: row?.avoid ?? "", website: row?.website ?? null, bookingLink: row?.bookingLink ?? null, phone: row?.phone ?? null,
   };
+  return {
+    company, products, stories, organisationName: org.name,
+    /** The company fields' version (0: never saved). */
+    version: row?.version ?? 0,
+    /** The whole draft's revision (0: nothing entered yet). */
+    revision: row?.revision ?? 0,
+    updatedAt: row?.updatedAt ?? null,
+    published: published ? { version: published.version, publishedAt: published.createdAt, publishedByUserId: published.publishedByUserId } : null,
+    unpublishedChanges: Boolean(row) && row!.revision !== row!.publishedRevision,
+  };
+}
+
+/** The draft as it would be published. */
+export function snapshot(draft: Awaited<ReturnType<typeof readDraft>>): PublishedKnowledge {
+  return {
+    ...draft.company,
+    products: draft.products.map(({ version: _v, updatedAt: _u, ...p }) => p),
+    stories: draft.stories.map(({ version: _v, updatedAt: _u, ...s }) => s),
+  };
+}
+
+/** What templates and AI use: the latest published knowledge, or null when none was ever published. */
+export async function readPublished(db: Db, organisationId: string): Promise<(PublishedKnowledge & { version: number; publishedAt: Date; organisationName: string }) | null> {
+  const [row, org] = await Promise.all([
+    db.knowledgePublication.findFirst({ where: { organisationId }, orderBy: { version: "desc" }, select: { version: true, content: true, createdAt: true } }),
+    db.organisation.findUniqueOrThrow({ where: { id: organisationId }, select: { name: true } }),
+  ]);
+  if (!row) return null;
+  const content = PublishedKnowledge.safeParse(row.content);
+  // Written only by publish() and the migration; a shape that does not parse is a bug, not user input.
+  if (!content.success) throw new Error(`Published company knowledge ${row.version} of ${organisationId} does not match PublishedKnowledge`);
+  return { ...content.data, version: row.version, publishedAt: row.createdAt, organisationName: org.name };
 }
 
 // ---------- Placeholders ----------
@@ -57,8 +128,13 @@ export const PLACEHOLDERS = ["first_name", "full_name", "business_name", "bookin
 const FROM_KNOWLEDGE = { booking_link: "a booking link", website: "a website", phone: "a phone number" } as const;
 export type BusinessVars = { business_name: string; booking_link: string; website: string; phone: string };
 
+/** From the published knowledge only: a draft change reaches customers once it is published. */
 export async function businessVars(db: Db, organisationId: string): Promise<BusinessVars> {
-  const k = await readKnowledge(db, organisationId);
+  const k = await readPublished(db, organisationId);
+  if (!k) {
+    const org = await db.organisation.findUniqueOrThrow({ where: { id: organisationId }, select: { name: true } });
+    return { business_name: org.name, booking_link: "", website: "", phone: "" };
+  }
   return { business_name: k.displayName || k.organisationName, booking_link: k.bookingLink ?? "", website: k.website ?? "", phone: k.phone ?? "" };
 }
 
@@ -127,10 +203,12 @@ export const BODY_LIMIT = { EMAIL: 2000, WHATSAPP: 900, SMS: 300 } as const;
  * What is sent to the model: the company knowledge (written by the business) and the request. No
  * customer data: the draft is a template, filled per customer only when sent.
  */
-export function draftPrompt(k: Knowledge & { organisationName: string }, input: z.infer<typeof DraftInput>) {
+export function draftPrompt(k: PublishedKnowledge & { organisationName: string }, input: z.infer<typeof DraftInput>) {
   const knowledge = {
-    businessName: k.displayName || k.organisationName, about: k.about, customers: k.customers, offers: k.offers, faqs: k.faqs,
-    proof: k.proof, tone: k.tone, avoid: k.avoid, hasWebsite: Boolean(k.website), hasBookingLink: Boolean(k.bookingLink), hasPhone: Boolean(k.phone),
+    businessName: k.displayName || k.organisationName, industry: k.industry, companySize: k.companySize, about: k.about, details: k.details, customers: k.customers,
+    products: k.products.map(({ id: _id, ...p }) => p), faqs: k.faqs,
+    stories: k.stories.map(({ id: _id, ...st }) => st), tone: k.tone, avoid: k.avoid,
+    hasWebsite: Boolean(k.website), hasBookingLink: Boolean(k.bookingLink), hasPhone: Boolean(k.phone),
   };
   return `Company knowledge (JSON, written by the business):\n${JSON.stringify(knowledge)}\n\nWrite one ${input.channel === "EMAIL" ? "email" : input.channel === "SMS" ? "SMS" : "WhatsApp message"} template.\nPurpose: ${input.purpose === "MARKETING" ? "marketing (promotional)" : "service (about something the customer asked for or booked)"}.\nWhat it is for: ${input.goal}\nAt most ${BODY_LIMIT[input.channel]} characters of body text.`;
 }
@@ -138,6 +216,7 @@ export function draftPrompt(k: Knowledge & { organisationName: string }, input: 
 export const DRAFT_SYSTEM = `You write customer message templates for a small or growing business using a CRM. The business can be of any kind.
 Rules:
 - Use only facts from the company knowledge. Never invent prices, offers, results, guarantees, dates, awards or reviews. If something the request needs is missing, write around it and say so in notes.
+- Quote stories, testimonials and outcomes only as written, and name a customer only as the knowledge names them.
 - Never use words, claims or topics listed in "avoid". Follow the tone if given; otherwise warm, clear and professional.
 - Personalise only with these placeholders, written exactly: {{first_name}}, {{business_name}}, and, only when the knowledge says they exist, {{booking_link}} (hasBookingLink), {{website}} (hasWebsite), {{phone}} (hasPhone). No other placeholders, no square-bracket blanks.
 - No medical, legal or financial advice, and no pressure tactics or false urgency.

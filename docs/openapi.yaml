@@ -1519,13 +1519,99 @@ paths:
         "2XX": { description: OK }
         "4XX": { $ref: "#/components/responses/Error" }
     put:
-      summary: "Save company knowledge (basedOn: the version loaded; 409 KNOWLEDGE_CHANGED if it changed)"
+      summary: "Save the company tab of the draft (basedOn: the version loaded; 409 KNOWLEDGE_CHANGED if it changed)"
       tags: ["knowledge"]
       security: 
         - session: []
       description: "Requires an active membership. Permission: `settings.manage`."
       parameters:
         - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/knowledge/publish:
+    post:
+      summary: "Publish the draft for templates and AI (basedOn: the revision loaded; 409 KNOWLEDGE_CHANGED or KNOWLEDGE_PUBLISHED)"
+      tags: ["knowledge"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `settings.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/knowledge/products:
+    post:
+      summary: "Add a product or service to the draft (at most 30; 400 KNOWLEDGE_LIMIT)"
+      tags: ["knowledge"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `settings.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/knowledge/products/{itemId}:
+    patch:
+      summary: "Edit a product (basedOn: its version; 409 KNOWLEDGE_CHANGED)"
+      tags: ["knowledge"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `settings.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: itemId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: "Remove a product from the draft"
+      tags: ["knowledge"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `settings.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: itemId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/knowledge/stories:
+    post:
+      summary: "Add a customer story, testimonial or result to the draft (at most 50)"
+      tags: ["knowledge"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `settings.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/knowledge/stories/{itemId}:
+    patch:
+      summary: "Edit a story (basedOn: its version; 409 KNOWLEDGE_CHANGED)"
+      tags: ["knowledge"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `settings.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: itemId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: "Remove a story from the draft"
+      tags: ["knowledge"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `settings.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: itemId, in: path, required: true, schema: { type: string } }
       responses:
         "2XX": { description: OK }
         "4XX": { $ref: "#/components/responses/Error" }

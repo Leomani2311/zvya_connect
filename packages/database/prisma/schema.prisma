@@ -171,6 +171,9 @@ model Organisation {
   refunds              Refund[]
   creditNotes          CreditNote[]
   companyKnowledge     CompanyKnowledge?
+  knowledgeProducts    KnowledgeProduct[]
+  knowledgeStories     KnowledgeStory[]
+  knowledgePublications KnowledgePublication[]
   adminNotes           OrganisationNote[]
   accessGrants         TenantAccessGrant[]
   platformAdminScopes  PlatformAdminScope[]
@@ -1886,32 +1889,110 @@ model CreditNoteSequence {
 
 /// What a business tells ZyvaConnect about itself: used in message templates ({{booking_link}} …)
 /// and as the only source of facts when AI drafts a message. One per organisation.
+/// The draft that people edit (Settings -> Company knowledge). Templates and AI use only what was
+/// last published (KnowledgePublication), never this draft directly.
 model CompanyKnowledge {
-  organisationId  String       @id @db.Uuid
+  organisationId    String       @id @db.Uuid
   /// The name customers know the business by (defaults to the organisation's name).
-  displayName     String?      @db.VarChar(120)
+  displayName       String?      @db.VarChar(120)
+  /// How the business describes its industry, in its own words (not the onboarding catalogue key).
+  industry          String       @default("") @db.VarChar(120)
+  /// Head-count band: 1-10, 11-50, 51-200, 201-500, 501-1000, 1000+.
+  companySize       String?      @db.VarChar(20)
+  linkedin          String?      @db.VarChar(300)
   /// What the business does, in its own words.
-  about           String       @default("") @db.VarChar(2000)
+  about             String       @default("") @db.VarChar(2000)
+  /// Anything else worth knowing: history, locations, hours, policies.
+  details           String       @default("") @db.VarChar(4000)
   /// Who its customers are.
-  customers       String       @default("") @db.VarChar(1500)
-  /// [{ name, description, price }] what it offers (products, services, packages).
-  offers          Json         @default("[]")
+  customers         String       @default("") @db.VarChar(1500)
   /// [{ question, answer }]
-  faqs            Json         @default("[]")
-  /// [{ text }] results, reviews or facts it may quote (with permission).
-  proof           Json         @default("[]")
+  faqs              Json         @default("[]")
   /// How messages should sound.
-  tone            String       @default("") @db.VarChar(300)
+  tone              String       @default("") @db.VarChar(300)
   /// Words, claims or topics messages must never use.
-  avoid           String       @default("") @db.VarChar(1000)
-  website         String?      @db.VarChar(300)
-  bookingLink     String?      @db.VarChar(300)
-  phone           String?      @db.VarChar(20)
+  avoid             String       @default("") @db.VarChar(1000)
+  website           String?      @db.VarChar(300)
+  bookingLink       String?      @db.VarChar(300)
+  phone             String?      @db.VarChar(20)
+  /// Increases with every save of these fields, so two people cannot overwrite each other. 0 when
+  /// they were never saved (the row was made by adding a product or story).
+  version           Int          @default(1)
+  /// Increases with every change to the draft, products and stories included.
+  revision          Int          @default(1)
+  /// The draft revision that was last published (0: never published).
+  publishedRevision Int          @default(0)
+  updatedByUserId   String?      @db.Uuid
+  createdAt         DateTime     @default(now())
+  updatedAt         DateTime     @updatedAt
+  organisation      Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+}
+
+/// A product, service or package the business offers (Company knowledge -> Products).
+model KnowledgeProduct {
+  id               String       @id @default(uuid()) @db.Uuid
+  organisationId   String       @db.Uuid
+  name             String       @db.VarChar(120)
+  description      String       @default("") @db.VarChar(1000)
+  /// As the business writes it ("From 2,000"); AI quotes it only as written.
+  price            String       @default("") @db.VarChar(60)
+  valueProposition String       @default("") @db.VarChar(500)
+  /// Customer problems it solves (at most 10).
+  painPoints       String[]     @default([])
+  /// Key features (at most 15).
+  features         String[]     @default([])
+  position         Int
   /// Increases with every save, so two people cannot overwrite each other.
-  version         Int          @default(1)
-  updatedByUserId String?      @db.Uuid
-  createdAt       DateTime     @default(now())
-  updatedAt       DateTime     @updatedAt
-  organisation    Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  version          Int          @default(1)
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+  organisation     Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+
+  @@unique([organisationId, id])
+  @@index([organisationId, position])
+}
+
+enum KnowledgeStoryKind {
+  CASE_STUDY
+  TESTIMONIAL
+  RESULT
+}
+
+/// A customer story, testimonial or result the business may quote (Company knowledge -> Customers & results).
+model KnowledgeStory {
+  id             String             @id @default(uuid()) @db.Uuid
+  organisationId String             @db.Uuid
+  kind           KnowledgeStoryKind
+  title          String             @default("") @db.VarChar(120)
+  /// Who it is about or from, as the business may name them ("A Pune design studio").
+  customer       String             @default("") @db.VarChar(120)
+  story          String             @db.VarChar(2000)
+  /// Measurable outcomes ("No-shows down 30% in 3 months"), at most 10.
+  outcomes       String[]           @default([])
+  position       Int
+  version        Int                @default(1)
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+  organisation   Organisation       @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+
+  @@unique([organisationId, id])
+  @@index([organisationId, position])
+}
+
+/// A published copy of Company knowledge: what templates and AI use. Never changed once written.
+model KnowledgePublication {
+  id                String       @id @default(uuid()) @db.Uuid
+  organisationId    String       @db.Uuid
+  /// 1, 2, 3 ... per organisation.
+  version           Int
+  /// The draft revision it was published from.
+  revision          Int
+  /// The knowledge as published (PublishedKnowledge in apps/api knowledge.ts).
+  content           Json
+  publishedByUserId String?      @db.Uuid
+  createdAt         DateTime     @default(now())
+  organisation      Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+
+  @@unique([organisationId, version])
 }
 

@@ -915,6 +915,42 @@ tr.muted td { color: var(--text-3); }
   .knowledge-row input:not(:first-child) { grid-column: 1; }
 }
 
+.knowledge-fields { display: grid; gap: 16px; border: 0; margin: 0; padding: 0; min-width: 0; }
+.knowledge .panel + .panel { margin-top: 0; }
+.knowledge-status { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; max-width: 920px; margin-bottom: 14px; }
+.knowledge-status > div { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12.5px; }
+.knowledge-status .badge { text-transform: none; }
+.knowledge-status-actions { margin-left: auto; }
+.tab-count { min-width: 18px; padding: 0 5px; border-radius: 9px; background: rgb(32 43 69 / .06); color: var(--text-2); font-size: 11px; line-height: 18px; text-align: center; }
+.tab.active .tab-count { background: var(--pastel-blue); color: var(--primary-strong); }
+.knowledge-cards { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
+.knowledge-card { display: grid; gap: 6px; width: 100%; height: 100%; padding: 14px; text-align: left; border: 1px solid var(--line); border-radius: 12px; background: rgb(255 255 255 / .75); color: var(--text); font: inherit; cursor: pointer; transition: border-color .2s, box-shadow .2s; }
+.knowledge-card:hover { border-color: rgb(14 165 233 / .35); box-shadow: var(--shadow-sm); }
+.knowledge-card:focus-visible { outline: none; border-color: rgb(14 165 233 / .55); box-shadow: var(--ring); }
+.knowledge-card-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; font-size: 13.5px; }
+.knowledge-card-top .badge { flex: 0 0 auto; text-transform: none; }
+.knowledge-card-text { color: var(--text-2); font-size: 12.5px; line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.knowledge-card-meta { color: var(--text-3); font-size: 11.5px; }
+.knowledge-empty { display: flex; gap: 10px; align-items: flex-start; padding: 14px; border: 1px dashed rgb(32 43 69 / .14); border-radius: 12px; color: var(--text-2); font-size: 13px; }
+.knowledge-empty p { margin: 0; line-height: 1.5; }
+.knowledge-empty svg { flex: 0 0 auto; color: var(--text-3); margin-top: 1px; }
+
+/* Side panel: a <dialog> on the right; full screen on phones */
+.side-panel { position: fixed; inset: 0 0 0 auto; width: min(480px, 100vw); height: 100dvh; max-width: 100vw; max-height: none; margin: 0; padding: 0; border: 0; border-left: 1px solid var(--line); background: #fff; color: var(--text); box-shadow: -24px 0 48px rgb(32 43 69 / .14); display: none; flex-direction: column; }
+.side-panel[open] { display: flex; animation: side-panel-in .22s var(--ease) both; }
+.side-panel::backdrop { background: rgb(32 43 69 / .28); }
+.side-panel-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 18px 22px; border-bottom: 1px solid var(--line-soft); }
+.side-panel-head h2 { margin: 0; font-size: 16px; font-weight: 650; }
+.side-panel-body { display: grid; gap: 14px; align-content: start; padding: 20px 22px 24px; overflow-y: auto; flex: 1; }
+.side-panel-fields { display: grid; gap: 14px; border: 0; margin: 0; padding: 0; min-width: 0; }
+.side-panel-fields .field { margin: 0; }
+.side-panel-fields textarea { width: 100%; min-height: 64px; line-height: 1.5; resize: vertical; }
+.side-panel-actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.side-panel-delete { margin-left: auto; }
+@keyframes side-panel-in { from { transform: translateX(24px); opacity: 0; } to { transform: none; opacity: 1; } }
+@media (max-width: 640px) { .side-panel { width: 100vw; border-left: 0; } .side-panel-head, .side-panel-body { padding-left: 16px; padding-right: 16px; } }
+@media (prefers-reduced-motion: reduce) { .side-panel[open] { animation: none; } }
+
 /* Messaging: starters and AI drafts */
 .draft-box { border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin-top: 16px; display: grid; gap: 12px; }
 .draft-box .draft-fields { display: grid; grid-template-columns: 160px 200px minmax(0, 1fr) auto; gap: 8px; align-items: end; }
