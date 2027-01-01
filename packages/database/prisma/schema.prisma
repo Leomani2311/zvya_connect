@@ -170,6 +170,7 @@ model Organisation {
   invoices             Invoice[]
   refunds              Refund[]
   creditNotes          CreditNote[]
+  companyKnowledge     CompanyKnowledge?
   adminNotes           OrganisationNote[]
   accessGrants         TenantAccessGrant[]
   platformAdminScopes  PlatformAdminScope[]
@@ -809,11 +810,16 @@ model MessageTemplate {
   channel          ConsentChannel
   purpose          MessagePurpose
   subject          String?        @db.VarChar(200)
-  /// Text with {{first_name}}, {{full_name}}, {{clinic_name}} placeholders
+  /// Text with {{first_name}}, {{full_name}}, {{business_name}}, {{booking_link}}, {{website}},
+  /// {{phone}} placeholders ({{clinic_name}} is kept as an older name for {{business_name}}).
   body             String         @db.Text
   /// Approved WhatsApp template name (required to start WhatsApp conversations)
   providerTemplate String?        @db.VarChar(120)
   language         String         @default("en") @db.VarChar(10)
+  /// A starter template copied from the business template: its key there, so it is added once.
+  starterKey       String?        @db.VarChar(60)
+  /// Written with AI (Company knowledge) and reviewed by a person before it was saved.
+  aiDrafted        Boolean        @default(false)
   archivedAt       DateTime?
   createdAt        DateTime       @default(now())
   updatedAt        DateTime       @updatedAt
@@ -1877,3 +1883,35 @@ model CreditNoteSequence {
   lastNumber    Int      @default(0)
   updatedAt     DateTime @updatedAt
 }
+
+/// What a business tells ZyvaConnect about itself: used in message templates ({{booking_link}} …)
+/// and as the only source of facts when AI drafts a message. One per organisation.
+model CompanyKnowledge {
+  organisationId  String       @id @db.Uuid
+  /// The name customers know the business by (defaults to the organisation's name).
+  displayName     String?      @db.VarChar(120)
+  /// What the business does, in its own words.
+  about           String       @default("") @db.VarChar(2000)
+  /// Who its customers are.
+  customers       String       @default("") @db.VarChar(1500)
+  /// [{ name, description, price }] what it offers (products, services, packages).
+  offers          Json         @default("[]")
+  /// [{ question, answer }]
+  faqs            Json         @default("[]")
+  /// [{ text }] results, reviews or facts it may quote (with permission).
+  proof           Json         @default("[]")
+  /// How messages should sound.
+  tone            String       @default("") @db.VarChar(300)
+  /// Words, claims or topics messages must never use.
+  avoid           String       @default("") @db.VarChar(1000)
+  website         String?      @db.VarChar(300)
+  bookingLink     String?      @db.VarChar(300)
+  phone           String?      @db.VarChar(20)
+  /// Increases with every save, so two people cannot overwrite each other.
+  version         Int          @default(1)
+  updatedByUserId String?      @db.Uuid
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+  organisation    Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+}
+

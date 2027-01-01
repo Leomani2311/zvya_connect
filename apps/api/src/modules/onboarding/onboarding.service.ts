@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from "@nestjs/common";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import { DEFAULT_STARTERS } from "../knowledge/knowledge.js";
 import { startSignupTrial } from "../core/subscription-lifecycle.js";
 import { runAsSystem, type Prisma } from "@zyva/database";
 import { REGISTRATION_OPEN_KEY } from "../auth/auth.service.js";
@@ -268,6 +269,13 @@ export class OnboardingService {
       ...selection.requested.map((moduleKey) => ({ organisationId, moduleKey, status: "REQUESTED" as const, changedById: userId })),
       ...selection.disabled.map((moduleKey) => ({ organisationId, moduleKey, status: "DISABLED" as const, changedById: userId })),
     ] });
+
+    // Starter email templates (the business template's own, or neutral ones). WhatsApp and SMS ones
+    // need the provider's approval, so the owner adds those from Messaging.
+    const starters = (definition.messageTemplates.length ? definition.messageTemplates : DEFAULT_STARTERS).filter((t) => t.channel === "EMAIL");
+    if (starters.length) {
+      await tx.messageTemplate.createMany({ data: starters.map((t) => ({ organisationId, name: t.name, channel: t.channel, purpose: t.purpose, subject: t.subject ?? null, body: t.body, language: t.language, starterKey: t.key })), skipDuplicates: true });
+    }
 
     if (recommendation.roles.length) {
       await tx.role.createMany({ data: recommendation.roles.map((r) => ({ organisationId, name: r.name, description: r.description, permissions: r.permissions })) });

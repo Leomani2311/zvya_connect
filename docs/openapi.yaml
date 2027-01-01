@@ -1471,6 +1471,64 @@ paths:
       responses:
         "2XX": { description: OK }
         "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/messaging/templates/draft:
+    post:
+      summary: "Draft a template with AI from company knowledge (not saved; daily limit)"
+      tags: ["messaging"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `campaigns.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/messaging/starters:
+    get:
+      summary: "Starter templates for the organisation's business template"
+      tags: ["messaging"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `campaigns.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    post:
+      summary: "Add starter email templates"
+      tags: ["messaging"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `campaigns.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/knowledge:
+    get:
+      summary: "Company knowledge"
+      tags: ["knowledge"]
+      security: 
+        - session: []
+      description: "Requires an active membership."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    put:
+      summary: "Save company knowledge (basedOn: the version loaded; 409 KNOWLEDGE_CHANGED if it changed)"
+      tags: ["knowledge"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `settings.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
   /organisations/{organisationId}/messages:
     post:
       summary: "Send one message (consent checked; blocked messages are recorded)"

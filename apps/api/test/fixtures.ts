@@ -110,6 +110,7 @@ export async function populateEveryTable(tenant: Tenant) {
     await tx.billingProfile.create({ data: { organisationId: o, legalName: `${tenant.label} Pvt Ltd`, addressLine1: "1 Test Road", city: "Bengaluru", stateCode: "29", postalCode: "560001" } });
     // An invoice outside any real series (a 1999 "year"), so the numbering is not touched.
     const invoice = await tx.invoice.create({ data: { organisationId: o, paymentOrderId: order.id, number: `FX/${tag}`, financialYear: "1999-00", sequence: Math.floor(Math.random() * 1e9) + 1, seller: {}, buyer: {}, placeOfSupply: "29", taxSplit: "CGST_SGST", lines: [], taxablePaise: 10_000, cgstPaise: 900, sgstPaise: 900, igstPaise: 0, totalPaise: 11_800, gstRateBasisPoints: 1800 } });
+    await tx.companyKnowledge.create({ data: { organisationId: o, about: `${tenant.label} sells things`, offers: [{ name: "Standard service", description: "", price: "" }] } });
     const paid = await tx.paymentOrder.create({ data: { organisationId: o, orderId: `zm_fx_${tag}`, purpose: "NEW", method: "MANUAL", reference: `FX-${tag}`, interval: "MONTHLY", lines: [], netPaise: 10_000, gstPaise: 1_800, totalPaise: 11_800, gstRateBasisPoints: 1800, status: "PAID", paidAt: new Date() } });
     const refund = await tx.refund.create({ data: { organisationId: o, paymentOrderId: paid.id, refundId: `zr_fx_${tag}`, method: "MANUAL", reference: `FX-BACK-${tag}`, amountPaise: 1_180, netPaise: 1_000, gstPaise: 180, reason: "Fixture refund", endSubscription: false, status: "SUCCEEDED", completedAt: new Date(), requestedByUserId: tenant.userId } });
     await tx.creditNote.create({ data: { organisationId: o, refundId: refund.id, invoiceId: invoice.id, number: `FC/${tag}`.slice(0, 16), financialYear: "1999-00", sequence: Math.floor(Math.random() * 1e9) + 1, reason: "Fixture refund", seller: {}, buyer: {}, placeOfSupply: "29", taxSplit: "CGST_SGST", lines: [], taxablePaise: 1_000, cgstPaise: 90, sgstPaise: 90, igstPaise: 0, totalPaise: 1_180, gstRateBasisPoints: 1800 } });
@@ -120,7 +121,7 @@ export async function populateEveryTable(tenant: Tenant) {
 
 // Children before parents (foreign keys are ON DELETE RESTRICT).
 const TENANT_TABLES = [
-  "CreditNote", "Refund", "Invoice", "BillingProfile", "PaymentOrder", "SubscriptionChange", "SubscriptionItem", "Subscription", "OrganisationStatusChange", "OrganisationNote", "OrganisationLimitOverride", "TenantAccessGrant", "OutboxJob", "AuditLog", "LeadEvent", "Message", "Campaign", "MessageTemplate", "Appointment", "FollowUpTask",
+  "CompanyKnowledge", "CreditNote", "Refund", "Invoice", "BillingProfile", "PaymentOrder", "SubscriptionChange", "SubscriptionItem", "Subscription", "OrganisationStatusChange", "OrganisationNote", "OrganisationLimitOverride", "TenantAccessGrant", "OutboxJob", "AuditLog", "LeadEvent", "Message", "Campaign", "MessageTemplate", "Appointment", "FollowUpTask",
   "ConsentRecord", "CustomerTag", "Tag", "Lead", "Customer", "LeadStage", "Pipeline", "LeadSource",
   "OrganisationWorkflow", "OrganisationModule", "OrganisationProfile",
   "CustomFieldDefinition", "AutomationRule", "SourceSpend", "ChannelConfig", "WebhookEndpoint", "ApiKey",

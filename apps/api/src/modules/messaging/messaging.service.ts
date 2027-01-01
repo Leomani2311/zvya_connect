@@ -11,11 +11,11 @@ import { decryptSecret, encryptSecret } from "../core/crypto.js";
 import { parse } from "../core/validation.js";
 import { enqueue, RetryLater, YIELDED, type JobContext } from "../jobs/jobs.js";
 import { sleep } from "../jobs/relay.js";
+import { businessVars, missingKnowledge, PLACEHOLDERS, unknownPlaceholders, type BusinessVars } from "../knowledge/knowledge.js";
 import { ProviderError, sendMsg91Sms, sendSesEmail, sendWhatsApp, type SendRequest, type SendResult } from "./providers.js";
 
 const SENDABLE = ["WHATSAPP", "EMAIL", "SMS"] as const;
 const Channel = z.enum(SENDABLE);
-const PLACEHOLDERS = ["first_name", "full_name", "clinic_name"] as const;
 const PROVIDER_FOR: Record<(typeof SENDABLE)[number], string> = { EMAIL: "SES", SMS: "MSG91", WHATSAPP: "META_CLOUD" };
 
 type Recipient = { id: string; fullName: string; phone: string | null; phoneNormalized: string | null; email: string | null };
@@ -92,13 +92,15 @@ export class MessagingService {
       name: z.string().trim().min(1).max(120), channel: Channel, purpose: z.enum(["MARKETING", "SERVICE"]),
       subject: z.string().trim().max(200).optional(), body: z.string().trim().min(1).max(4000),
       providerTemplate: z.string().trim().max(120).optional(), language: z.string().trim().min(2).max(10).default("en"),
+      /** Set when the text came from an AI draft (Company knowledge) that the person reviewed. */
+      aiDrafted: z.boolean().default(false),
     }), input);
-    const unknown = [...data.body.matchAll(/\{\{\s*(\w+)\s*\}\}/g)].map((m) => m[1]!).filter((k) => !(PLACEHOLDERS as readonly string[]).includes(k));
-    if (unknown.length) throw new BadRequestException(`Unknown placeholder ${unknown.map((u) => `{{${u}}}`).join(", ")}. Use ${PLACEHOLDERS.map((p) => `{{${p}}}`).join(", ")}`);
+    const unknown = unknownPlaceholders(data.body, data.subject);
+    if (unknown.length) throw new BadRequestException(`Unknown placeholder ${unknown.map((u) => `{{${u}}}`).join(", ")}. Use ${PLACEHOLDERS.filter((p) => p !== "clinic_name").map((p) => `{{${p}}}`).join(", ")}`);
     if (data.channel !== "EMAIL" && !data.providerTemplate) throw new BadRequestException(data.channel === "WHATSAPP" ? "Add the approved WhatsApp template name" : "Add the DLT-approved MSG91 template ID");
     try {
       const t = await this.db.client.messageTemplate.create({ data: { organisationId: ctx.organisationId, ...data, subject: data.subject ?? null, providerTemplate: data.providerTemplate ?? null } });
-      await this.audit.record(ctx, { action: "template.created", objectType: "MessageTemplate", objectId: t.id, metadata: { channel: data.channel, purpose: data.purpose } });
+      await this.audit.record(ctx, { action: "template.created", objectType: "MessageTemplate", objectId: t.id, metadata: { channel: data.channel, purpose: data.purpose, aiDrafted: data.aiDrafted } });
       return t;
     } catch (e) { if ((e as { code?: string }).code === "P2002") throw new BadRequestException("A template with that name already exists"); throw e; }
   }
@@ -149,7 +151,13 @@ export class MessagingService {
   // ---------- Sending ----------
 
   private notSetUp = (channel: ConsentChannel) => `${channel.toLowerCase()} sending is not set up. Configure it in Settings → Messaging.`;
-  private vars = (customer: { fullName: string }, orgName: string) => ({ first_name: customer.fullName.split(/\s+/)[0] ?? customer.fullName, full_name: customer.fullName, clinic_name: orgName });
+  private vars = (customer: { fullName: string }, biz: BusinessVars) => ({ first_name: customer.fullName.split(/\s+/)[0] ?? customer.fullName, full_name: customer.fullName, ...biz, clinic_name: biz.business_name });
+
+  /** Refuses a template that needs something Company knowledge does not have (a booking link …). */
+  private assertKnowledge(template: { subject: string | null; body: string }, biz: BusinessVars) {
+    const missing = missingKnowledge(biz, template.body, template.subject);
+    if (missing.length) throw new BadRequestException({ code: "KNOWLEDGE_MISSING", message: `This template uses ${missing.join(" and ")}: add ${missing.length > 1 ? "them" : "it"} in Company knowledge first` });
+  }
 
   /**
    * Queues a 1:1 message; the worker sends it (job message.send). The consent gate is checked here,
@@ -160,13 +168,14 @@ export class MessagingService {
     const [template, customer, org] = await Promise.all([
       this.db.client.messageTemplate.findFirst({ where: { organisationId: ctx.organisationId, id: data.templateId, archivedAt: null } }),
       this.db.client.customer.findFirst({ where: { organisationId: ctx.organisationId, id: data.customerId, deletedAt: null } }),
-      this.db.client.organisation.findUniqueOrThrow({ where: { id: ctx.organisationId }, select: { name: true } }),
+      businessVars(this.db.client, ctx.organisationId),
     ]);
     if (!template) throw new NotFoundException("Template not found");
     if (!customer) throw new NotFoundException("Customer not found");
+    this.assertKnowledge(template, org);
     const consent = (await this.latestConsent(ctx.organisationId, template.channel, [customer.id])).get(customer.id);
     const check = this.eligibility(customer, template.channel, template.purpose, consent);
-    const base = { organisationId: ctx.organisationId, customerId: customer.id, templateId: template.id, channel: template.channel, purpose: template.purpose, body: render(template.body, this.vars(customer, org.name)).text, sentByUserId: ctx.userId };
+    const base = { organisationId: ctx.organisationId, customerId: customer.id, templateId: template.id, channel: template.channel, purpose: template.purpose, body: render(template.body, this.vars(customer, org)).text, sentByUserId: ctx.userId };
     const config = check.eligible ? await this.db.client.channelConfig.findUnique({ where: { organisationId_channel: { organisationId: ctx.organisationId, channel: template.channel } } }) : null;
     const message = await this.db.client.$transaction(async (tx) => {
       const created = !check.eligible
@@ -188,11 +197,11 @@ export class MessagingService {
     const { organisationId } = message;
     const [customer, org, config] = await Promise.all([
       this.db.client.customer.findFirst({ where: { organisationId, id: message.customerId, deletedAt: null }, select: RECIPIENT }),
-      this.db.client.organisation.findUniqueOrThrow({ where: { id: organisationId }, select: { name: true } }),
+      businessVars(this.db.client, organisationId),
       this.db.client.channelConfig.findUnique({ where: { organisationId_channel: { organisationId, channel: message.channel } } }),
     ]);
     const consent = customer ? (await this.latestConsent(organisationId, message.channel, [customer.id])).get(customer.id) : undefined;
-    await this.sendMessage(message, message.template, customer, org.name, consent, config);
+    await this.sendMessage(message, message.template, customer, org, consent, config);
   }
 
   /**
@@ -203,7 +212,7 @@ export class MessagingService {
    */
   private async sendMessage(
     message: { id: string; channel: ConsentChannel; purpose: MessagePurpose; sendStartedAt: Date | null },
-    template: Template | null, customer: Recipient | null, orgName: string, consent: string | undefined, config: ChannelConfig | null,
+    template: Template | null, customer: Recipient | null, biz: BusinessVars, consent: string | undefined, config: ChannelConfig | null,
   ): Promise<MessageStatus | null> {
     const finish = async (data: { status: MessageStatus; error?: string; blockedReason?: string; providerMessageId?: string | null }) => {
       await this.db.client.message.updateMany({ where: { id: message.id, status: "QUEUED" }, data });
@@ -215,7 +224,9 @@ export class MessagingService {
     const check = this.eligibility(customer, message.channel, message.purpose, consent);
     if (!check.eligible) return finish({ status: "BLOCKED", blockedReason: check.reason });
     if (!config?.active) return finish({ status: "FAILED", error: this.notSetUp(message.channel) });
-    const vars = this.vars(customer, orgName);
+    const missing = missingKnowledge(biz, template.body, template.subject);
+    if (missing.length) return finish({ status: "FAILED", error: `The template uses ${missing.join(" and ")}, which Company knowledge no longer has` });
+    const vars = this.vars(customer, biz);
     const { text, params } = render(template.body, vars);
     const claimed = await this.db.client.message.updateMany({ where: { id: message.id, status: "QUEUED", sendStartedAt: null }, data: { sendStartedAt: new Date(), toAddress: check.to, body: text } });
     if (!claimed.count) return null;
@@ -281,6 +292,7 @@ export class MessagingService {
     if (!template) throw new NotFoundException("Template not found");
     const config = await this.db.client.channelConfig.findUnique({ where: { organisationId_channel: { organisationId: ctx.organisationId, channel: template.channel } } });
     if (!config?.active) throw new BadRequestException(`${template.channel.toLowerCase()} sending is not set up. Configure it in Settings → Messaging first.`);
+    this.assertKnowledge(template, await businessVars(this.db.client, ctx.organisationId));
     // An estimate for the progress bar; the worker sets the exact number when it fixes the recipient list.
     const total = await this.db.client.customer.count({ where: this.audienceWhere(ctx.organisationId, data.audience) });
     return this.db.client.$transaction(async (tx) => {
@@ -311,8 +323,8 @@ export class MessagingService {
     try {
       const campaign = await this.db.client.campaign.findFirstOrThrow({ where: { id: campaignId }, include: { template: true } });
       const { organisationId } = campaign;
-      const org = await this.db.client.organisation.findUniqueOrThrow({ where: { id: organisationId }, select: { name: true } });
-      if (!campaign.recipientsReadyAt) await this.fixRecipients(campaign, org.name);
+      const org = await businessVars(this.db.client, organisationId);
+      if (!campaign.recipientsReadyAt) await this.fixRecipients(campaign, org);
       for (;;) {
         if (job.signal.aborted) { await this.releaseCampaign(campaignId, owner); return YIELDED; }
         const batch = await this.db.client.message.findMany({ where: { organisationId, campaignId, status: "QUEUED" }, orderBy: { id: "asc" }, take: 50, select: { id: true, customerId: true, channel: true, purpose: true, sendStartedAt: true } });
@@ -328,7 +340,7 @@ export class MessagingService {
         let progressed = 0;
         for (const m of batch) {
           if (job.signal.aborted) break;
-          const status = await this.sendMessage(m, campaign.template, byId.get(m.customerId) ?? null, org.name, consent.get(m.customerId), config);
+          const status = await this.sendMessage(m, campaign.template, byId.get(m.customerId) ?? null, org, consent.get(m.customerId), config);
           if (status) progressed++;
           if (status === "SENT") await sleep(campaignSendGapMs()); // ≈10 messages a second per campaign
         }
@@ -347,13 +359,13 @@ export class MessagingService {
   }
 
   /** One QUEUED message per recipient, written a page at a time; safe to repeat (unique per campaign and customer). */
-  private async fixRecipients(campaign: { id: string; organisationId: string; channel: ConsentChannel; audience: Prisma.JsonValue; createdByUserId: string | null; template: Template }, orgName: string) {
+  private async fixRecipients(campaign: { id: string; organisationId: string; channel: ConsentChannel; audience: Prisma.JsonValue; createdByUserId: string | null; template: Template }, biz: BusinessVars) {
     const audience = this.Audience.safeParse(campaign.audience ?? {});
     const { organisationId, template } = campaign;
     for await (const customers of this.audiencePages(organisationId, audience.success ? audience.data : {})) {
       await this.db.client.message.createMany({ skipDuplicates: true, data: customers.map((c) => ({
         organisationId, customerId: c.id, campaignId: campaign.id, templateId: template.id, channel: campaign.channel, purpose: template.purpose,
-        toAddress: (campaign.channel === "EMAIL" ? c.email : c.phoneNormalized) ?? "-", body: render(template.body, this.vars(c, orgName)).text, sentByUserId: campaign.createdByUserId,
+        toAddress: (campaign.channel === "EMAIL" ? c.email : c.phoneNormalized) ?? "-", body: render(template.body, this.vars(c, biz)).text, sentByUserId: campaign.createdByUserId,
       })) });
     }
     const total = await this.db.client.message.count({ where: { organisationId, campaignId: campaign.id } });

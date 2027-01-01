@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { isPermission } from "../core/permissions.js";
+import { StarterTemplate } from "../knowledge/knowledge.js";
 
 /**
  * The content of a business template version (BusinessTemplateVersion.definition). Checked when an
@@ -91,6 +92,10 @@ export const TemplateDefinition = z.object({
   roles: z.array(RolePreset).max(20).default([]),
   dashboardWidgets: z.array(Key).max(20).default([]),
   integrations: z.array(z.object({ key: Key, name: Text(120), module: ModuleKey })).max(30).default([]),
+  /** Starter message templates a workspace gets (email ones at sign-up; the rest need a provider's approval first). */
+  messageTemplates: z.array(StarterTemplate).max(20).default([])
+    .refine((list) => new Set(list.map((t) => t.key)).size === list.length, { message: "Each starter message template needs its own key" })
+    .refine((list) => new Set(list.map((t) => t.name.toLowerCase())).size === list.length, { message: "Each starter message template needs its own name" }),
   settings: z.object({
     country: z.string().regex(/^[A-Z]{2}$/).default("IN"),
     currency: z.string().regex(/^[A-Z]{3}$/).default("INR"),

@@ -896,3 +896,30 @@ tr.muted td { color: var(--text-3); }
 .refund-choice legend { font-size: 13px; font-weight: 600; margin-bottom: 8px; padding: 0; }
 .refund-choice label { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-2); cursor: pointer; }
 .refund-choice input { margin: 0; accent-color: var(--primary-strong); }
+
+/* Company knowledge */
+.knowledge { display: grid; gap: 16px; max-width: 920px; }
+.knowledge .panel-title { margin-bottom: 12px; }
+.knowledge .panel-heading .panel-title { margin-bottom: 4px; }
+.knowledge-grid { max-width: none; }
+.knowledge textarea { width: 100%; min-height: 72px; line-height: 1.5; resize: vertical; }
+.knowledge textarea[rows="4"] { min-height: 104px; }
+.knowledge-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr) minmax(0, 0.8fr) 32px; gap: 8px; align-items: center; margin-bottom: 8px; }
+.knowledge-row.faq { grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr) 32px; }
+.knowledge-row.single { grid-template-columns: minmax(0, 1fr) 32px; }
+.knowledge-row input { min-width: 0; height: 40px; padding: 0 12px; border-radius: 12px; font-size: 13px; color: var(--text); background: rgb(255 255 255 / .8); border: 1px solid rgb(32 43 69 / .1); outline: none; transition: border-color .2s, box-shadow .2s; }
+.knowledge-row input:focus { border-color: rgb(14 165 233 / .55); box-shadow: var(--ring); background: #fff; }
+.knowledge-save { display: flex; gap: 12px; align-items: center; }
+@media (max-width: 720px) {
+  .knowledge-row, .knowledge-row.faq { grid-template-columns: minmax(0, 1fr) 32px; }
+  .knowledge-row input:not(:first-child) { grid-column: 1; }
+}
+
+/* Messaging: starters and AI drafts */
+.draft-box { border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin-top: 16px; display: grid; gap: 12px; }
+.draft-box .draft-fields { display: grid; grid-template-columns: 160px 200px minmax(0, 1fr) auto; gap: 8px; align-items: end; }
+.draft-box .field { margin: 0; }
+.draft-notes { margin: 0; padding-left: 18px; color: var(--text-3); font-size: 12px; }
+.starter-row { display: flex; gap: 10px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); }
+.starter-row:first-of-type { border-top: 0; }
+@media (max-width: 720px) { .draft-box .draft-fields { grid-template-columns: minmax(0, 1fr); } }

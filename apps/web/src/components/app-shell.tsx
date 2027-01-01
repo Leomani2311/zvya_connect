@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Bell, Blocks, Building2, Plus, CalendarClock, ChartNoAxesCombined, Kanban, ListPlus, CheckSquare, ChevronDown, ChevronRight, ContactRound, HeartPulse, LayoutDashboard, LogOut, Menu, ScrollText, Search, Settings2, Share2, ShieldCheck, UsersRound, X, Zap, Megaphone, MessageSquare, Plug, Target, CreditCard } from "lucide-react";
+import { Bell, Blocks, BookOpen, Building2, Plus, CalendarClock, ChartNoAxesCombined, Kanban, ListPlus, CheckSquare, ChevronDown, ChevronRight, ContactRound, HeartPulse, LayoutDashboard, LogOut, Menu, ScrollText, Search, Settings2, Share2, ShieldCheck, UsersRound, X, Zap, Megaphone, MessageSquare, Plug, Target, CreditCard } from "lucide-react";
 import { FormEvent, ReactNode, useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { moduleOn, selectOrganisation, useWorkspace } from "@/lib/workspace";
@@ -29,6 +29,7 @@ const manage: NavItem[] = [
   { label: "Fields & sources", href: "/settings/fields", icon: ListPlus },
   { label: "Modules", href: "/settings/modules", icon: Blocks },
   { label: "Automation", href: "/settings/automation", icon: Zap, module: "workflows" },
+  { label: "Company knowledge", href: "/settings/knowledge", icon: BookOpen, module: "communication" },
   { label: "Messaging", href: "/settings/messaging", icon: MessageSquare, module: "communication" },
   { label: "Integrations", href: "/settings/integrations", icon: Plug, module: "integrations" },
   { label: "Lead capture", href: "/settings/lead-capture", icon: Share2, prefix: true },
