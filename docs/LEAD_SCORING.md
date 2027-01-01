@@ -95,7 +95,7 @@ Two layers, each switched on separately.
 | Phase | What | Done when |
 | --- | --- | --- |
 | **0: done** | Full breakdown in the score panel, the rules served by the API, rule tests; Google Ads attribution stored | This release |
-| **1: data** | Enquiry message, product of interest, deal value, structured lost reasons, first response time, UTM on tracked links | Fields captured on every entry path; migrations reversible; tests |
+| **1: data — done, except deal value** | Enquiry message, product of interest, structured lost reasons, first contact time, UTM on tracked links. Deal value waits for decision 2 | Migration `20270101174439_lead_scoring_data` (rollback tested); `test/lead-data.test.ts` |
 | **2: measure** | Daily score snapshots; a report of conversion rate by band | We know how well today's rules predict |
 | **3: model (shadow)** | Nightly training per organisation in the worker, with a minimum of about 200 closed leads and at least 30 won and 30 lost. The model runs next to the rules without being shown | On held-back leads, the model beats the rules on AUC and calibration |
 | **4: model (live)** | Show the model score with its reasons, marked "Predicted", behind the entitlement key `aiLeadScoring` | Staff can see why; switching it off falls back to rules at once |
@@ -147,3 +147,15 @@ Organisations can choose to contribute to, and use, a shared model trained acros
   - the terms and privacy notice for customers need a clause on sharing these numbers, checked for India's DPDP Act;
   - opt-in is a setting with a stored consent record, not a subscription plan feature (no plan mapping until approved, per CLAUDE.md).
 - **Phase:** part of phase 3, trained and checked in shadow first like each organisation's own model.
+
+## Phase 1: what is captured now
+
+| Data | Where it comes from | Stored in |
+| --- | --- | --- |
+| Enquiry message | Enquiry form ("How can we help?"), New enquiry and lead forms, the lead panel, the API (`enquiryMessage`), Google Ads form questions ("Question: answer" lines) | `Lead.enquiryMessage`, up to 2,000 characters |
+| Product of interest | New enquiry and lead forms, the lead panel, the API (`productId`) | `Lead.productId`, a Company knowledge product of the same organisation. Deleting the product clears it |
+| Lost reason | Asked whenever a lead moves to a lost stage: price, not the right time, chose someone else, stopped responding, not a fit, no longer needed, spam or duplicate, other; plus an optional note | `Lead.lostReasonCode` (a lost lead only, checked by the database), `Lead.lostReason` |
+| First contact | The first stage move, personal message sent or appointment booked. Campaign messages don't count. Set once | `Lead.firstContactAt`; existing leads were filled in from their first stage move |
+| Campaign tags | `utm_*` tags on tracked links (source, medium, campaign, content, term) | `Lead.sourceDetail.utm` |
+
+The Leads board shows how long each uncontacted lead has waited. The list shows time to first contact. Enquiry messages are customer data: they stay in the organisation (row-level security), are never sent to AI until decision 1 is made, and will be removed along with the customer when erasure is built.

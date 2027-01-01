@@ -1,3 +1,4 @@
+import { markFirstContact } from "../crm/first-contact.js";
 import { BadRequestException, ConflictException, Inject, Injectable, Logger, NotFoundException, Optional } from "@nestjs/common";
 import { randomUUID } from "node:crypto";
 import { hostname } from "node:os";
@@ -407,7 +408,7 @@ export class MessagingService {
    * a patient is worse than a missing one. Returns the final status, or null if another run claimed it.
    */
   private async sendMessage(
-    message: { id: string; channel: ConsentChannel; purpose: MessagePurpose; sendStartedAt: Date | null },
+    message: { id: string; organisationId?: string; customerId: string; campaignId?: string | null; channel: ConsentChannel; purpose: MessagePurpose; sendStartedAt: Date | null },
     template: Template | null, customer: Recipient | null, biz: Business, consent: string | undefined, config: ChannelConfig | null, personVars: CustomerVars = {},
   ): Promise<MessageStatus | null> {
     const finish = async (data: { status: MessageStatus; error?: string; blockedReason?: string; providerMessageId?: string | null }) => {
@@ -436,7 +437,11 @@ export class MessagingService {
       const result = message.channel === "EMAIL" ? await this.providers.email(config.sender, req)
         : message.channel === "SMS" ? await this.providers.sms(config.sender, creds, req)
         : await this.providers.whatsapp(config.sender, creds, req);
-      return await finish({ status: "SENT", providerMessageId: result.providerMessageId || null });
+      const sent = await finish({ status: "SENT", providerMessageId: result.providerMessageId || null });
+      // A personal message is contact; a campaign sent to many people is not (the campaign path passes
+      // neither field, and a single send passes campaignId: null).
+      if (message.organisationId && message.campaignId === null) await markFirstContact(this.db.client, message.organisationId, { customerId: message.customerId }).catch((e: Error) => this.log.warn({ msg: "first contact not recorded", messageId: message.id, error: e.message }));
+      return sent;
     } catch (e) {
       const error = e instanceof ProviderError ? e.message : "Sending failed";
       if (!(e instanceof ProviderError)) this.log.warn({ msg: "send failed", messageId: message.id, error: (e as Error).message });

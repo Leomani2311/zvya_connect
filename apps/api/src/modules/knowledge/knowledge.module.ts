@@ -100,7 +100,11 @@ export class KnowledgeService {
   }
 
   async deleteProduct(ctx: Ctx, id: string) {
-    return this.deleteItem(ctx, "product", id, (tx) => tx.knowledgeProduct.deleteMany({ where: { organisationId: ctx.organisationId, id } }));
+    // Leads interested in it keep everything else; their product of interest is cleared.
+    return this.deleteItem(ctx, "product", id, async (tx) => {
+      await tx.lead.updateMany({ where: { organisationId: ctx.organisationId, productId: id }, data: { productId: null } });
+      return tx.knowledgeProduct.deleteMany({ where: { organisationId: ctx.organisationId, id } });
+    });
   }
 
   async createStory(ctx: Ctx, input: unknown) {

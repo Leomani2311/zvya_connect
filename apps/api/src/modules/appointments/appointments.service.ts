@@ -1,3 +1,4 @@
+import { markFirstContact } from "../crm/first-contact.js";
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from "@nestjs/common";
 import { z } from "zod";
 import type { AppointmentStatus, Prisma } from "@zyva/database";
@@ -104,6 +105,7 @@ export class AppointmentsService {
         title: data.title, startsAt: data.startsAt, endsAt, reminderMinutesBefore: data.reminderMinutesBefore,
       } });
       const reminderTaskId = await this.syncReminder(tx, appointment, customer.fullName);
+      await markFirstContact(tx, organisationId, appointment.leadId ? { leadId: appointment.leadId } : { customerId: appointment.customerId });
       await this.audit.record(ctx, { action: "appointment.created", objectType: "Appointment", objectId: appointment.id }, tx);
       const saved = reminderTaskId ? await tx.appointment.update({ where: { id: appointment.id }, data: { reminderTaskId } }) : appointment;
       await this.webhooks.emit(tx, organisationId, "appointment.created", hookPayload(saved));

@@ -13,6 +13,8 @@ export default function CapturePage() {
   const [phone, setPhone] = useState("");
   const [email, setEmail] = useState("");
   const [city, setCity] = useState("");
+  const [message, setMessage] = useState("");
+  const [utm, setUtm] = useState<Record<string, string> | undefined>(undefined);
   const [contactConsent, setContactConsent] = useState(false); // never pre-ticked
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
@@ -20,7 +22,10 @@ export default function CapturePage() {
 
   // ?source= marks a tracked link (e.g. ChatGPT ads); the server only accepts known sources.
   const [source, setSource] = useState<string | undefined>(undefined);
-  useEffect(() => { const q = new URLSearchParams(window.location.search); setKey(q.get("key") ?? ""); setSource(q.get("source")?.slice(0, 40) || undefined); }, []);
+  useEffect(() => { const q = new URLSearchParams(window.location.search); setKey(q.get("key") ?? ""); setSource(q.get("source")?.slice(0, 40) || undefined);
+    // Campaign tags on an ad's link (utm_campaign and the like) say which campaign the enquiry came from.
+    const tags = Object.fromEntries(["utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term"].flatMap((k) => { const v = q.get(k)?.trim().slice(0, 100); return v ? [[k, v]] : []; }));
+    setUtm(Object.keys(tags).length ? tags : undefined); }, []);
 
   useEffect(() => {
     if (key === null) return;
@@ -36,7 +41,7 @@ export default function CapturePage() {
     try {
       await api(`/public/lead-capture/${encodeURIComponent(key ?? "")}`, {
         method: "POST",
-        body: JSON.stringify({ fullName: name, phone: phone || undefined, email: email || undefined, city: city || undefined, contactConsent, source, website: String(form.get("website") || "") }),
+        body: JSON.stringify({ fullName: name, phone: phone || undefined, email: email || undefined, city: city || undefined, message: message.trim() || undefined, utm, contactConsent, source, website: String(form.get("website") || "") }),
       });
       setDone(true);
     } catch (e) {
@@ -59,6 +64,7 @@ export default function CapturePage() {
         <label className="field"><span>Phone</span><input type="tel" maxLength={32} value={phone} onChange={(e) => setPhone(e.target.value)} /></label>
         <label className="field"><span>Email</span><input type="email" maxLength={320} value={email} onChange={(e) => setEmail(e.target.value)} /></label>
         <label className="field"><span>City (optional)</span><input maxLength={100} value={city} onChange={(e) => setCity(e.target.value)} /></label>
+        <label className="field"><span>How can we help? (optional)</span><textarea rows={3} maxLength={2000} value={message} onChange={(e) => setMessage(e.target.value)} placeholder="What you're looking for, and when" /></label>
         {info && <label className="public-consent" style={{ display: "flex", gap: 8, alignItems: "flex-start", fontSize: 13 }}>
           <input type="checkbox" checked={contactConsent} onChange={(e) => setContactConsent(e.target.checked)} style={{ marginTop: 3 }} />
           <span>{info.consentText} (Optional.)</span>

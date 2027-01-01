@@ -31,10 +31,20 @@ const GoogleLead = z.object({
   adgroup_id: z.union([z.string(), z.number()]).optional(),
   creative_id: z.union([z.string(), z.number()]).optional(),
   gcl_id: z.string().max(300).optional(),
-  user_column_data: z.array(z.object({ column_id: z.string().max(80).optional(), string_value: z.string().max(500).optional() }).passthrough()).max(100).default([]),
+  user_column_data: z.array(z.object({ column_id: z.string().max(80).optional(), column_name: z.string().max(300).optional(), string_value: z.string().max(500).optional() }).passthrough()).max(100).default([]),
 }).passthrough();
 
 /** Turns Google's columns into the fields a lead needs. */
+/** Google's contact columns; every other answered column is a question the advertiser asked. */
+const CONTACT_COLUMNS = new Set(["FULL_NAME", "FIRST_NAME", "LAST_NAME", "EMAIL", "WORK_EMAIL", "PHONE_NUMBER", "WORK_PHONE", "CITY", "POSTAL_CODE", "REGION", "COUNTRY", "STREET_ADDRESS"]);
+
+/** Answers to the form's own questions, as "Question: answer" lines, for the lead's enquiry message. */
+export function googleLeadAnswers(columns: Array<{ column_id?: string; column_name?: string; string_value?: string }>) {
+  const lines = columns.filter((c) => c.string_value?.trim() && !(c.column_id && CONTACT_COLUMNS.has(c.column_id)))
+    .map((c) => `${(c.column_name || c.column_id || "Answer").trim()}: ${c.string_value!.trim()}`);
+  return lines.length ? lines.join("\n").slice(0, 2000) : undefined;
+}
+
 export function googleLeadFields(columns: Array<{ column_id?: string; string_value?: string }>) {
   const get = (...ids: string[]) => columns.find((c) => c.column_id && ids.includes(c.column_id) && c.string_value?.trim())?.string_value?.trim();
   const name = get("FULL_NAME") ?? [get("FIRST_NAME"), get("LAST_NAME")].filter(Boolean).join(" ");
@@ -125,7 +135,7 @@ export class AdLeadsService {
       // Ad attribution for reports and, later, scoring: campaign, ad group, ad, form and click IDs (no personal data).
       const id = (v: string | number | undefined) => (v === undefined ? undefined : String(v).slice(0, 64));
       const sourceDetail = Object.fromEntries(Object.entries({ platform: "google_ads", campaignId: id(body.campaign_id), adGroupId: id(body.adgroup_id), creativeId: id(body.creative_id), formId: id(body.form_id), gclid: body.gcl_id?.slice(0, 300) }).filter(([, v]) => v !== undefined)) as Record<string, string>;
-      await this.crm.receiveLead(org, { ...fields, source: connection.sourceName, via: "google ads", sourceDetail }, async (tx, leadId) => {
+      await this.crm.receiveLead(org, { ...fields, source: connection.sourceName, via: "google ads", sourceDetail, enquiryMessage: googleLeadAnswers(body.user_column_data) }, async (tx, leadId) => {
         await tx.adLeadReceipt.create({ data: { organisationId: org.id, connectionId: connection.id, externalId: body.lead_id, leadId } });
         await tx.adLeadConnection.update({ where: { id: connection.id }, data: { leadCount: { increment: 1 }, lastLeadAt: new Date() } });
       });

@@ -655,6 +655,14 @@ model Lead {
   convertedAt    DateTime?
   lostAt         DateTime?
   lostReason     String?        @db.VarChar(240)
+  /// Why it was lost, from a fixed list, so reports and scoring can count it. lostReason holds any note.
+  lostReasonCode LostReasonCode?
+  /// What the person wrote or asked for, in their words (form message, ad form answers, staff notes).
+  enquiryMessage String?        @db.VarChar(2000)
+  /// The product or service they're interested in (Company knowledge).
+  productId      String?        @db.Uuid
+  /// First time the business acted on the lead: a stage move, a message sent or an appointment booked.
+  firstContactAt DateTime?
   customFields   Json?
   createdAt      DateTime       @default(now())
   updatedAt      DateTime       @updatedAt
@@ -665,6 +673,7 @@ model Lead {
   stage          LeadStage      @relation(fields: [organisationId, stageId], references: [organisationId, id], onDelete: Restrict)
   assignedUser   User?          @relation("LeadAssignee", fields: [assignedUserId], references: [id], onDelete: SetNull)
   teamCategory   TeamCategory?  @relation(fields: [organisationId, teamCategoryId], references: [organisationId, id], onDelete: Restrict)
+  product        KnowledgeProduct? @relation(fields: [organisationId, productId], references: [organisationId, id], onDelete: Restrict)
   events         LeadEvent[]
   tasks          FollowUpTask[]
   appointments   Appointment[]
@@ -674,6 +683,18 @@ model Lead {
   @@index([organisationId, assignedUserId, status])
   @@index([organisationId, followUpAt])
   @@index([organisationId, teamCategoryId, status])
+  @@index([organisationId, productId])
+}
+
+enum LostReasonCode {
+  PRICE
+  TIMING
+  COMPETITOR
+  NO_RESPONSE
+  NOT_A_FIT
+  NO_LONGER_NEEDED
+  SPAM_OR_DUPLICATE
+  OTHER
 }
 
 model LeadEvent {
@@ -1989,6 +2010,7 @@ model KnowledgeProduct {
   createdAt        DateTime     @default(now())
   updatedAt        DateTime     @updatedAt
   organisation     Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  leads            Lead[]
 
   @@unique([organisationId, id])
   @@index([organisationId, position])
@@ -2079,6 +2101,7 @@ model AdLeadConnection {
   organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
   receipts       AdLeadReceipt[]
 
+  @@unique([organisationId, id])
   @@unique([organisationId, platform])
 }
 
@@ -2090,7 +2113,8 @@ model AdLeadReceipt {
   externalId     String           @db.VarChar(200)
   leadId         String?          @db.Uuid
   createdAt      DateTime         @default(now())
-  connection     AdLeadConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  /// Includes the organisation, so a receipt can only point at its own organisation's connection.
+  connection     AdLeadConnection @relation(fields: [organisationId, connectionId], references: [organisationId, id], onDelete: Cascade)
 
   @@unique([connectionId, externalId])
   @@index([organisationId])

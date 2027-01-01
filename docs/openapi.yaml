@@ -712,7 +712,7 @@ paths:
       tags: ["leads"]
       security: 
         - session: []
-      description: "Requires an active membership. Permission: `records.write`. Body (JSON): fullName, phone? | email?, source, pipelineId?, priority?, branchId?, assignedUserId?, teamCategoryId?, customFields?."
+      description: "Requires an active membership. Permission: `records.write`. Body (JSON): fullName, phone? | email?, source, pipelineId?, priority?, branchId?, assignedUserId?, teamCategoryId?, enquiryMessage? (≤ 2000), productId? (Company knowledge product; PRODUCT_NOT_FOUND), customFields?."
       parameters:
         - { name: organisationId, in: path, required: true, schema: { type: string } }
       requestBody:
@@ -741,7 +741,7 @@ paths:
       tags: ["leads"]
       security: 
         - session: []
-      description: "Requires an active membership. Permission: `records.write`. Body (JSON): stageId?, assignedUserId?, teamCategoryId?, priority?, followUpAt?, status?, lostReason?, customFields?."
+      description: "Requires an active membership. Permission: `records.write`. Body (JSON): stageId?, assignedUserId?, teamCategoryId?, priority?, followUpAt?, status?, lostReason?, lostReasonCode? (PRICE, TIMING, COMPETITOR, NO_RESPONSE, NOT_A_FIT, NO_LONGER_NEEDED, SPAM_OR_DUPLICATE, OTHER; a lost lead only: LOST_REASON_NOT_LOST), enquiryMessage?, productId?, customFields?. The first stage move sets firstContactAt."
       parameters:
         - { name: organisationId, in: path, required: true, schema: { type: string } }
         - { name: leadId, in: path, required: true, schema: { type: string } }
@@ -2018,7 +2018,7 @@ paths:
       summary: "Submit the public enquiry form (8/min per IP; body ≤ 16 KB; optional unticked consent box)"
       tags: ["public"]
       security: []
-      description: "Body (JSON): fullName, phone? | email?, city?, contactConsent?, source? (google-business-profile, chatgpt-ads, google-ads, meta-ads; anything else counts as Website), website (honeypot)."
+      description: "Body (JSON): fullName, phone? | email?, city?, message? (≤ 2000, kept as the enquiry message), utm? ({ utm_source, utm_medium, utm_campaign, utm_content, utm_term }, others ignored), contactConsent?, source? (google-business-profile, chatgpt-ads, google-ads, meta-ads; anything else counts as Website), website (honeypot)."
       parameters:
         - { name: key, in: path, required: true, schema: { type: string } }
       requestBody:

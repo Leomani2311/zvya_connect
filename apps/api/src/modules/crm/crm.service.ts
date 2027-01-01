@@ -29,6 +29,7 @@ const LeadInput = z.object({
   assignedUserId: z.uuid().optional().nullable(), teamCategoryId: z.uuid().optional().nullable(), source: z.string().trim().min(1).max(80),
   priority: z.enum(["LOW", "NORMAL", "HIGH", "URGENT"]).default("NORMAL"), followUpAt: z.coerce.date().optional().nullable(),
   customFields: z.record(z.string(), z.unknown()).optional(),
+  enquiryMessage: z.string().trim().max(2000).optional(), productId: z.uuid().optional().nullable(),
 });
 /** One-step enquiry capture (walk-in, phone call…): finds or creates the customer, then opens a lead. */
 const QuickLeadInput = z.object({
@@ -43,7 +44,12 @@ const QuickLeadInput = z.object({
   teamCategoryId: z.uuid().optional().nullable(),
   priority: z.enum(["LOW", "NORMAL", "HIGH", "URGENT"]).default("NORMAL"),
   customFields: z.record(z.string(), z.unknown()).optional(),
+  enquiryMessage: z.string().trim().max(2000).optional(), productId: z.uuid().optional().nullable(),
 }).refine((v) => Boolean(v.phone || v.email), { message: "Add a phone number or email address" });
+/** Why a lead was lost, as a fixed list (Lead.lostReasonCode). */
+export const LOST_REASONS = ["PRICE", "TIMING", "COMPETITOR", "NO_RESPONSE", "NOT_A_FIT", "NO_LONGER_NEEDED", "SPAM_OR_DUPLICATE", "OTHER"] as const;
+/** Campaign tags a tracked link may carry; kept in Lead.sourceDetail. No personal data. */
+const UTM_KEYS = ["utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term"] as const;
 const TaskInput = z.object({
   title: z.string().trim().min(1).max(180), dueAt: z.coerce.date(),
   customerId: z.uuid().optional().nullable(), leadId: z.uuid().optional().nullable(),
@@ -182,8 +188,10 @@ export class CrmService {
       contactConsent: z.boolean().optional(),
       // Which tracked link the person came from (e.g. ?source=chatgpt-ads). Only known keys count.
       source: z.string().max(40).optional(),
+      message: z.string().trim().max(2000).optional(),
+      utm: z.record(z.string(), z.string().max(200)).optional(),
     }).refine((value) => Boolean(value.phone || value.email), { message: "Add a phone number or email address" });
-    const data = parse(schema, input);
+    const { message, utm, ...data } = parse(schema, input);
     if (data.website) return { accepted: true };
     const source = (data.source && TRACKED_SOURCES[data.source]) || "Website";
     if (!z.uuid().safeParse(publicKey).success) throw new NotFoundException();
@@ -192,7 +200,8 @@ export class CrmService {
       where: { publicLeadKey: publicKey, status: "ACTIVE", deletedAt: null }, select: { id: true, name: true, privacyNoticeUrl: true, privacyNoticeVersion: true, featureOverrides: true },
     }));
     if (!organisation || !(await organisationFeatures(organisation.id, organisation.featureOverrides)).leadCapture) throw new NotFoundException();
-    return this.receiveLead(organisation, { ...data, source, via: "website form" });
+    const tags = Object.fromEntries(UTM_KEYS.flatMap((k) => (utm?.[k]?.trim() ? [[k.slice(4), utm[k].trim().slice(0, 100)]] : [])));
+    return this.receiveLead(organisation, { ...data, source, via: "website form", enquiryMessage: message || undefined, ...(Object.keys(tags).length ? { sourceDetail: { platform: "form", utm: tags } } : {}) });
   }
 
   /**
@@ -202,7 +211,7 @@ export class CrmService {
    */
   async receiveLead(
     organisation: { id: string; privacyNoticeUrl: string | null; privacyNoticeVersion: string | null },
-    data: { fullName: string; phone?: string; email?: string; city?: string; contactConsent?: boolean; source: string; via: string; sourceDetail?: Prisma.InputJsonObject },
+    data: { fullName: string; phone?: string; email?: string; city?: string; contactConsent?: boolean; source: string; via: string; sourceDetail?: Prisma.InputJsonObject; enquiryMessage?: string },
     onCreated?: (tx: Prisma.TransactionClient, leadId: string) => Promise<void>,
   ) {
     const { source } = data;
@@ -253,7 +262,7 @@ export class CrmService {
       } });
       const lead = await tx.lead.create({ data: {
         organisationId, branchId: branch?.id, customerId: contact.id, stageId: stage.id,
-        source, ...(data.sourceDetail ? { sourceDetail: data.sourceDetail } : {}), priority: "NORMAL", status: "OPEN",
+        source, ...(data.sourceDetail ? { sourceDetail: data.sourceDetail } : {}), ...(data.enquiryMessage ? { enquiryMessage: data.enquiryMessage.slice(0, 2000) } : {}), priority: "NORMAL", status: "OPEN",
       } });
       await tx.leadEvent.create({ data: { organisationId, leadId: lead.id, eventType: "CREATED", toValue: stage.id } });
       await recordConsent(tx, contact.id, lead.id);
@@ -492,7 +501,7 @@ export class CrmService {
         ...(filters.assignedUserId ? { assignedUserId: filters.assignedUserId } : {}),
         ...(filters.source ? { source: filters.source } : {}),
         ...(filters.teamCategoryId ? { teamCategoryId: filters.teamCategoryId === "none" ? null : filters.teamCategoryId } : {}),
-      }, include: { customer: true, stage: true, assignedUser: { select: { id: true, fullName: true } }, teamCategory: { select: { id: true, name: true, color: true } } },
+      }, include: { customer: true, stage: true, assignedUser: { select: { id: true, fullName: true } }, teamCategory: { select: { id: true, name: true, color: true } }, product: { select: { id: true, name: true } } },
       orderBy: [...NEWEST_FIRST], take: filters.limit + 1,
       ...(filters.cursor ? { cursor: { id: filters.cursor }, skip: 1 } : {}),
     });
@@ -511,6 +520,7 @@ export class CrmService {
       data.branchId && this.assertBranch(organisationId, data.branchId),
       data.assignedUserId && this.assertMember(organisationId, data.assignedUserId),
       data.teamCategoryId && this.assertCategory(organisationId, data.teamCategoryId),
+      data.productId && this.assertProduct(organisationId, data.productId),
     ]);
     return this.db.client.$transaction(async (tx) => {
       const lead = await this.insertLead(tx, ctx, { ...rest, ...(customFields ? { customFields } : {}) }, stage);
@@ -550,6 +560,7 @@ export class CrmService {
       data.branchId && this.assertBranch(organisationId, data.branchId),
       data.assignedUserId && this.assertMember(organisationId, data.assignedUserId),
       data.teamCategoryId && this.assertCategory(organisationId, data.teamCategoryId),
+      data.productId && this.assertProduct(organisationId, data.productId),
     ]);
     if (!stage) throw new BadRequestException("That pipeline has no open stage");
     const created = await this.db.client.$transaction(async (tx) => {
@@ -569,6 +580,7 @@ export class CrmService {
       const lead = await this.insertLead(tx, ctx, {
         customerId: customer.id, source: data.source, priority: data.priority,
         branchId: data.branchId ?? null, assignedUserId: data.assignedUserId ?? null, teamCategoryId: data.teamCategoryId ?? null, ...(customFields ? { customFields } : {}),
+        enquiryMessage: data.enquiryMessage || null, productId: data.productId ?? null,
       }, stage);
       await this.emitLeadCreated(tx, organisationId, lead, customer, !existingCustomer);
       return { lead, customer, existingCustomer };
@@ -583,6 +595,8 @@ export class CrmService {
       stageId: z.uuid().optional(), assignedUserId: z.uuid().nullable().optional(), teamCategoryId: z.uuid().nullable().optional(),
       priority: z.enum(["LOW", "NORMAL", "HIGH", "URGENT"]).optional(), followUpAt: z.coerce.date().nullable().optional(),
       status: z.enum(["OPEN", "CONVERTED", "LOST"]).optional(), lostReason: z.string().max(240).optional(),
+      lostReasonCode: z.enum(LOST_REASONS).nullable().optional(),
+      enquiryMessage: z.string().trim().max(2000).nullable().optional(), productId: z.uuid().nullable().optional(),
       customFields: z.record(z.string(), z.unknown()).optional(),
     });
     const { status: requestedStatus, customFields: fieldInput, ...data } = parse(schema, input);
@@ -590,6 +604,7 @@ export class CrmService {
       this.db.client.lead.findFirst({ where: { organisationId, id, deletedAt: null }, include: { stage: true } }),
       data.assignedUserId && this.assertMember(organisationId, data.assignedUserId),
       data.teamCategoryId && this.assertCategory(organisationId, data.teamCategoryId),
+      data.productId && this.assertProduct(organisationId, data.productId),
     ]);
     if (!current) throw new NotFoundException();
     const customFields = await resolveCustomFields(this.db.client, organisationId, "LEAD", fieldInput, current.customFields, "update");
@@ -601,7 +616,8 @@ export class CrmService {
     else if (requestedStatus && requestedStatus !== statusForStage(stage)) stage = await this.stageForStatus(organisationId, current.stage.pipelineId, requestedStatus);
     const status = statusForStage(stage);
     if (requestedStatus && requestedStatus !== status) throw new BadRequestException(`Stage "${stage.name}" does not match status ${requestedStatus}`);
-    if (data.lostReason !== undefined && status !== "LOST") throw new BadRequestException("A lost reason can only be set on a lost lead");
+    if ((data.lostReason !== undefined || data.lostReasonCode) && status !== "LOST") throw new BadRequestException({ code: "LOST_REASON_NOT_LOST", message: "A lost reason can only be set on a lost lead" });
+    if (data.enquiryMessage === "") data.enquiryMessage = null;
 
     const now = new Date();
     const result = await this.db.client.$transaction(async (tx) => {
@@ -610,8 +626,9 @@ export class CrmService {
         ...(status !== current.status ? {
           convertedAt: status === "CONVERTED" ? now : null,
           lostAt: status === "LOST" ? now : null,
-          ...(status !== "LOST" ? { lostReason: null } : {}),
+          ...(status !== "LOST" ? { lostReason: null, lostReasonCode: null } : {}),
         } : {}),
+        ...(stage.id !== current.stageId && !current.firstContactAt ? { firstContactAt: now } : {}),
       } });
       const actorUserId = ctx.userId;
       const events: Prisma.LeadEventCreateManyInput[] = [];
@@ -636,7 +653,7 @@ export class CrmService {
     requireUuid(id);
     const lead = await this.db.client.lead.findFirst({ where: { organisationId, id, deletedAt: null }, include: {
       customer: true, stage: true, events: { orderBy: { createdAt: "desc" } },
-      assignedUser: { select: { id: true, fullName: true } }, teamCategory: { select: { id: true, name: true, color: true } },
+      assignedUser: { select: { id: true, fullName: true } }, teamCategory: { select: { id: true, name: true, color: true } }, product: { select: { id: true, name: true } },
     } });
     if (!lead) throw new NotFoundException();
     return lead;
@@ -705,6 +722,11 @@ export class CrmService {
   private async assertMember(organisationId: string, userId: string) {
     if (!await this.db.client.membership.findFirst({ where: { organisationId, userId, status: "ACTIVE" }, select: { id: true } })) throw new BadRequestException("Assignee is not an active member of this organisation");
   }
+  private async assertProduct(organisationId: string, productId: string) {
+    const found = await this.db.client.knowledgeProduct.findFirst({ where: { organisationId, id: productId }, select: { id: true } });
+    if (!found) throw new BadRequestException({ code: "PRODUCT_NOT_FOUND", message: "That product isn't in this organisation's Company knowledge" });
+  }
+
   private async assertCategory(organisationId: string, teamCategoryId: string) {
     if (!await this.db.client.teamCategory.findFirst({ where: { organisationId, id: teamCategoryId }, select: { id: true } })) throw new BadRequestException("Team category not found in this organisation");
   }
