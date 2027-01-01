@@ -37,6 +37,7 @@ const QuickLeadInput = z.object({
   phone: z.string().trim().max(32).optional(),
   email: z.email().trim().max(320).optional(),
   city: z.string().trim().max(100).optional(),
+  companyName: z.string().trim().max(200).optional(),
   source: z.string().trim().min(1).max(80),
   pipelineId: z.uuid().optional(),
   branchId: z.uuid().optional().nullable(),
@@ -554,7 +555,7 @@ export class CrmService {
    * phone or email (so repeat callers do not create duplicates), then opens a lead in the
    * first open stage of the chosen (or default) pipeline.
    */
-  async quickLead(ctx: Ctx, input: unknown) {
+  async quickLead(ctx: Ctx, input: unknown, internal: { sourceDetail?: Prisma.InputJsonObject } = {}) {
     const { organisationId } = ctx;
     const { customFields: fieldInput, pipelineId, ...data } = parse(QuickLeadInput, input);
     const phoneNormalized = normalizePhone(data.phone);
@@ -578,14 +579,14 @@ export class CrmService {
         await assertWithinLimit(tx, organisationId, "customers");
         customer = await tx.customer.create({ data: {
           organisationId, fullName: data.fullName, phone: data.phone ?? null, phoneNormalized, email, emailNormalized: email,
-          city: data.city ?? null, source: data.source, branchId: data.branchId ?? null, assignedUserId: data.assignedUserId ?? null,
+          city: data.city ?? null, companyName: data.companyName || null, source: data.source, branchId: data.branchId ?? null, assignedUserId: data.assignedUserId ?? null,
         } });
         await this.audit.record(ctx, { action: "customer.created", objectType: "Customer", objectId: customer.id, metadata: { via: "quick_lead" } }, tx);
       }
       const lead = await this.insertLead(tx, ctx, {
         customerId: customer.id, source: data.source, priority: data.priority,
         branchId: data.branchId ?? null, assignedUserId: data.assignedUserId ?? null, teamCategoryId: data.teamCategoryId ?? null, ...(customFields ? { customFields } : {}),
-        enquiryMessage: data.enquiryMessage || null, productId: data.productId ?? null,
+        enquiryMessage: data.enquiryMessage || null, productId: data.productId ?? null, ...(internal.sourceDetail ? { sourceDetail: internal.sourceDetail } : {}),
       }, stage);
       await this.emitLeadCreated(tx, organisationId, lead, customer, !existingCustomer);
       return { lead, customer, existingCustomer };

@@ -1527,6 +1527,175 @@ paths:
       responses:
         "2XX": { description: OK }
         "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/prospecting/connection:
+    get:
+      summary: "Is a Google Maps key connected: key hint, requests made, last used; never the key"
+      tags: ["prospecting"]
+      security: 
+        - session: []
+      description: "Requires an active membership and the `prospecting` feature. Permission: `prospects.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    put:
+      summary: "Save the business's Google Maps key { apiKey }, after Google accepts a test request (MAPS_REQUEST_FAILED with reason KEY_REJECTED / QUOTA / UNAVAILABLE)"
+      tags: ["prospecting"]
+      security: 
+        - session: []
+      description: "Requires an active membership and the `prospecting` feature. Permission: `integrations.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: "Remove the Google Maps key"
+      tags: ["prospecting"]
+      security: 
+        - session: []
+      description: "Requires an active membership and the `prospecting` feature. Permission: `integrations.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/prospecting/search:
+    post:
+      summary: "Search Google Maps { query, pageToken? }: up to 20 live results, each with the lists it's saved to; shown with Google attribution, not stored (MAPS_NOT_CONNECTED)"
+      tags: ["prospecting"]
+      security: 
+        - session: []
+      description: "Requires an active membership and the `prospecting` feature. Permission: `prospects.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/prospecting/lists:
+    get:
+      summary: "Prospect lists with counts by status"
+      tags: ["prospecting"]
+      security: 
+        - session: []
+      description: "Requires an active membership and the `prospecting` feature. Permission: `prospects.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    post:
+      summary: "Create a list { name } (PROSPECT_LIST_NAME_TAKEN)"
+      tags: ["prospecting"]
+      security: 
+        - session: []
+      description: "Requires an active membership and the `prospecting` feature. Permission: `prospects.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/prospecting/lists/{listId}:
+    patch:
+      summary: "Rename a list { name }"
+      tags: ["prospecting"]
+      security: 
+        - session: []
+      description: "Requires an active membership and the `prospecting` feature. Permission: `prospects.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: listId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: "Delete a list and its prospects; leads made from them stay"
+      tags: ["prospecting"]
+      security: 
+        - session: []
+      description: "Requires an active membership and the `prospecting` feature. Permission: `prospects.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: listId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/prospecting/lists/{listId}/prospects:
+    get:
+      summary: "A page of 25 prospects (?status, ?page), each with its place looked up live on Google; place is null if Google can't be reached"
+      tags: ["prospecting"]
+      security: 
+        - session: []
+      description: "Requires an active membership and the `prospecting` feature. Permission: `prospects.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: listId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    post:
+      summary: "Save places { placeIds: up to 20 } to the list; only place IDs are stored; already saved ones are skipped (PROSPECT_LIST_FULL at 1,000)"
+      tags: ["prospecting"]
+      security: 
+        - session: []
+      description: "Requires an active membership and the `prospecting` feature. Permission: `prospects.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: listId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/prospecting/prospects/{prospectId}:
+    get:
+      summary: "One prospect with live details from Google (phone, website, rating)"
+      tags: ["prospecting"]
+      security: 
+        - session: []
+      description: "Requires an active membership and the `prospecting` feature. Permission: `prospects.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: prospectId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    patch:
+      summary: "Update { status: NEW | CONTACTED | NOT_INTERESTED, notes, ownerUserId } (PROSPECT_CONVERTED)"
+      tags: ["prospecting"]
+      security: 
+        - session: []
+      description: "Requires an active membership and the `prospecting` feature. Permission: `prospects.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: prospectId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: "Remove a prospect from its list"
+      tags: ["prospecting"]
+      security: 
+        - session: []
+      description: "Requires an active membership and the `prospecting` feature. Permission: `prospects.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: prospectId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/prospecting/prospects/{prospectId}/convert:
+    post:
+      summary: "Make a customer and lead from details a team member confirmed (quick-lead fields plus companyName); source is Google Maps. Also needs records.write (PROSPECT_CONVERTED)"
+      tags: ["prospecting"]
+      security: 
+        - session: []
+      description: "Requires an active membership and the `prospecting` feature. Permission: `prospects.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: prospectId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
   /organisations/{organisationId}/ad-leads:
     get:
       summary: "Ad platform connections (Google Ads): status, lead count, last lead and test; never the key"

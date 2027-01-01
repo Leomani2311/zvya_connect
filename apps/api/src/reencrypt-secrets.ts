@@ -16,6 +16,9 @@ const columns: Column[] = [
   { label: "ChannelConfig.credentialsEnc", purpose: "channel-credentials",
     rows: async () => (await prisma.channelConfig.findMany({ where: { credentialsEnc: { not: null } }, select: { id: true, credentialsEnc: true } })).map((r) => ({ id: r.id, value: r.credentialsEnc })),
     save: async (id, from, to) => (await prisma.channelConfig.updateMany({ where: { id, credentialsEnc: from }, data: { credentialsEnc: to } })).count },
+  { label: "PlacesConnection.keyEnc", purpose: "maps-api-key",
+    rows: async () => (await prisma.placesConnection.findMany({ select: { id: true, keyEnc: true } })).map((r) => ({ id: r.id, value: r.keyEnc })),
+    save: async (id, from, to) => (await prisma.placesConnection.updateMany({ where: { id, keyEnc: from }, data: { keyEnc: to } })).count },
 ];
 
 async function main() {

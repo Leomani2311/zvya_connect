@@ -11,6 +11,7 @@ export const PERMISSIONS = {
   "customers.import": { group: "Records", label: "Import customers", description: "Upload customer lists from CSV" },
   "customers.export": { group: "Records", label: "Export customers", description: "Download the customer list as CSV" },
   "customers.merge": { group: "Records", label: "Merge duplicates", description: "Combine duplicate customer records" },
+  "prospects.manage": { group: "Marketing", label: "Prospect for new business", description: "Search Google Maps, manage prospect lists and turn prospects into leads" },
   "campaigns.manage": { group: "Marketing", label: "Run campaigns", description: "Send campaigns and manage message templates" },
   "reports.insights": { group: "Reports", label: "Generate AI insights", description: "Ask for AI summaries of report data" },
   "reports.spend": { group: "Reports", label: "Enter marketing spend", description: "Record spend per lead source for cost reports" },
@@ -31,8 +32,8 @@ export type BuiltInRole = Exclude<MembershipRole, "CUSTOM">;
 export const BUILT_IN_ROLES: Record<BuiltInRole, { label: string; permissions: readonly Permission[] }> = {
   OWNER: { label: "Owner", permissions: PERMISSION_KEYS },
   ADMIN: { label: "Admin", permissions: PERMISSION_KEYS },
-  MARKETING_MANAGER: { label: "Marketing manager", permissions: ["records.write", "customers.import", "campaigns.manage", "reports.insights", "reports.spend"] },
-  SALES_MANAGER: { label: "Sales manager", permissions: ["records.write", "reports.insights"] },
+  MARKETING_MANAGER: { label: "Marketing manager", permissions: ["records.write", "customers.import", "prospects.manage", "campaigns.manage", "reports.insights", "reports.spend"] },
+  SALES_MANAGER: { label: "Sales manager", permissions: ["records.write", "prospects.manage", "reports.insights"] },
   SUPPORT_EXECUTIVE: { label: "Support executive", permissions: ["records.write"] },
   ANALYST: { label: "Analyst", permissions: ["customers.export", "reports.insights"] },
 };

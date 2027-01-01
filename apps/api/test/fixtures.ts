@@ -117,6 +117,9 @@ export async function populateEveryTable(tenant: Tenant) {
     const png = Buffer.from("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082", "hex");
     const ads = await tx.adLeadConnection.create({ data: { organisationId: o, platform: "GOOGLE_ADS", keyHash: "0".repeat(64), keyHint: "0000", sourceName: "Google Ads" } });
     await tx.adLeadReceipt.create({ data: { organisationId: o, connectionId: ads.id, externalId: `fx-${tag}` } });
+    await tx.placesConnection.create({ data: { organisationId: o, keyEnc: "sealed-test-value", keyHint: "0000" } });
+    const prospectList = await tx.prospectList.create({ data: { organisationId: o, name: `List ${tag}` } });
+    await tx.prospect.create({ data: { organisationId: o, listId: prospectList.id, placeId: `ChIJfixture${tag}` } });
     await tx.organisationLogo.create({ data: { organisationId: o, contentType: "image/png", data: new Uint8Array(png), byteSize: png.length, sha256: createHash("sha256").update(png).digest("hex") } });
     await tx.knowledgePublication.create({ data: { organisationId: o, version: 1, revision: 3, content: { displayName: null, industry: "", companySize: null, linkedin: null, about: `${tenant.label} sells things`, details: "", customers: "", faqs: [], tone: "", avoid: "", website: null, bookingLink: null, phone: null,
       products: [{ id: product.id, name: product.name, description: "", price: "", valueProposition: "", painPoints: product.painPoints, features: [] }],

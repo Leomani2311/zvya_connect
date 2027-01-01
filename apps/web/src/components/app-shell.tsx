@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Bell, Blocks, BookOpen, Building2, Plus, CalendarClock, ChartNoAxesCombined, Kanban, ListPlus, CheckSquare, ChevronDown, ChevronRight, ContactRound, LayoutDashboard, LogOut, Menu, ScrollText, Search, Settings2, Share2, ShieldCheck, UsersRound, X, Zap, Megaphone, MessageSquare, Plug, Target, CreditCard, FileText } from "lucide-react";
+import { Bell, Blocks, BookOpen, Building2, Plus, CalendarClock, ChartNoAxesCombined, Kanban, ListPlus, CheckSquare, Check, ChevronDown, ChevronRight, ChevronsUpDown, ContactRound, LayoutDashboard, LogOut, Menu, ScrollText, Search, Settings2, Share2, ShieldCheck, UsersRound, X, Zap, Megaphone, MapPinned, MessageSquare, Plug, Target, CreditCard, FileText } from "lucide-react";
 import { FormEvent, ReactNode, useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { Logo, OrgMark, useOrgLogo } from "@/components/logo";
@@ -16,6 +16,7 @@ type Counts = { openTasks: number; overdueTasks: number };
 const nav: NavItem[] = [
   { label: "Overview", href: "/dashboard", icon: LayoutDashboard },
   { label: "Leads", href: "/leads", icon: Target },
+  { label: "Prospecting", href: "/prospecting", icon: MapPinned },
   { label: "Customers", href: "/customers", icon: ContactRound },
   { label: "Appointments", href: "/appointments", icon: CalendarClock, module: "appointments" },
   { label: "Campaigns", href: "/campaigns", icon: Megaphone, module: "marketing" },
@@ -69,6 +70,8 @@ function useDismiss(open: boolean, close: () => void) {
   return ref;
 }
 
+const roleLabel = (role: string) => role === "CUSTOM" ? "Custom role" : role.charAt(0) + role.slice(1).toLowerCase().replace(/_/g, " ");
+
 export function AppShell({ children, section = "Overview" }: { children: ReactNode; section?: string }) {
   const pathname = usePathname();
   const router = useRouter();
@@ -79,13 +82,14 @@ export function AppShell({ children, section = "Overview" }: { children: ReactNo
   useEffect(() => { if (localStorage.getItem(MANAGE_OPEN_KEY) === "false") setManageOpen(false); }, []);
   const toggleManage = () => setManageOpen((open) => { localStorage.setItem(MANAGE_OPEN_KEY, String(!open)); return !open; });
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [menu, setMenu] = useState<"" | "notifications" | "profile">("");
+  const [menu, setMenu] = useState<"" | "notifications" | "profile" | "workspace">("");
   const [counts, setCounts] = useState<Counts | null>(null);
   const [roleName, setRoleName] = useState("");
   const [term, setTerm] = useState("");
   const closeMenu = useRef(() => setMenu("")).current;
   const notificationsRef = useDismiss(menu === "notifications", closeMenu);
   const profileRef = useDismiss(menu === "profile", closeMenu);
+  const workspaceRef = useDismiss(menu === "workspace", closeMenu);
 
   useEffect(() => {
     const saved = localStorage.getItem("zyva_organisation") ?? "";
@@ -151,19 +155,6 @@ export function AppShell({ children, section = "Overview" }: { children: ReactNo
         <button className="icon-button sidebar-close" aria-label="Close menu" onClick={() => setSidebarOpen(false)}><X size={17} /></button>
       </div>
 
-      <div className="sidebar-workspace">
-        <OrgMark name={currentOrganisation?.name ?? ""} size={24} src={logoUrl} />
-        <div className="workspace-text">
-          <span className="workspace-label">Workspace</span>
-          {me && (me.organisations.length > 1 || canCreateOrganisation)
-            ? <select className="workspace-select" aria-label="Active organisation" value={currentOrganisation?.id ?? ""} onChange={(event) => switchOrganisation(event.target.value)}>
-                {me.organisations.map((item) => <option key={item.organisation.id} value={item.organisation.id}>{item.organisation.name}</option>)}
-                {canCreateOrganisation && <option value="__new">+ New organisation…</option>}
-              </select>
-            : <span className="workspace-name">{currentOrganisation?.name ?? "Your organisation"}</span>}
-        </div>
-      </div>
-
       <nav className="nav-list">{nav.filter(visible).map(({ label, href, icon: Icon }) => <Link key={href} title={label} aria-current={pathname === href ? "page" : undefined} className={`nav-item ${pathname === href ? "active" : ""}`} href={href}><Icon size={17} strokeWidth={1.9} /><span className="nav-label">{label}</span></Link>)}</nav>
 
       <button className="manage-trigger" title="Manage" aria-expanded={manageOpen} onClick={toggleManage}><Settings2 size={15} /><span className="nav-label">Manage</span><ChevronDown size={13} className={manageOpen ? "manage-chevron open" : "manage-chevron"} /></button>
@@ -185,8 +176,23 @@ export function AppShell({ children, section = "Overview" }: { children: ReactNo
       <header className="topbar">
         <div className="topbar-left">
           <button className="icon-button menu-button" aria-label="Open menu" onClick={() => setSidebarOpen(true)}><Menu size={18} /></button>
+          <div className="dropdown-anchor" ref={workspaceRef}>
+            <button className="workspace-switch" aria-label={`Workspace: ${currentOrganisation?.name ?? "…"}. Switch workspace`} aria-haspopup="menu" aria-expanded={menu === "workspace"} onClick={() => setMenu(menu === "workspace" ? "" : "workspace")}>
+              <OrgMark name={currentOrganisation?.name ?? ""} size={24} src={logoUrl} />
+              <span className="workspace-switch-name">{currentOrganisation?.name ?? "Your organisation"}</span>
+              <ChevronsUpDown size={14} className="workspace-switch-icon" />
+            </button>
+            {menu === "workspace" && <div className="dropdown dropdown-left workspace-menu" role="menu">
+              <div className="dropdown-head">Workspaces</div>
+              {me?.organisations.map((item) => <button key={item.organisation.id} role="menuitemradio" aria-checked={item.organisation.id === currentOrganisation?.id} className="dropdown-item" onClick={() => { setMenu(""); if (item.organisation.id !== currentOrganisation?.id) switchOrganisation(item.organisation.id); }}>
+                <OrgMark name={item.organisation.name} size={22} src={item.organisation.id === currentOrganisation?.id ? logoUrl : undefined} />
+                <span className="workspace-menu-text"><strong>{item.organisation.name}</strong><small>{roleLabel(item.role)}</small></span>
+                {item.organisation.id === currentOrganisation?.id && <Check size={15} className="workspace-menu-check" />}
+              </button>)}
+              {canCreateOrganisation && <><div className="dropdown-divider" /><button role="menuitem" className="dropdown-item" onClick={() => { setMenu(""); switchOrganisation("__new"); }}><Plus size={15} /><span>New organisation</span></button></>}
+            </div>}
+          </div>
           <nav className="breadcrumb" aria-label="Breadcrumb">
-            <span className="crumb-root">{currentOrganisation?.name ?? "Workspace"}</span>
             {crumbs.map((crumb, i) => <span key={`${crumb}-${i}`} className="crumb-part"><ChevronRight size={13} />{i === crumbs.length - 1 ? <span aria-current="page">{crumb}</span> : crumb}</span>)}
           </nav>
         </div>

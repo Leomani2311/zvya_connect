@@ -169,6 +169,9 @@ model Organisation {
   billingProfile       BillingProfile?
   logo                 OrganisationLogo?
   adLeadConnections    AdLeadConnection[]
+  placesConnection     PlacesConnection?
+  prospectLists        ProspectList[]
+  prospects            Prospect[]
   invoices             Invoice[]
   refunds              Refund[]
   creditNotes          CreditNote[]
@@ -273,6 +276,7 @@ model User {
   actedLeadEvents        LeadEvent[]          @relation("LeadEventActor")
   assignedAppointments   Appointment[]        @relation("AppointmentAssignee")
   auditLogs              AuditLog[]
+  ownedProspects         Prospect[]           @relation("ProspectOwner")
 
   @@index([disabledAt])
 }
@@ -2118,4 +2122,67 @@ model AdLeadReceipt {
 
   @@unique([connectionId, externalId])
   @@index([organisationId])
+}
+
+/// A business's own Google Maps Platform key, for prospecting (Places API). Sealed with encryptSecret("maps-api-key").
+model PlacesConnection {
+  id             String       @id @default(uuid()) @db.Uuid
+  organisationId String       @unique @db.Uuid
+  keyEnc         String       @db.Text
+  /// Last 4 characters, to tell keys apart.
+  keyHint        String       @db.VarChar(8)
+  /// Requests made to Google with this key (searches and detail look-ups), for the business to compare with its Google bill.
+  requestCount   Int          @default(0)
+  lastUsedAt     DateTime?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+}
+
+/// A named list of businesses found on Google Maps, to work through.
+model ProspectList {
+  id             String       @id @default(uuid()) @db.Uuid
+  organisationId String       @db.Uuid
+  name           String       @db.VarChar(120)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  prospects      Prospect[]
+
+  @@unique([organisationId, id])
+  @@unique([organisationId, name])
+}
+
+enum ProspectStatus {
+  NEW
+  CONTACTED
+  NOT_INTERESTED
+  CONVERTED
+}
+
+/// A business saved from Google Maps. Google's terms allow only the place ID to be stored: its name, phone
+/// and the rest are fetched live. Details become ours only when a team member confirms them on conversion.
+model Prospect {
+  id             String         @id @default(uuid()) @db.Uuid
+  organisationId String         @db.Uuid
+  listId         String         @db.Uuid
+  placeId        String         @db.VarChar(300)
+  status         ProspectStatus @default(NEW)
+  /// The team's own notes.
+  notes          String?        @db.VarChar(2000)
+  ownerUserId    String?        @db.Uuid
+  contactedAt    DateTime?
+  /// The lead it became (no foreign key: leads are soft-deleted and purged with the organisation).
+  leadId         String?        @db.Uuid
+  convertedAt    DateTime?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+  organisation   Organisation   @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  list           ProspectList   @relation(fields: [organisationId, listId], references: [organisationId, id], onDelete: Cascade)
+  owner          User?          @relation("ProspectOwner", fields: [ownerUserId], references: [id], onDelete: SetNull)
+
+  @@unique([organisationId, id])
+  @@unique([listId, placeId])
+  @@index([organisationId, placeId])
+  @@index([organisationId, listId, status])
 }

@@ -1,4 +1,6 @@
-# Lead generation: plan (awaiting approval)
+# Lead generation: plan
+
+**Status:** G1 (prospect lists) is built. Decisions made on 2027-01-02: each business adds its own Google Maps key and pays Google directly; only place IDs are stored until a team member confirms details. G4, G2 and G3 are not started.
 
 Apollo-style prospecting for ZyvaConnect, adapted to the businesses we serve. Most of them sell locally, so the main source of prospects is **Google Maps**. The four modules approved to plan are prospect lists, outreach sequences, website visitor tracking and enrichment. Outreach rules are a setting each business controls.
 
@@ -62,3 +64,29 @@ In every mode, whatever the business picks:
    - (b) One platform key, metered per business against an allowance. This is easier for customers, but the platform pays Google and needs limits.
 2. **Storage approach:** confirm the approach above: place IDs only until a team member confirms details. The alternative, copying Google's details straight into the CRM, is simpler but against Google's policies.
 3. **Start with G1 (prospect lists)?**
+
+## G1 as built
+
+- **API:** `organisations/:id/prospecting/...` (see docs/openapi.yaml, tag `prospecting`).
+  - Feature key `prospecting`.
+  - Permission `prospects.manage` (built-in: owner, admin, marketing manager, sales manager).
+  - The Maps key needs `integrations.manage`.
+  - Converting also needs `records.write`.
+- **Storage:**
+  - `PlacesConnection`: the key, sealed with `encryptSecret("maps-api-key")`; `secrets:reencrypt` covers it.
+  - `ProspectList`.
+  - `Prospect`: place ID, status, notes, owner, and the lead it became.
+  - All three tables use row-level security.
+- **Google calls** (`apps/api/src/modules/prospecting/places.ts`):
+  - Search asks for the fields a result row shows.
+  - A list page looks up 25 places with a summary field mask.
+  - Opening a prospect fetches contact fields.
+  - Every call is counted in `PlacesConnection.requestCount`, so the business can compare it with its Google bill.
+  - Google's error text is never passed on: errors are `MAPS_REQUEST_FAILED` with reason `KEY_REJECTED`, `QUOTA`, `NOT_FOUND` or `UNAVAILABLE`.
+- **Limits:**
+  - 20 places per save.
+  - 1,000 prospects per list (`PROSPECT_LIST_FULL`).
+  - Search is throttled to 30 requests a minute per client.
+- **Conversion:** uses the quick-lead path with source "Google Maps" and `sourceDetail {platform: "google-maps", placeId, prospectListId}`. The customer gets `companyName`.
+- **Tests:** `apps/api/test/prospecting.test.ts`, using a fake Google.
+- **Rollback:** `packages/database/sql/rollback/20270101200000_prospecting.sql`. It drops the prospecting tables; leads made from prospects stay.
