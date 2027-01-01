@@ -1295,3 +1295,43 @@ td.strong { font-weight: 500; color: var(--text); }
 .bar-list li.quiet .bar-list-bar span { background: var(--text-3); opacity: .5; }
 .bar-list li.quiet .bar-list-label { color: var(--text-2); }
 @media (max-width: 640px) { .metric-grid, .metric-grid.report-metrics { grid-template-columns: 1fr 1fr; gap: 8px; } .metric-card { min-height: 0; padding: 12px; } .metric-card .metric-value { font-size: 22px; } .quick-links { gap: 6px; } }
+
+/* ---------- Campaigns ---------- */
+.campaign-list { display: grid; gap: 12px; }
+.campaign-card { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; gap: 16px; align-items: center; padding: 16px 20px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); transition: border-color .15s ease; }
+.campaign-card:hover { border-color: #c5c9d1; }
+.campaign-channel { width: 40px; height: 40px; border-radius: 10px; display: grid; place-items: center; background: var(--hover); color: var(--text-2); }
+.campaign-channel.small { width: 28px; height: 28px; border-radius: 8px; flex: 0 0 28px; }
+.campaign-channel.ch-whatsapp { background: #e8f8ee; }
+.campaign-channel.ch-email { background: var(--primary-soft); color: var(--primary-strong); }
+.campaign-channel.ch-sms { background: #f3effd; color: #6b4fc8; }
+.campaign-main { min-width: 0; display: grid; gap: 4px; }
+.campaign-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.campaign-title strong { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.campaign-bar { display: flex; height: 6px; border-radius: 3px; background: var(--hover); overflow: hidden; margin-top: 6px; }
+.campaign-bar .seg { display: block; height: 100%; transition: width .3s ease; }
+.seg.sent, .dot.sent { background: #18794e; }
+.seg.blocked, .dot.blocked { background: #c9ccd3; }
+.seg.failed, .dot.failed { background: #d9822b; }
+.campaign-stats { display: grid; grid-template-columns: repeat(4, 84px); gap: 8px; margin: 0; }
+.campaign-stats div { display: grid; gap: 2px; }
+.campaign-stats dt { font-size: 11.5px; color: var(--text-3); display: inline-flex; align-items: center; gap: 6px; }
+.campaign-stats dd { margin: 0; font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; }
+@media (max-width: 900px) { .campaign-card { grid-template-columns: 40px minmax(0, 1fr); } .campaign-stats { grid-column: 1 / -1; grid-template-columns: repeat(4, 1fr); } }
+.composer-step { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 14px; }
+.composer-step .muted { font-size: 12px; margin-left: auto; }
+.step-num { width: 22px; height: 22px; border-radius: 50%; background: var(--text); color: #fff; font-size: 12px; font-weight: 600; display: grid; place-items: center; }
+.template-pick { display: grid; gap: 8px; }
+.template-option { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; transition: border-color .15s ease, background-color .15s ease; }
+.template-option:hover { border-color: #c5c9d1; }
+.template-option[aria-checked="true"] { border-color: var(--primary); background: var(--primary-soft); }
+.template-option:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+.template-check { margin-left: auto; color: var(--primary-strong); flex: 0 0 auto; }
+.chip-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.audience-card { display: grid; gap: 8px; padding: 12px 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2); font-size: 13px; }
+.audience-head { display: flex; gap: 8px; align-items: flex-start; color: var(--text-2); }
+.audience-head strong { color: var(--text); font-size: 15px; }
+.audience-skips { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; color: var(--text-2); }
+.audience-skips li { display: flex; justify-content: space-between; gap: 12px; }
+.audience-skips li span:last-child { font-variant-numeric: tabular-nums; color: var(--text); }
