@@ -80,7 +80,7 @@ export default function LeadCapturePage() {
         </section>
 
         <section className="panel">
-          <div className="panel-heading"><div><div className="panel-title">Tracked links</div><div className="panel-description">Use a tracked link as an ad&apos;s destination, so its enquiries are recorded under that source and show up in Reports with cost per lead.</div></div></div>
+          <div className="panel-heading"><div><div className="panel-title">Tracked links</div><div className="panel-description">Use a tracked link as an ad&apos;s destination, so its enquiries are recorded under that source and show up in Insights with cost per lead.</div></div></div>
           <div className="track-pick" role="radiogroup" aria-label="Where the link goes">{TRACKED.map(([key, name, hint]) => <button type="button" key={key || "web"} role="radio" aria-checked={tracked === key} className="type-option" onClick={() => setTracked(key)}><Link2 size={16} /><span><strong>{name}</strong><small>{hint}</small></span></button>)}</div>
           <div className="field" style={{ marginTop: 16 }}><label htmlFor="c-campaign">Campaign name <span className="muted">(optional)</span></label><input id="c-campaign" maxLength={100} value={campaign} onChange={(e) => setCampaign(e.target.value)} placeholder="e.g. Diwali offer" /><span className="form-hint">Saved on each lead, so you can tell campaigns apart.</span></div>
           <div className="copy-row"><input readOnly aria-label="Tracked link" value={trackedUrl} onFocus={(e) => e.target.select()} /><CopyButton text={trackedUrl} label="Copy link" /></div>

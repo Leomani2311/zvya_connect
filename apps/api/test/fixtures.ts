@@ -93,6 +93,8 @@ export async function populateEveryTable(tenant: Tenant) {
     await tx.channelConfig.create({ data: { organisationId: o, channel: "EMAIL", provider: "test", sender: `sender-${tag}@example.test` } });
     const template = await tx.messageTemplate.create({ data: { organisationId: o, name: `Template ${tag}`, channel: "EMAIL", purpose: "SERVICE", body: "Hello" } });
     await tx.message.create({ data: { organisationId: o, customerId: customer.id, channel: "EMAIL", purpose: "SERVICE", toAddress: customer.email!, body: "Hello" } });
+    await tx.aiSettings.create({ data: { organisationId: o, provider: "OPENAI", replySuggestions: true } });
+    await tx.aiProviderKey.create({ data: { organisationId: o, provider: "OPENAI", keyEnc: "sealed", keyHint: "ab12", model: "test-model" } });
     const conversation = await tx.conversation.create({ data: { organisationId: o, customerId: customer.id, channel: "WHATSAPP", lastInboundAt: new Date(), unreadCount: 1 } });
     await tx.message.create({ data: { organisationId: o, customerId: customer.id, conversationId: conversation.id, channel: "WHATSAPP", purpose: "SERVICE", direction: "INBOUND", status: "RECEIVED", toAddress: "+919876500000", body: "Is the shop open on Sunday?" } });
     await tx.campaign.create({ data: { organisationId: o, name: `Campaign ${tag}`, channel: "EMAIL", templateId: template.id } });

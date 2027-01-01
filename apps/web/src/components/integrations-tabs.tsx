@@ -10,6 +10,7 @@ const TABS = [
   { href: "/settings/integrations", label: "Overview", module: "integrations" },
   { href: "/settings/integrations/messaging", label: "Messaging channels", module: "communication" },
   { href: "/settings/integrations/maps", label: "Google Maps", module: null },
+  { href: "/settings/integrations/ai", label: "AI", module: null },
 ] as const;
 
 export function IntegrationsTabs() {

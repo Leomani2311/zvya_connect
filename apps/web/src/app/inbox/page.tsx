@@ -2,7 +2,7 @@
 
 import { FormEvent, KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, Check, CheckCheck, Clock, FileText, Inbox as InboxIcon, MessageCircle, RotateCcw, Search, Send, TriangleAlert } from "lucide-react";
+import { ArrowLeft, Check, CheckCheck, Clock, FileText, Inbox as InboxIcon, MessageCircle, RotateCcw, Search, Send, Sparkles, TriangleAlert } from "lucide-react";
 import { AppShell } from "@/components/app-shell";
 import { api } from "@/lib/api";
 import { useOrganisationId } from "@/lib/use-organisation";
@@ -118,6 +118,8 @@ function ThreadView({ orgId, id, onChanged, onClose }: { orgId: string; id: stri
   const [busy, setBusy] = useState(false);
   const [members, setMembers] = useState<Member[]>([]);
   const [me, setMe] = useState<string | null>(null);
+  const [ai, setAi] = useState<{ on: boolean; name: string } | null>(null);
+  const [suggesting, setSuggesting] = useState(false);
   const end = useRef<HTMLDivElement>(null);
   const lastCount = useRef(0);
 
@@ -130,6 +132,9 @@ function ThreadView({ orgId, id, onChanged, onClose }: { orgId: string; id: stri
   useEffect(() => { void load(); const t = setInterval(() => { if (document.visibilityState === "visible") void load(); }, POLL_MS); return () => clearInterval(t); }, [load]);
   useEffect(() => {
     api<{ members: Member[] }>(`/organisations/${orgId}/team`).then((t) => setMembers(t.members.filter((m) => m.status === "ACTIVE"))).catch(() => setMembers([]));
+    api<{ provider: string; replySuggestions: boolean }>(`/organisations/${orgId}/ai/settings`)
+      .then((s) => setAi({ on: s.replySuggestions, name: ({ PLATFORM: "Zyva's AI", ANTHROPIC: "Claude", OPENAI: "ChatGPT", GOOGLE: "Gemini" } as Record<string, string>)[s.provider] ?? "AI" }))
+      .catch(() => setAi(null));
     api<{ user: { id: string } }>("/auth/me").then((r) => setMe(r.user.id)).catch(() => setMe(null));
   }, [orgId]);
   useEffect(() => { const n = thread?.messages.length ?? 0; if (n !== lastCount.current) { lastCount.current = n; end.current?.scrollIntoView({ block: "end" }); } }, [thread]);
@@ -145,6 +150,11 @@ function ThreadView({ orgId, id, onChanged, onClose }: { orgId: string; id: stri
     setBusy(true); setError("");
     try { await api(`${base}/messages`, { method: "POST", body: JSON.stringify({ body: text }) }); setText(""); await load(); await onChanged(); }
     catch (err) { setError(err instanceof Error ? err.message : "Unable to send"); } finally { setBusy(false); }
+  }
+  async function suggest() {
+    setSuggesting(true); setError("");
+    try { const r = await api<{ suggestion: string }>(`${base}/suggest-reply`, { method: "POST" }); setText(r.suggestion); }
+    catch (err) { setError(err instanceof Error ? err.message : "Couldn't get a suggestion"); } finally { setSuggesting(false); }
   }
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } };
 
@@ -196,6 +206,8 @@ function ThreadView({ orgId, id, onChanged, onClose }: { orgId: string; id: stri
         <textarea aria-label="Reply" rows={2} maxLength={4096} placeholder="Write a reply. Enter sends, Shift+Enter adds a line" value={text} onChange={(e) => setText(e.target.value)} onKeyDown={onKey} />
         <div className="composer-foot">
           <span className="composer-window"><Clock size={12} aria-hidden="true" /> {remaining ? `Free replies for ${remaining} more` : "Reply window open"}</span>
+          {ai?.on && <span className="composer-ai-note" title={`The last 20 messages and your published Company knowledge are sent to ${ai.name}. Nothing is sent to the customer until you press Send.`}>Sends this chat to {ai.name}</span>}
+          {ai?.on && <button type="button" className="button secondary compact composer-ai" disabled={suggesting || busy} onClick={() => void suggest()}><Sparkles size={14} aria-hidden="true" /> {suggesting ? "Thinking…" : text.trim() ? "Suggest again" : "Suggest reply"}</button>}
           <button className="button compact" disabled={busy || !text.trim()}><Send size={14} /> {busy ? "Sending…" : "Send"}</button>
         </div>
       </form>

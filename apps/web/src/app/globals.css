@@ -1776,3 +1776,18 @@ td.strong { font-weight: 500; color: var(--text); }
   .inbox-thread { height: calc(100vh - 56px); }
   .inbox-thread-head .inbox-back { display: inline-grid; }
 }
+
+/* ---------- AI connections ---------- */
+.ai-privacy { display: flex; gap: 8px; margin: 12px 0 0; padding: 10px 12px; border-radius: 8px; background: var(--surface-2); font-size: 12.5px; line-height: 1.5; color: var(--text-2); }
+.ai-privacy svg { flex: none; margin-top: 2px; color: var(--text-3); }
+.ai-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
+.ai-card { display: grid; align-content: start; gap: 6px; padding: 16px; background: #fff; border: 1px solid var(--line); border-radius: 12px; }
+.ai-card.on { border-color: var(--primary); box-shadow: 0 0 0 1px var(--primary) inset; }
+.ai-card-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+.ai-tile { background: var(--hover); color: var(--text-2); }
+.ai-card .channel-facts { margin: 6px 0 8px; }
+.ai-model { overflow-wrap: anywhere; font-size: 12.5px; }
+.ai-card-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: auto; }
+.composer-ai { display: inline-flex; align-items: center; gap: 6px; }
+.composer-ai-note { font-size: 11.5px; color: var(--text-3); }
+.composer-foot .composer-window { margin-right: auto; }

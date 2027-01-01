@@ -26,14 +26,15 @@ export const FEATURE_ENTRIES = {
   messaging: { type: "feature", label: "Messaging", description: "One-to-one email, SMS and WhatsApp messages, templates and channels", enforced: true },
   campaigns: { type: "feature", label: "Campaigns", description: "Bulk messages to a filtered audience", enforced: true },
   automation: { type: "feature", label: "Automation", description: "Rules that act when a lead is created or moves stage", enforced: true },
-  reports: { type: "feature", label: "Reports", description: "Funnel, source, team and appointment reports", enforced: true },
-  aiInsights: { type: "feature", label: "AI insights", description: "AI summaries on the Reports page", enforced: true },
+  reports: { type: "feature", label: "Insights", description: "Funnel, source, team and appointment reports", enforced: true },
+  aiInsights: { type: "feature", label: "AI insights", description: "AI summaries on the Insights page", enforced: true },
   companyKnowledge: { type: "feature", label: "Company knowledge", description: "What the business tells ZyvaConnect about itself, for message placeholders and AI-drafted templates", enforced: true },
   importExport: { type: "feature", label: "Import and export", description: "CSV import and export of customers", enforced: true, keepWhenLapsed: true },
   leadCapture: { type: "feature", label: "Website enquiry form", description: "Public lead-capture form and QR code", enforced: true },
   openApi: { type: "feature", label: "Open API", description: "API keys for other systems to create and read leads", enforced: true },
   customerFeedback: { type: "feature", label: "Customer feedback", description: "Feedback emails after a close, a rating page for customers, and follow-ups for low ratings", enforced: true },
   prospecting: { type: "feature", label: "Prospecting", description: "Find businesses on Google Maps, save them to lists and turn them into leads", enforced: true },
+  aiReplies: { type: "feature", label: "AI reply suggestions", description: "Suggested Inbox replies from Zyva's AI or the business's own AI provider key; staff review and send every reply", enforced: true },
 } as const satisfies Record<string, Feature>;
 
 export const LIMIT_ENTRIES = {

@@ -1455,6 +1455,105 @@ paths:
       responses:
         "2XX": { description: OK }
         "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/ai/settings:
+    get:
+      summary: "AI settings: Zyva's AI or the business's own provider, whether reply suggestions are on, and saved keys (last 4 characters only)"
+      tags: ["ai"]
+      security: 
+        - session: []
+      description: "Requires an active membership."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    put:
+      summary: "Choose Zyva's AI (PLATFORM) or a provider with a saved key, and turn reply suggestions on or off"
+      tags: ["ai"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `integrations.manage`. Body `{ provider, replySuggestions }`. `AI_KEY_MISSING` (409)."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/ai/keys/{provider}/check:
+    post:
+      summary: "Check a key with the provider and list the models it offers; nothing is saved"
+      tags: ["ai"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `integrations.manage`. Body `{ apiKey }`. `AI_KEY_INVALID` (400), `AI_PROVIDER_UNAVAILABLE` (503)."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: provider, in: path, required: true, schema: { type: string, enum: [anthropic, openai, google] } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/ai/keys/{provider}:
+    put:
+      summary: "Save a key (checked again, stored encrypted, never returned) with a model the provider offers"
+      tags: ["ai"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `integrations.manage`. Body `{ apiKey, model }`. `AI_MODEL_UNKNOWN` (400)."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: provider, in: path, required: true, schema: { type: string, enum: [anthropic, openai, google] } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    patch:
+      summary: "Change the model for a saved key"
+      tags: ["ai"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `integrations.manage`. Body `{ model }`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: provider, in: path, required: true, schema: { type: string, enum: [anthropic, openai, google] } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: "Remove a key; if it was in use, the business goes back to Zyva's AI"
+      tags: ["ai"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `integrations.manage`. `AI_KEY_NOT_FOUND` (404)."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: provider, in: path, required: true, schema: { type: string, enum: [anthropic, openai, google] } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/ai/keys/{provider}/models:
+    get:
+      summary: "Models the provider offers to the saved key"
+      tags: ["ai"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `integrations.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: provider, in: path, required: true, schema: { type: string, enum: [anthropic, openai, google] } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/inbox/conversations/{id}/suggest-reply:
+    post:
+      summary: "A suggested reply for an Inbox conversation from the chosen AI; nothing is sent or saved"
+      tags: ["ai"]
+      security: 
+        - session: []
+      description: "Requires an active membership and the `messaging` and `aiReplies` features. Permission: `records.write`. Sends the latest 20 messages and the published Company knowledge to the chosen provider. Zyva's AI is capped per day (`AI_REPLIES_DAILY_LIMIT`, 429 `AI_DAILY_LIMIT`). 409: `AI_REPLIES_OFF`, `AI_KEY_MISSING`, `AI_NOTHING_TO_REPLY`. 503: `AI_KEY_REJECTED`, `AI_BUSY`, `AI_DECLINED`, `AI_MODEL_UNAVAILABLE`, `AI_PROVIDER_UNAVAILABLE`, `AI_NOT_SET_UP`, `AI_EMPTY`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
   /organisations/{organisationId}/inbox/conversations:
     get:
       summary: "Inbox conversations, latest first, with the last message and whether WhatsApp's 24-hour reply window is open"

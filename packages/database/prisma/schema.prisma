@@ -125,6 +125,13 @@ enum ConversationStatus {
   RESOLVED
 }
 
+/// AI providers a business can connect with its own key.
+enum AiProvider {
+  ANTHROPIC
+  OPENAI
+  GOOGLE
+}
+
 enum CampaignStatus {
   DRAFT
   SENDING
@@ -187,6 +194,8 @@ model Organisation {
   feedbackSettings     FeedbackSettings?
   feedbackRequests     FeedbackRequest[]
   conversations        Conversation[]
+  aiProviderKeys       AiProviderKey[]
+  aiSettings           AiSettings?
   invoices             Invoice[]
   refunds              Refund[]
   creditNotes          CreditNote[]
@@ -959,6 +968,39 @@ model Message {
   @@index([organisationId, campaignId])
   @@index([providerMessageId])
   @@index([organisationId, conversationId, createdAt])
+}
+
+/// A business's own AI provider key (bring your own key). Encrypted at rest (purpose
+/// "ai-provider-key"), never returned; checked with the provider before it is saved.
+model AiProviderKey {
+  id             String       @id @default(uuid()) @db.Uuid
+  organisationId String       @db.Uuid
+  provider       AiProvider
+  keyEnc         String       @db.Text
+  /// Last 4 characters, to tell keys apart.
+  keyHint        String       @db.VarChar(8)
+  /// The model to use, chosen from the provider's own model list when the key was checked.
+  model          String       @db.VarChar(120)
+  /// Requests made with this key, for the business to compare with its provider's bill.
+  requestCount   Int          @default(0)
+  lastUsedAt     DateTime?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+
+  @@unique([organisationId, provider])
+}
+
+/// Which AI a business uses and for what. provider null: Zyva's own AI (the platform's key).
+model AiSettings {
+  id               String       @id @default(uuid()) @db.Uuid
+  organisationId   String       @unique @db.Uuid
+  provider         AiProvider?
+  /// Suggested replies in the Inbox. Off until someone turns it on; staff review and send every reply.
+  replySuggestions Boolean      @default(false)
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+  organisation     Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
 }
 
 /// An Inbox thread: one per customer and channel. Inbound messages reopen it; staff reply,

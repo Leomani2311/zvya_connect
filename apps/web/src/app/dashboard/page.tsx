@@ -14,7 +14,7 @@ const SHORTCUTS = [
   { label: "Add customer", href: "/customers", icon: UserRoundPlus },
   { label: "Book appointment", href: "/appointments", icon: CalendarPlus, module: "appointments" },
   { label: "Start a campaign", href: "/campaigns", icon: Megaphone, module: "marketing" },
-  { label: "Reports", href: "/reports", icon: ChartNoAxesCombined, module: "reports" },
+  { label: "Insights", href: "/reports", icon: ChartNoAxesCombined, module: "reports" },
 ];
 
 type Waiting = { id: string; source: string; createdAt: string; customer: { id: string; fullName: string }; assignedUser: { fullName: string } | null };

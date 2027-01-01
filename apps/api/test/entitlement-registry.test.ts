@@ -44,7 +44,7 @@ describe("the registry", () => {
 
   test("the feature switches are exactly the registry's features, unchanged", () => {
     assert.equal(FEATURES, FEATURE_ENTRIES);
-    assert.deepEqual(FEATURE_KEYS, ["appointments", "messaging", "campaigns", "automation", "reports", "aiInsights", "companyKnowledge", "importExport", "leadCapture", "openApi", "customerFeedback", "prospecting"],
+    assert.deepEqual(FEATURE_KEYS, ["appointments", "messaging", "campaigns", "automation", "reports", "aiInsights", "companyKnowledge", "importExport", "leadCapture", "openApi", "customerFeedback", "prospecting", "aiReplies"],
       "these keys are stored in organisations' overrides and platform defaults: never rename or drop one");
   });
 

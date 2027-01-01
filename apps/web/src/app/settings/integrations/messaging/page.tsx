@@ -240,7 +240,7 @@ function AdSources({ organisationId, canEdit }: { organisationId: string; canEdi
     {open === "chatgpt" && <TrackedLinkPanel title="ChatGPT ads" link={tracked("chatgpt-ads")} onClose={() => setOpen(null)} steps={[
       <>In <strong>ChatGPT Ads Manager</strong>, open your campaign&apos;s ad and set this link as the <strong>destination URL</strong>.</>,
       <>People who tap the ad land on your enquiry form. Their enquiries appear in Leads with the source <strong>ChatGPT Ads</strong>.</>,
-      <>Add your monthly spend for ChatGPT Ads in Reports to see cost per lead.</>,
+      <>Add your monthly spend for ChatGPT Ads in Insights to see cost per lead.</>,
     ]} />}
   </>;
 }

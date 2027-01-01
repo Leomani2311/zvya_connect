@@ -23,7 +23,7 @@ const nav: NavItem[] = [
   { label: "Appointments", href: "/appointments", icon: CalendarClock, module: "appointments" },
   { label: "Campaigns", href: "/campaigns", icon: Megaphone, module: "marketing" },
   { label: "Follow-ups", href: "/tasks", icon: CheckSquare },
-  { label: "Reports", href: "/reports", icon: ChartNoAxesCombined, module: "reports" },
+  { label: "Insights", href: "/reports", icon: ChartNoAxesCombined, module: "reports" },
 ];
 
 /** Manage, in groups: the workspace itself; how sales work; what the business knows and says; what is switched on and connected. */
@@ -44,6 +44,8 @@ const manageGroups: Array<{ title: string; items: NavItem[] }> = [
   { title: "Knowledge base", items: [
     { label: "Company knowledge", href: "/settings/knowledge", icon: BookOpen, module: "communication" },
     { label: "Templates", href: "/settings/templates", icon: FileText, module: "communication", prefix: true },
+  ] },
+  { title: "Automation", items: [
     { label: "Workflows", href: "/settings/automation", icon: Zap, module: "workflows" },
   ] },
   { title: "Apps & connections", items: [
@@ -58,6 +60,9 @@ const MANAGE_OPEN_KEY = "zyva:manage-open";
 /** Manage groups the person closed (titles), remembered on this device. */
 const MANAGE_CLOSED_KEY = "zyva:manage-closed-groups";
 
+/** Path words that are not plain capitalised English. */
+const CRUMB_WORDS: Record<string, string> = { ai: "AI", maps: "Google Maps" };
+
 /** Breadcrumb trail from the URL, using the navigation labels. */
 function crumbsFor(pathname: string, section: string) {
   const all = [...nav, ...manage];
@@ -66,7 +71,7 @@ function crumbsFor(pathname: string, section: string) {
   const parent = all.filter((item) => pathname.startsWith(`${item.href}/`)).sort((a, b) => b.href.length - a.href.length)[0];
   if (!parent) return [section];
   const rest = pathname.slice(parent.href.length + 1).split("/")[0] ?? "";
-  const label = /^[0-9a-f-]{36}$/i.test(rest) ? "Details" : rest.charAt(0).toUpperCase() + rest.slice(1).replace(/-/g, " ");
+  const label = /^[0-9a-f-]{36}$/i.test(rest) ? "Details" : CRUMB_WORDS[rest] ?? rest.charAt(0).toUpperCase() + rest.slice(1).replace(/-/g, " ");
   return [parent.label, label];
 }
 

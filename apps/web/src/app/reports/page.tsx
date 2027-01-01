@@ -66,8 +66,8 @@ export default function ReportsPage() {
 
   const maxSource = Math.max(1, ...(data?.bySource.map((s) => s.leads) ?? [1]));
   const lostTotal = data?.lostReasons?.reduce((n, r) => n + r.leads, 0) ?? 0;
-  return <AppShell section="Reports">
-    <div className="page-head"><div><h1>Reports</h1><p>{data?.note ?? "Enquiries, conversions and how quickly your team responds."}</p></div></div>
+  return <AppShell section="Insights">
+    <div className="page-head"><div><h1>Insights</h1><p>{data?.note ?? "Enquiries, conversions and how quickly your team responds."}</p></div></div>
     <div className="toolbar">
       <div className="segmented" role="group" aria-label="Date range">{RANGES.map(([d, l]) => <button key={d} type="button" aria-pressed={days === d} onClick={() => setDays(d)}>{l}</button>)}</div>
       <select aria-label="Pipeline" className="select-control" value={pipelineId} onChange={(e) => setPipelineId(e.target.value)}><option value="">Default pipeline</option>{pipelines.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
