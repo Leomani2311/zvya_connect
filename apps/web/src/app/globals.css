@@ -1837,3 +1837,10 @@ td.strong { font-weight: 500; color: var(--text); }
 .wf-steps li { display: flex; gap: 8px; }
 .wf-steps li span { flex: none; width: 34px; color: var(--text-3); font-weight: 500; }
 .wf-notes { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 2px; font-size: 13px; }
+
+/* ---------- Account settings ---------- */
+.dropdown-label { padding: 8px 10px 4px; font-size: 12px; font-weight: 600; color: var(--text-3); }
+.account-tabs { margin-bottom: 16px; }
+.account-tabs .tab { display: inline-flex; align-items: center; gap: 6px; }
+.account-tabs .tab svg { color: var(--text-3); }
+.account-tabs .tab.active svg { color: currentColor; }

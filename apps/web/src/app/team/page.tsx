@@ -3,6 +3,7 @@
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { Clock, Copy, Layers, Mail, Pencil, Plus, Search, ShieldCheck, Trash2, UserPlus, UsersRound, X } from "lucide-react";
 import { AppShell } from "@/components/app-shell";
+import { AccountTabs } from "@/components/account-tabs";
 import { api } from "@/lib/api";
 import { useOrganisationId } from "@/lib/use-organisation";
 
@@ -64,7 +65,7 @@ export default function TeamPage() {
   }), [data]);
 
   return <AppShell section="Team">
-    <div className="page-head"><div><div className="eyebrow">Manage</div><h1>Team</h1><p className="subhead">Invite your staff, decide what each role can do, group people into categories and plan their shifts.</p></div></div>
+    <AccountTabs description="Invite your staff, decide what each role can do, group people into categories and plan their shifts." />
     <section className="manage-stat-grid team-stats" aria-label="Team summary">
       <div className="manage-stat"><span>Active members</span><strong>{data ? counts.active : "—"}</strong></div>
       <div className="manage-stat"><span>Pending invitations</span><strong>{data ? counts.invited : "—"}</strong></div>
