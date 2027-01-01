@@ -118,4 +118,32 @@ Two layers, each switched on separately.
 
 1. **Layer 2:** may enquiry text and notes be sent to Claude? This is the same open decision as company knowledge sprint A1.
 2. **Deal value:** should it be a field for every organisation, or only for those that use it?
-3. **Pooled baseline:** may organisations agree to a shared model, trained on all of them, for organisations too new to have their own history? If not, new organisations stay on rules until they have enough leads.
+3. ~~Pooled baseline~~ **Approved (2027-01-01):** organisations may opt in to a shared model. See below.
+
+### Decision: shared model, opt-in (approved 2027-01-01)
+
+Organisations can choose to contribute to, and use, a shared model trained across every organisation that has opted in. New organisations get a predicted score from their first lead instead of waiting for about 200 closed leads of their own.
+
+- **Opt-in, off by default:**
+  - an owner turns it on in Settings, with a plain explanation of what is shared;
+  - the choice is recorded with who made it and when, and audited;
+  - turning it off is as easy as turning it on.
+- **What is shared:** only derived numbers, such as:
+  - days to first contact;
+  - counts of stage moves and appointments;
+  - the source category (Google Ads, Website, Walk-in and so on);
+  - the industry and business size;
+  - won or lost.
+  Never names, phone numbers, emails, cities, notes, enquiry text, custom-field values or organisation names. These numbers are put together inside each organisation's own scope by the worker; raw records never leave it.
+- **Shared model and own model:**
+  - an opted-in organisation uses the shared model until it has enough history of its own;
+  - after that, its own model is used, or a blend if that measures better;
+  - an organisation that never opts in keeps rule-based scores until its own model is ready.
+- **Opting out:**
+  - its data is left out of the next training run, and the shared model is retrained without it;
+  - its own scores fall back to its own model or the rules at once.
+- **Not shown to anyone:** the shared model's training data itself. Reports show only the organisation's own results.
+- **Before it goes live:**
+  - the terms and privacy notice for customers need a clause on sharing these numbers, checked for India's DPDP Act;
+  - opt-in is a setting with a stored consent record, not a subscription plan feature (no plan mapping until approved, per CLAUDE.md).
+- **Phase:** part of phase 3, trained and checked in shadow first like each organisation's own model.
