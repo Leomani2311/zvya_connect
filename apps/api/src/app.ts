@@ -1,3 +1,5 @@
+import express from "express";
+import { FILE_MAX_BYTES } from "./modules/knowledge/knowledge-files.module.js";
 import "reflect-metadata";
 import { Logger, ValidationPipe, type NestApplicationOptions } from "@nestjs/common";
 import { NestFactory } from "@nestjs/core";
@@ -26,6 +28,14 @@ export async function createApp(options: Pick<NestApplicationOptions, "logger" |
     }
     next();
   });
+  // Company knowledge file uploads: the raw file as the body, up to 25 MB, on that route only (the
+  // service checks size, type and permissions again).
+  app.use("/api/v1/organisations/:organisationId/knowledge/files", (request: import("express").Request, response: import("express").Response, next: import("express").NextFunction) => {
+    if (request.method !== "POST") { next(); return; }
+    const length = Number(request.get("content-length"));
+    if (!Number.isFinite(length) || length > FILE_MAX_BYTES) { response.status(413).json({ statusCode: 413, code: "FILE_TOO_LARGE", message: "Files must be 25 MB or smaller" }); return; }
+    next();
+  }, express.raw({ type: "application/octet-stream", limit: FILE_MAX_BYTES }));
   // CSV imports are sent as JSON text; allow up to 3 MB (the service enforces the same limit).
   app.useBodyParser("json", { limit: "3mb" });
   // Proxies in front of the API whose X-Forwarded-For entries are trusted for the client IP (rate limits,

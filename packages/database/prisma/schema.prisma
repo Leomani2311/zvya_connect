@@ -125,6 +125,18 @@ enum ConversationStatus {
   RESOLVED
 }
 
+enum KnowledgeFileKind {
+  PITCH_DECK
+  DOCUMENT
+}
+
+/// Whether text could be read from an uploaded file.
+enum KnowledgeFileText {
+  EXTRACTED
+  NO_TEXT
+  FAILED
+}
+
 /// AI providers a business can connect with its own key.
 enum AiProvider {
   ANTHROPIC
@@ -196,6 +208,7 @@ model Organisation {
   conversations        Conversation[]
   aiProviderKeys       AiProviderKey[]
   aiSettings           AiSettings?
+  knowledgeFiles       KnowledgeFile[]
   invoices             Invoice[]
   refunds              Refund[]
   creditNotes          CreditNote[]
@@ -1001,6 +1014,35 @@ model AiSettings {
   createdAt        DateTime     @default(now())
   updatedAt        DateTime     @updatedAt
   organisation     Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+}
+
+/// A file uploaded to Company knowledge (the pitch deck, company documents). The bytes live in object
+/// storage (S3, server-side encrypted) under storageKey; the text read from them is kept here so AI
+/// can use it, but only when aiUse is on. At most one PITCH_DECK per organisation (partial unique index).
+model KnowledgeFile {
+  id               String            @id @default(uuid()) @db.Uuid
+  organisationId   String            @db.Uuid
+  kind             KnowledgeFileKind
+  /// The name shown and used on download, cleaned of path parts and control characters.
+  name             String            @db.VarChar(200)
+  /// Taken from the bytes, never from the browser.
+  contentType      String            @db.VarChar(120)
+  byteSize         Int
+  sha256           String            @db.Char(64)
+  storageKey       String            @unique @db.VarChar(300)
+  textStatus       KnowledgeFileText
+  /// Text read from the file, capped; null when none could be read.
+  text             String?           @db.Text
+  textChars        Int               @default(0)
+  /// Off until someone turns it on: only then is the text sent to the chosen AI provider.
+  aiUse            Boolean           @default(false)
+  uploadedByUserId String?           @db.Uuid
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+  organisation     Organisation      @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+
+  @@unique([organisationId, sha256])
+  @@index([organisationId, createdAt])
 }
 
 /// An Inbox thread: one per customer and channel. Inbound messages reopen it; staff reply,

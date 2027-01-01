@@ -1455,6 +1455,74 @@ paths:
       responses:
         "2XX": { description: OK }
         "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/knowledge/files:
+    get:
+      summary: "Company knowledge files (pitch deck, company documents), without their text, plus upload limits and whether storage is set up"
+      tags: ["knowledge"]
+      security: 
+        - session: []
+      description: "Requires an active membership and the `companyKnowledge` feature."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    post:
+      summary: "Upload a file: the raw bytes as the body; type is taken from the bytes (PDF, DOCX, PPTX, text, Markdown), at most 25 MB"
+      tags: ["knowledge"]
+      security: 
+        - session: []
+      description: "Requires an active membership and the `companyKnowledge` feature. Permission: `settings.manage`. Text is read and kept for AI, which uses it only once `aiUse` is on. 400 `FILE_EMPTY`, `FILE_TYPE_NOT_ALLOWED`; 409 `FILE_DUPLICATE`, `PITCH_DECK_EXISTS`, `FILE_LIMIT_REACHED`; 413 `FILE_TOO_LARGE`; 503 `FILE_STORAGE_NOT_SET_UP`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: kind, in: query, required: true, schema: { type: string, enum: [PITCH_DECK, DOCUMENT] } }
+        - { name: name, in: query, required: true, schema: { type: string, maxLength: 300 } }
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: { type: string, format: binary }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/knowledge/files/{fileId}:
+    patch:
+      summary: "Turn AI use on or off for a file, or change its kind"
+      tags: ["knowledge"]
+      security: 
+        - session: []
+      description: "Requires an active membership and the `companyKnowledge` feature. Permission: `settings.manage`. Body `{ aiUse?, kind? }`. 409 `FILE_HAS_NO_TEXT`, `PITCH_DECK_EXISTS`; 404 `FILE_NOT_FOUND`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: fileId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: "Delete a file and its stored copy"
+      tags: ["knowledge"]
+      security: 
+        - session: []
+      description: "Requires an active membership and the `companyKnowledge` feature. Permission: `settings.manage`. 404 `FILE_NOT_FOUND`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: fileId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/knowledge/files/{fileId}/download:
+    get:
+      summary: "Download a file (as an attachment)"
+      tags: ["knowledge"]
+      security: 
+        - session: []
+      description: "Requires an active membership and the `companyKnowledge` feature. 404 `FILE_NOT_FOUND`; 503 `FILE_UNAVAILABLE`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: fileId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
   /organisations/{organisationId}/ai/settings:
     get:
       summary: "AI settings: Zyva's AI or the business's own provider, whether reply suggestions are on, and saved keys (last 4 characters only)"

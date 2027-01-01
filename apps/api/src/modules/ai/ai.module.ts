@@ -11,6 +11,7 @@ import { RequirePermission } from "../core/roles.decorator.js";
 import { SessionGuard } from "../core/session.guard.js";
 import { TenantGuard } from "../core/tenant.guard.js";
 import { parse } from "../core/validation.js";
+import { aiFileContext } from "../knowledge/knowledge-files.module.js";
 import { readPublished, type PublishedKnowledge } from "../knowledge/knowledge.js";
 import { AiError, PLATFORM_MODEL, realAiClient, type AiChoice, type AiClient } from "./providers.js";
 
@@ -194,7 +195,8 @@ export class AiService {
     const knowledge = await readPublished(this.db.client, ctx.organisationId);
     const org = await this.db.client.organisation.findUniqueOrThrow({ where: { id: ctx.organisationId }, select: { name: true } });
     const transcript = messages.map((m) => `${m.direction === "INBOUND" ? "Customer" : "Business"} (${m.createdAt.toISOString().slice(0, 16).replace("T", " ")} UTC): ${m.body}`).join("\n");
-    const prompt = `<business>\n${businessFacts(knowledge, org.name)}\n</business>\n\n<conversation customer_first_name="${(conversation.customer.fullName.split(/\s+/)[0] ?? "").replace(/"/g, "")}">\n${transcript}\n</conversation>\n\nWrite the business's next reply.`;
+    const documents = await aiFileContext(this.db.client, ctx.organisationId);
+    const prompt = `<business>\n${businessFacts(knowledge, org.name)}\n</business>\n\n${documents ? `${documents}\n\n` : ""}<conversation customer_first_name="${(conversation.customer.fullName.split(/\s+/)[0] ?? "").replace(/"/g, "")}">\n${transcript}\n</conversation>\n\nWrite the business's next reply.`;
 
     let choice: AiChoice;
     const own = settings.provider ? await this.storedKey(ctx.organisationId, settings.provider).catch(() => null) : null;

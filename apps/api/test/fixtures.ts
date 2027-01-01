@@ -95,6 +95,7 @@ export async function populateEveryTable(tenant: Tenant) {
     await tx.message.create({ data: { organisationId: o, customerId: customer.id, channel: "EMAIL", purpose: "SERVICE", toAddress: customer.email!, body: "Hello" } });
     await tx.aiSettings.create({ data: { organisationId: o, provider: "OPENAI", replySuggestions: true } });
     await tx.aiProviderKey.create({ data: { organisationId: o, provider: "OPENAI", keyEnc: "sealed", keyHint: "ab12", model: "test-model" } });
+    await tx.knowledgeFile.create({ data: { organisationId: o, kind: "DOCUMENT", name: "Brochure.pdf", contentType: "application/pdf", byteSize: 10, sha256: "0".repeat(64), storageKey: `orgs/${o}/knowledge/${randomUUID()}`, textStatus: "EXTRACTED", text: "About us", textChars: 8 } });
     const conversation = await tx.conversation.create({ data: { organisationId: o, customerId: customer.id, channel: "WHATSAPP", lastInboundAt: new Date(), unreadCount: 1 } });
     await tx.message.create({ data: { organisationId: o, customerId: customer.id, conversationId: conversation.id, channel: "WHATSAPP", purpose: "SERVICE", direction: "INBOUND", status: "RECEIVED", toAddress: "+919876500000", body: "Is the shop open on Sunday?" } });
     await tx.campaign.create({ data: { organisationId: o, name: `Campaign ${tag}`, channel: "EMAIL", templateId: template.id } });
@@ -140,7 +141,7 @@ export async function populateEveryTable(tenant: Tenant) {
 
 // Children before parents (foreign keys are ON DELETE RESTRICT).
 const TENANT_TABLES = [
-  "AdLeadReceipt", "AdLeadConnection", "OrganisationLogo", "KnowledgePublication", "KnowledgeStory", "KnowledgeProduct", "CompanyKnowledge", "CreditNote", "Refund", "Invoice", "BillingProfile", "PaymentOrder", "SubscriptionChange", "SubscriptionItem", "Subscription", "OrganisationStatusChange", "OrganisationNote", "OrganisationLimitOverride", "TenantAccessGrant", "OutboxJob", "AuditLog", "LeadEvent", "Message", "Conversation", "Campaign", "MessageTemplate", "Appointment", "FollowUpTask",
+  "AdLeadReceipt", "AdLeadConnection", "KnowledgeFile", "AiSettings", "AiProviderKey", "OrganisationLogo", "KnowledgePublication", "KnowledgeStory", "KnowledgeProduct", "CompanyKnowledge", "CreditNote", "Refund", "Invoice", "BillingProfile", "PaymentOrder", "SubscriptionChange", "SubscriptionItem", "Subscription", "OrganisationStatusChange", "OrganisationNote", "OrganisationLimitOverride", "TenantAccessGrant", "OutboxJob", "AuditLog", "LeadEvent", "Message", "Conversation", "Campaign", "MessageTemplate", "Appointment", "FollowUpTask",
   "ConsentRecord", "CustomerTag", "Tag", "Lead", "Customer", "LeadStage", "Pipeline", "LeadSource",
   "OrganisationWorkflow", "OrganisationModule", "OrganisationProfile",
   "CustomFieldDefinition", "AutomationRule", "SourceSpend", "ChannelConfig", "WebhookEndpoint", "ApiKey",

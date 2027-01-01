@@ -1,3 +1,4 @@
+import { aiFileContext } from "./knowledge-files.module.js";
 import { BadGatewayException, BadRequestException, Body, ConflictException, Controller, Delete, Get, HttpCode, HttpException, HttpStatus, Injectable, Logger, Module, NotFoundException, Param, ParseUUIDPipe, Patch, Post, Put, ServiceUnavailableException, UseGuards } from "@nestjs/common";
 import { Throttle } from "@nestjs/throttler";
 import Anthropic from "@anthropic-ai/sdk";
@@ -206,7 +207,8 @@ export class KnowledgeService {
     if (data.productId && !k.products.some((p) => p.id === data.productId)) throw new BadRequestException({ code: "KNOWLEDGE_MISSING", message: "That product isn't in your published Company knowledge" });
     await this.claimDraft(ctx, data);
     let draft: Draft;
-    try { draft = await drafter(DRAFT_SYSTEM, draftPrompt(k, data)); }
+    const documents = await aiFileContext(this.db.client, ctx.organisationId);
+    try { draft = await drafter(DRAFT_SYSTEM, documents ? `${draftPrompt(k, data)}\n\n${documents}` : draftPrompt(k, data)); }
     catch (e) {
       if (e instanceof Anthropic.AuthenticationError || (e instanceof Anthropic.AnthropicError && !(e instanceof Anthropic.APIError))) throw new ServiceUnavailableException("AI drafts are not set up: add ANTHROPIC_API_KEY to the API server's environment.");
       if (e instanceof Anthropic.RateLimitError) throw new ServiceUnavailableException("AI drafts are busy. Try again in a minute.");

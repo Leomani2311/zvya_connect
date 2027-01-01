@@ -22,3 +22,6 @@ crash.log
 terraform.tfvars
 backend.hcl
 .DS_Store
+
+# Local uploads (FILES_LOCAL_DIR)
+.data/

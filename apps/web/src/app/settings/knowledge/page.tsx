@@ -3,6 +3,7 @@
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { Building2, Package, Plus, Quote, Trash2 } from "lucide-react";
 import { AppShell } from "@/components/app-shell";
+import { KnowledgeFiles } from "@/components/knowledge-files";
 import { ProductList, StoryList, type Product, type Story } from "@/components/knowledge-items";
 import { api } from "@/lib/api";
 import { useOrganisationId } from "@/lib/use-organisation";
@@ -88,6 +89,7 @@ export default function CompanyKnowledgePage() {
     {error && <div className="error-box" role="alert" style={{ marginBottom: 14 }}>{denied ? "Company knowledge isn't available for your workspace. Ask your workspace owner." : error}</div>}
     {!data && !error && <div className="panel" role="status">Loading…</div>}
     {data && form && <>
+      {orgId && <KnowledgeFiles orgId={orgId} canEdit={canEdit} />}
       <div className="knowledge-status" role="status">
         <div>
           {data.published ? <span className="badge green">Published · version {data.published.version}</span> : <span className="badge amber">Not published</span>}

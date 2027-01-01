@@ -1,3 +1,4 @@
+import { KnowledgeFilesModule } from "./knowledge/knowledge-files.module.js";
 import { AiModule } from "./ai/ai.module.js";
 import { InboxModule } from "./inbox/inbox.module.js";
 import { MiddlewareConsumer, Module, NestModule, RequestMethod } from "@nestjs/common";
@@ -30,7 +31,7 @@ import { OnboardingModule } from "./onboarding/onboarding.module.js";
 // /customers/duplicates, /customers/import) register before /customers/:customerId.
 @Module({
   // One rate limiter for the whole API, on every route; routes with sensitive actions set lower limits with @Throttle.
-  imports: [ThrottlerModule.forRoot([{ ttl: 60_000, limit: DEFAULT_REQUESTS_PER_MINUTE() }]), AuthModule, CoreModule, DataModule, CrmModule, AutomationModule, ReportsModule, MessagingModule, InboxModule, AiModule, KnowledgeModule, ProspectingModule, FeedbackModule, IntegrationsModule, TeamModule, PlatformModule, OnboardingModule, BillingModule],
+  imports: [ThrottlerModule.forRoot([{ ttl: 60_000, limit: DEFAULT_REQUESTS_PER_MINUTE() }]), AuthModule, CoreModule, DataModule, CrmModule, AutomationModule, ReportsModule, MessagingModule, InboxModule, AiModule, KnowledgeModule, KnowledgeFilesModule, ProspectingModule, FeedbackModule, IntegrationsModule, TeamModule, PlatformModule, OnboardingModule, BillingModule],
   controllers: [HealthController, SetupController, AppointmentsController],
   providers: [ShutdownService, SetupService, AppointmentsService, { provide: APP_GUARD, useClass: ClientThrottlerGuard }],
 })

@@ -1797,3 +1797,23 @@ td.strong { font-weight: 500; color: var(--text); }
 /* Pages inside a Manage group sit one step in from the group heading. */
 .manage-group .nav-list .manage-item { padding-left: 22px; }
 .manage-group .nav-list .manage-item svg { width: 15px; height: 15px; }
+
+/* ---------- Company knowledge files ---------- */
+.kfiles { margin-bottom: 16px; display: grid; gap: 12px; }
+.kfiles-count { font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.kfiles-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 12px; }
+@media (max-width: 900px) { .kfiles-grid { grid-template-columns: 1fr; } }
+.kfiles-slot { display: grid; align-content: start; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2); }
+.kfiles-slot-head { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: var(--text); }
+.kfiles-slot-head svg { color: var(--text-3); }
+.kfiles-drop { display: grid; justify-items: center; gap: 6px; padding: 20px 12px; border: 1px dashed var(--line-strong, #cfd6e0); border-radius: 8px; background: #fff; text-align: center; transition: border-color .12s, background-color .12s; }
+.kfiles-drop.compact { justify-items: start; padding: 8px; border-style: dashed; }
+.kfiles-drop.over { border-color: var(--primary); background: var(--primary-soft, #eef4ff); }
+.kfiles-drop.disabled { opacity: .7; }
+.kfile { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+.kfile-main { min-width: 0; flex: 1; }
+.kfile-name { font-size: 13.5px; font-weight: 500; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kfile-meta { font-size: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.kfile-warn { color: var(--warning, #b45309); }
+.kfile-ai { display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text-2); white-space: nowrap; cursor: pointer; }
+.kfile-actions { display: flex; align-items: center; gap: 4px; }
