@@ -1669,7 +1669,7 @@ paths:
         "4XX": { $ref: "#/components/responses/Error" }
   /platform/tenants:
     get:
-      summary: "Organisations (search, status, cursor)"
+      summary: "Organisations (search; status, plan, industry, support owner and created-date filters; sort; cursor)"
       tags: ["platform"]
       security: 
         - adminSession: []
@@ -1686,9 +1686,88 @@ paths:
       responses:
         "2XX": { description: OK }
         "4XX": { $ref: "#/components/responses/Error" }
+  /platform/tenants/filters:
+    get:
+      summary: "Values for the organisation list filters: plans, industries, support owners"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `tenants.view`."
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/tenants/export:
+    get:
+      summary: "The filtered organisation list as CSV, at most 5,000 rows; also needs tenants.view (10/min)"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `exports.run`."
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/tenants/bulk:
+    post:
+      summary: "Suspend, reactivate or assign a support owner for up to 50 organisations, with a reason (10/min)"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `tenants.manage`."
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/tenants/{id}/timeline:
+    get:
+      summary: "Support timeline: admin actions and internal notes, newest first (cursor: before)"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `tenants.view`."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/tenants/{id}/notes:
+    post:
+      summary: "Add an internal note (never shown to the organisation)"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `tenants.view`."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/tenants/{id}/notes/{noteId}:
+    patch:
+      summary: "Pin or unpin a note (its author, or an admin with tenants.manage)"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `tenants.view`."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: noteId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: "Delete a note (its author or a super admin)"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `tenants.view`."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: noteId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
   /platform/tenants/{id}:
     get:
-      summary: "One organisation: members, usage, features, access history, recent activity"
+      summary: "One organisation: members, usage, plan and limits, modules, status history, notes, access history, recent activity"
       tags: ["platform"]
       security: 
         - adminSession: []
@@ -1699,7 +1778,7 @@ paths:
         "2XX": { description: OK }
         "4XX": { $ref: "#/components/responses/Error" }
     patch:
-      summary: "Suspend, reactivate, change plan or feature switches"
+      summary: "Suspend or reactivate (reason required), change plan, support owner or feature switches"
       tags: ["platform"]
       security: 
         - adminSession: []

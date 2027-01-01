@@ -2,8 +2,8 @@
 
 import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useState } from "react";
-import { ArrowLeft, LogIn } from "lucide-react";
-import { Metric, PlatformShell, StatusBadge, can, day, rupees, usePlatformAdmin, useNotice, when } from "@/components/platform-shell";
+import { ArrowLeft, LogIn, Pin, PinOff, Trash2 } from "lucide-react";
+import { Metric, PlatformShell, StatusBadge, actionLabel, can, day, rupees, usePlatformAdmin, useNotice, when } from "@/components/platform-shell";
 import { api } from "@/lib/api";
 
 type Tenant = {
@@ -14,7 +14,14 @@ type Tenant = {
   members: Array<{ id: string; role: string; status: string; createdAt: string; userId: string; fullName: string; email: string; accountStatus: string }>;
   accessGrants: Array<{ id: string; admin: { fullName: string; email: string }; reason: string; createdAt: string; expiresAt: string; endedAt: string | null; live: boolean }>;
   recentActivity: Array<{ id: string; action: string; objectType: string; createdAt: string; actor: { fullName: string; email: string } | null }>;
+  supportOwner: { id: string; fullName: string; email: string } | null;
+  subscription: { plan: { id: string; name: string; active: boolean } | null; listPriceMonthlyPaise: number; limits: Record<"users" | "customers", { used: number; max: number | null }>; billing: "not_set_up" };
+  modules: Array<{ key: string; name: string; category: string; status: string }>;
+  statusHistory: Array<{ id: string; from: string; to: string; reason: string; createdAt: string; actor: { fullName: string } | null }>;
 };
+type Person = { id: string; fullName: string };
+type TimelineItem = { id: string; kind: "event" | "note"; action: string; at: string; actor: Person | null; body?: string; pinned?: boolean; metadata?: Record<string, unknown> | null };
+type Timeline = { data: TimelineItem[]; nextBefore: string | null };
 type Settings = { features: Array<{ key: string; label: string; description: string }>; plans: Array<{ id: string; name: string; active: boolean; priceMonthlyPaise: number }> };
 
 export default function OrganisationPage() {
@@ -81,6 +88,29 @@ function Organisation() {
         })}</div>
       </div>
     </section>
+
+    <section className="content-grid">
+      <div className="org-stack">
+        <Subscription tenant={tenant} />
+        <SupportOwner tenant={tenant} manage={manage} onSave={(supportOwnerUserId) => update({ supportOwnerUserId }, supportOwnerUserId ? "Support owner assigned." : "Support owner removed.")} />
+        <div className="panel">
+          <div className="panel-title">Status history</div>
+          {tenant.statusHistory.length ? <div className="activity-list">{tenant.statusHistory.map((c) => <div className="activity-item" key={c.id}><div>
+            <div className="activity-text"><StatusBadge status={c.from} /> → <StatusBadge status={c.to} /> {c.reason}</div>
+            <div className="activity-time">{c.actor?.fullName ?? "Unknown admin"} · {when(c.createdAt)}</div></div></div>)}</div>
+            : <p className="panel-description">The status has never changed.</p>}
+        </div>
+      </div>
+      <div className="panel">
+        <div className="panel-title">Modules</div>
+        <p className="panel-description">From the organisation's business template. Plan entitlements arrive with Billing.</p>
+        {tenant.modules.length ? <div className="mod-list">{tenant.modules.map((m) => <div key={m.key} className="mod-row">
+          <span className="onb-option-text"><strong>{m.name}</strong><small>{m.category.toLowerCase().replace(/_/g, " ")}</small></span><StatusBadge status={m.status === "ENABLED" ? "active" : m.status} /></div>)}</div>
+          : <p className="panel-description">No template modules: this organisation predates templates, so every feature follows its switches above.</p>}
+      </div>
+    </section>
+
+    <Notes tenantId={tenant.id} changed={tenant} />
 
     {can(admin, "tenants.enter") && tenant.status === "ACTIVE" && <SupportAccess tenant={tenant} run={run} reload={load} />}
 
@@ -149,4 +179,89 @@ function SupportAccess({ tenant, run, reload }: { tenant: Tenant; run: (a: () =>
         <td>{g.live && <button className="chip-button danger" onClick={() => void run(() => api(`/platform/tenants/${tenant.id}/access/${g.id}/end`, { method: "POST" }), "Access ended.").then(() => reload())}>End now</button>}</td></tr>)}
     </tbody></table></div>}
   </section>;
+}
+
+function Subscription({ tenant }: { tenant: Tenant }) {
+  const { subscription: sub } = tenant;
+  const limit = (label: string, l: { used: number; max: number | null }) => {
+    const share = l.max ? Math.min(100, Math.round((l.used / l.max) * 100)) : 0;
+    return <div className="limit-row" key={label}>
+      <div className="limit-label"><span>{label}</span><span>{l.used.toLocaleString()}{l.max ? ` of ${l.max.toLocaleString()}` : " · no limit"}</span></div>
+      {l.max ? <div className="limit-bar" role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={l.max} aria-valuenow={l.used}><span className={share >= 90 ? "high" : ""} style={{ width: `${share}%` }} /></div> : null}
+    </div>;
+  };
+  return <div className="panel">
+    <div className="panel-title">Plan and limits</div>
+    <p className="panel-description">{sub.plan ? <>{sub.plan.name}{sub.plan.active ? "" : " (retired)"} · list price {rupees(sub.listPriceMonthlyPaise)}/month</> : "No plan: no limits."} Billing is not set up yet, so nothing is invoiced.</p>
+    {limit("Team members", sub.limits.users)}
+    {limit("Customers", sub.limits.customers)}
+  </div>;
+}
+
+function SupportOwner({ tenant, manage, onSave }: { tenant: Tenant; manage: boolean; onSave: (id: string | null) => void }) {
+  const [owners, setOwners] = useState<Person[] | null>(null);
+  useEffect(() => { if (manage) api<{ supportOwners: Person[] }>("/platform/tenants/filters").then((f) => setOwners(f.supportOwners)).catch(() => setOwners([])); }, [manage]);
+  return <section className="panel">
+    <div className="panel-heading"><div><div className="panel-title">Support owner</div>
+      <div className="panel-description">The admin who looks after this organisation. They must be able to see it.</div></div>
+      {manage && owners ? <select className="select-control" style={{ width: 240 }} aria-label="Support owner" value={tenant.supportOwner?.id ?? ""} onChange={(e) => onSave(e.target.value || null)}>
+        <option value="">Unassigned</option>{[...owners, ...(tenant.supportOwner && !owners.some((o) => o.id === tenant.supportOwner!.id) ? [tenant.supportOwner] : [])].map((o) => <option key={o.id} value={o.id}>{o.fullName}</option>)}</select>
+        : <strong>{tenant.supportOwner?.fullName ?? "Unassigned"}</strong>}
+    </div>
+  </section>;
+}
+
+/** Internal notes and the support timeline. Notes are never shown to the organisation. */
+function Notes({ tenantId, changed }: { tenantId: string; changed: unknown }) {
+  const admin = usePlatformAdmin();
+  const [items, setItems] = useState<TimelineItem[]>([]);
+  const [next, setNext] = useState<string | null>(null);
+  const [body, setBody] = useState("");
+  const [pinned, setPinned] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const { run, banner } = useNotice();
+
+  const load = useCallback(async (before?: string) => {
+    const page = await api<Timeline>(`/platform/tenants/${tenantId}/timeline${before ? `?before=${encodeURIComponent(before)}` : ""}`);
+    setItems((current) => before ? [...current, ...page.data] : page.data); setNext(page.nextBefore);
+  }, [tenantId]);
+  // Reload when the organisation changes on this page (status, plan, support owner), so the timeline shows it.
+  useEffect(() => { void load(); }, [load, changed]);
+
+  async function add(event: FormEvent) {
+    event.preventDefault(); setBusy(true);
+    const okay = await run(() => api(`/platform/tenants/${tenantId}/notes`, { method: "POST", body: JSON.stringify({ body: body.trim(), pinned }) }), "Note added.");
+    if (okay) { setBody(""); setPinned(false); await load(); }
+    setBusy(false);
+  }
+  const mine = (item: TimelineItem) => item.actor?.id === admin?.user.id;
+  const canPin = (item: TimelineItem) => mine(item) || can(admin, "tenants.manage");
+  const canDelete = (item: TimelineItem) => mine(item) || Boolean(admin?.superAdmin);
+  const pinnedNotes = items.filter((i) => i.kind === "note" && i.pinned);
+
+  return <section className="panel" style={{ marginBottom: 16 }}>
+    {banner}
+    <div className="panel-title">Notes and timeline</div>
+    <p className="panel-description">Internal to the admin team; the organisation never sees these.</p>
+    <form onSubmit={add} style={{ marginBottom: 14 }}>
+      <label className="field"><span>New note</span><textarea rows={3} maxLength={2000} value={body} onChange={(e) => setBody(e.target.value)} placeholder="Call notes, context for the next person, follow-ups" /></label>
+      <div className="admin-inline"><label className="admin-inline"><input type="checkbox" checked={pinned} onChange={(e) => setPinned(e.target.checked)} /> Pin to the top</label>
+        <button className="button" disabled={busy || !body.trim()}>{busy ? "Saving…" : "Add note"}</button></div>
+    </form>
+    {pinnedNotes.length > 0 && <div className="note-pinned">{pinnedNotes.map((n) => <NoteItem key={`p-${n.id}`} item={n} />)}</div>}
+    {items.some((i) => !i.pinned) ? <div className="activity-list">{items.filter((i) => !i.pinned).map((i) => i.kind === "note" ? <NoteItem key={i.id} item={i} /> :
+      <div className="activity-item" key={i.id}><div><div className="activity-text">{actionLabel(i.action)}{typeof i.metadata?.reason === "string" ? ` — ${i.metadata.reason}` : ""}</div><div className="activity-time">{i.actor?.fullName ?? "System"} · {when(i.at)}</div></div></div>)}</div>
+      : !pinnedNotes.length && <p className="panel-description">Nothing yet.</p>}
+    {next && <button className="button secondary" style={{ marginTop: 12 }} onClick={() => void load(next)}>Older</button>}
+  </section>;
+
+  function NoteItem({ item }: { item: TimelineItem }) {
+    return <div className="activity-item note-item">
+      <div style={{ flex: 1 }}><div className="activity-text note-body">{item.body}</div><div className="activity-time">Note · {item.actor?.fullName ?? "Former admin"} · {when(item.at)}{item.pinned ? " · pinned" : ""}</div></div>
+      <div className="admin-inline">
+        {canPin(item) && <button className="chip-button" aria-label={item.pinned ? "Unpin note" : "Pin note"} onClick={() => void run(() => api(`/platform/tenants/${tenantId}/notes/${item.id}`, { method: "PATCH", body: JSON.stringify({ pinned: !item.pinned }) }), item.pinned ? "Note unpinned." : "Note pinned.").then(() => load())}>{item.pinned ? <PinOff size={13} /> : <Pin size={13} />}</button>}
+        {canDelete(item) && <button className="chip-button danger" aria-label="Delete note" onClick={() => { if (window.confirm("Delete this note? This cannot be undone.")) void run(() => api(`/platform/tenants/${tenantId}/notes/${item.id}`, { method: "DELETE" }), "Note deleted.").then(() => load()); }}><Trash2 size={13} /></button>}
+      </div>
+    </div>;
+  }
 }

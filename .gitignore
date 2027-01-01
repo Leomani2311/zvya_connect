@@ -21,3 +21,4 @@ packages/database/generated/
 crash.log
 terraform.tfvars
 backend.hcl
+.DS_Store

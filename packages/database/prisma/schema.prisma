@@ -139,26 +139,31 @@ enum PlatformAdminStatus {
 }
 
 model Organisation {
-  id                   String                  @id @default(uuid()) @db.Uuid
-  name                 String                  @db.VarChar(180)
-  publicLeadKey        String                  @unique @default(uuid()) @db.VarChar(64)
-  status               OrganisationStatus      @default(ACTIVE)
-  timezone             String                  @default("Asia/Kolkata") @db.VarChar(64)
-  industry             String?                 @db.VarChar(80)
-  gstin                String?                 @db.VarChar(15)
+  id                   String                     @id @default(uuid()) @db.Uuid
+  name                 String                     @db.VarChar(180)
+  publicLeadKey        String                     @unique @default(uuid()) @db.VarChar(64)
+  status               OrganisationStatus         @default(ACTIVE)
+  timezone             String                     @default("Asia/Kolkata") @db.VarChar(64)
+  industry             String?                    @db.VarChar(80)
+  gstin                String?                    @db.VarChar(15)
   /// Public link to the organisation's privacy notice, shown on the website enquiry form.
-  privacyNoticeUrl     String?                 @db.VarChar(500)
+  privacyNoticeUrl     String?                    @db.VarChar(500)
   /// Version label of that notice (e.g. "2026-12"), stored with every consent given on the form.
-  privacyNoticeVersion String?                 @db.VarChar(40)
+  privacyNoticeVersion String?                    @db.VarChar(40)
   /// Subscription plan (limits). Null: no limits.
-  planId               String?                 @db.Uuid
+  planId               String?                    @db.Uuid
   /// Per-organisation feature switches set by platform admins, e.g. {"campaigns": false}. Keys not
   /// listed follow the platform default (PlatformSetting "features.defaults").
-  featureOverrides     Json                    @default("{}")
-  createdAt            DateTime                @default(now())
-  updatedAt            DateTime                @updatedAt
+  featureOverrides     Json                       @default("{}")
+  /// Platform admin responsible for supporting this organisation (admin console only).
+  supportOwnerUserId   String?                    @db.Uuid
+  createdAt            DateTime                   @default(now())
+  updatedAt            DateTime                   @updatedAt
   deletedAt            DateTime?
-  plan                 Plan?                   @relation(fields: [planId], references: [id], onDelete: Restrict)
+  plan                 Plan?                      @relation(fields: [planId], references: [id], onDelete: Restrict)
+  supportOwner         User?                      @relation("OrganisationSupportOwner", fields: [supportOwnerUserId], references: [id], onDelete: SetNull)
+  statusChanges        OrganisationStatusChange[]
+  adminNotes           OrganisationNote[]
   accessGrants         TenantAccessGrant[]
   platformAdminScopes  PlatformAdminScope[]
   branches             Branch[]
@@ -219,41 +224,42 @@ model Branch {
 }
 
 model User {
-  id                   String               @id @default(uuid()) @db.Uuid
-  email                String               @unique @db.VarChar(320)
-  emailNormalized      String               @unique @db.VarChar(320)
-  fullName             String               @db.VarChar(180)
-  passwordHash         String               @db.VarChar(255)
-  emailVerifiedAt      DateTime?
-  disabledAt           DateTime?
+  id                     String               @id @default(uuid()) @db.Uuid
+  email                  String               @unique @db.VarChar(320)
+  emailNormalized        String               @unique @db.VarChar(320)
+  fullName               String               @db.VarChar(180)
+  passwordHash           String               @db.VarChar(255)
+  emailVerifiedAt        DateTime?
+  disabledAt             DateTime?
   /// AES-256-GCM encrypted TOTP secret. Set during setup; active only once mfaEnabledAt is set.
-  mfaSecretEnc         String?              @db.VarChar(512)
-  mfaEnabledAt         DateTime?
+  mfaSecretEnc           String?              @db.VarChar(512)
+  mfaEnabledAt           DateTime?
   /// Last accepted TOTP time step, so a code cannot be replayed.
-  mfaLastStep          Int?
+  mfaLastStep            Int?
   /// Consecutive failed sign-in attempts (wrong password or second-factor code); reset on success.
-  failedAuthCount      Int                  @default(0)
+  failedAuthCount        Int                  @default(0)
   /// Sign-in refused until this time after repeated failures (1, 2, 4 … 30 minutes).
-  authLockedUntil      DateTime?
+  authLockedUntil        DateTime?
   /// Deleted by a platform admin: cannot sign in; can be restored (it then stays disabled until reactivated).
-  deletedAt            DateTime?
-  createdAt            DateTime             @default(now())
-  updatedAt            DateTime             @updatedAt
-  platformAdmin        PlatformAdmin?
-  tenantAccessGrants   TenantAccessGrant[]
-  memberships          Membership[]
-  sessions             Session[]
-  mfaRecoveryCodes     MfaRecoveryCode[]
-  mfaChallenges        MfaChallenge[]
-  verificationTokens   VerificationToken[]
-  passwordResetTokens  PasswordResetToken[]
-  onboardingSessions   OnboardingSession[]
-  assignedCustomers    Customer[]           @relation("CustomerAssignee")
-  assignedLeads        Lead[]               @relation("LeadAssignee")
-  assignedTasks        FollowUpTask[]       @relation("TaskAssignee")
-  actedLeadEvents      LeadEvent[]          @relation("LeadEventActor")
-  assignedAppointments Appointment[]        @relation("AppointmentAssignee")
-  auditLogs            AuditLog[]
+  deletedAt              DateTime?
+  createdAt              DateTime             @default(now())
+  updatedAt              DateTime             @updatedAt
+  platformAdmin          PlatformAdmin?
+  supportedOrganisations Organisation[]       @relation("OrganisationSupportOwner")
+  tenantAccessGrants     TenantAccessGrant[]
+  memberships            Membership[]
+  sessions               Session[]
+  mfaRecoveryCodes       MfaRecoveryCode[]
+  mfaChallenges          MfaChallenge[]
+  verificationTokens     VerificationToken[]
+  passwordResetTokens    PasswordResetToken[]
+  onboardingSessions     OnboardingSession[]
+  assignedCustomers      Customer[]           @relation("CustomerAssignee")
+  assignedLeads          Lead[]               @relation("LeadAssignee")
+  assignedTasks          FollowUpTask[]       @relation("TaskAssignee")
+  actedLeadEvents        LeadEvent[]          @relation("LeadEventActor")
+  assignedAppointments   Appointment[]        @relation("AppointmentAssignee")
+  auditLogs              AuditLog[]
 
   @@index([disabledAt])
 }
@@ -1347,4 +1353,33 @@ model OnboardingSession {
   user                 User             @relation(fields: [userId], references: [id], onDelete: Restrict)
 
   @@index([userId, status])
+}
+
+/// Every change of an organisation's status, with who and why. Append-only; platform-only.
+model OrganisationStatusChange {
+  id             String             @id @default(uuid()) @db.Uuid
+  organisationId String             @db.Uuid
+  fromStatus     OrganisationStatus
+  toStatus       OrganisationStatus
+  reason         String             @db.VarChar(500)
+  /// The admin (no foreign key: the row outlives the account).
+  actorUserId    String?            @db.Uuid
+  createdAt      DateTime           @default(now())
+  organisation   Organisation       @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+
+  @@index([organisationId, createdAt])
+}
+
+/// Internal note about an organisation by platform admins. Never shown to the organisation.
+model OrganisationNote {
+  id             String       @id @default(uuid()) @db.Uuid
+  organisationId String       @db.Uuid
+  authorUserId   String?      @db.Uuid
+  body           String       @db.VarChar(2000)
+  pinned         Boolean      @default(false)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+
+  @@index([organisationId, createdAt])
 }

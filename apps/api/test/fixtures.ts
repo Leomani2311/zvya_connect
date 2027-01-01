@@ -100,7 +100,7 @@ export async function populateEveryTable(tenant: Tenant) {
 
 // Children before parents (foreign keys are ON DELETE RESTRICT).
 const TENANT_TABLES = [
-  "TenantAccessGrant", "OutboxJob", "AuditLog", "LeadEvent", "Message", "Campaign", "MessageTemplate", "Appointment", "FollowUpTask",
+  "OrganisationStatusChange", "OrganisationNote", "TenantAccessGrant", "OutboxJob", "AuditLog", "LeadEvent", "Message", "Campaign", "MessageTemplate", "Appointment", "FollowUpTask",
   "ConsentRecord", "CustomerTag", "Tag", "Lead", "Customer", "LeadStage", "Pipeline", "LeadSource",
   "OrganisationWorkflow", "OrganisationModule", "OrganisationProfile",
   "CustomFieldDefinition", "AutomationRule", "SourceSpend", "ChannelConfig", "WebhookEndpoint", "ApiKey",

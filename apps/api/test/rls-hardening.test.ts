@@ -18,7 +18,7 @@ let app: INestApplication;
 let baseUrl: string;
 
 /** Thrown to roll a transaction back after checking what happened inside it. */
-const PLATFORM_ONLY = new Set(["PlatformAdminScope"]);
+const PLATFORM_ONLY = new Set(["PlatformAdminScope", "OrganisationStatusChange", "OrganisationNote"]);
 
 class Rollback extends Error { constructor(readonly value: unknown) { super("rollback"); } }
 async function rolledBack<T>(work: () => Promise<unknown>): Promise<T> {

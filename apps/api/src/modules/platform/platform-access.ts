@@ -18,6 +18,7 @@ export const PLATFORM_PERMISSIONS = {
   "templates.manage": { label: "Manage business templates", description: "Industries, business types and sizes, the module catalogue, and template versions (draft, preview, publish)" },
   "audit.view": { label: "View platform audit", description: "Platform audit log and sign-in history" },
   "system.view": { label: "View system health", description: "Database, security checks and background jobs" },
+  "exports.run": { label: "Export lists", description: "Download the organisation list as CSV (recorded in the platform audit, limited to the admin's organisations)" },
   "admins.manage": { label: "Manage the admin team", description: "Invite, change, suspend and remove admins who are not super admins, giving at most the permissions you hold yourself" },
 } as const;
 
@@ -30,7 +31,7 @@ export const isPlatformPermission = (value: string): value is PlatformPermission
  * only these from their role: the others (settings, plans, templates, audit, health, the admin
  * team) act on the whole platform, so a limited admin never gets them.
  */
-export const SCOPABLE_PERMISSIONS: readonly PlatformPermission[] = ["tenants.view", "tenants.manage", "tenants.enter", "users.view", "users.manage"];
+export const SCOPABLE_PERMISSIONS: readonly PlatformPermission[] = ["tenants.view", "tenants.manage", "tenants.enter", "users.view", "users.manage", "exports.run"];
 
 /** The platform permission a route needs; "super": super admins only. Enforced by PlatformGuard. */
 export const RequirePlatform = Reflector.createDecorator<PlatformPermission | "super">();

@@ -12,6 +12,7 @@ import { recordPlatformAudit } from "./platform-audit.js";
 import { assertAdminNetwork, PlatformGuard, type PlatformRequest } from "./platform.guard.js";
 import { PlatformService, type Admin } from "./platform.service.js";
 import { PlatformTemplatesService } from "./platform-templates.service.js";
+import { PlatformOrganisationsService } from "./platform-organisations.service.js";
 
 const secure = () => process.env.NODE_ENV === "production";
 /** Browser-session cookie (no maxAge): closing the browser ends it; the server also expires it. */
@@ -102,13 +103,28 @@ export class PlatformAuthController {
 @UseGuards(PlatformGuard)
 @Throttle({ default: { limit: 120, ttl: 60_000 } })
 export class PlatformController {
-  constructor(private readonly platform: PlatformService, private readonly admins: PlatformAdminsService, private readonly templates: PlatformTemplatesService) {}
+  constructor(private readonly platform: PlatformService, private readonly admins: PlatformAdminsService, private readonly templates: PlatformTemplatesService, private readonly organisations: PlatformOrganisationsService) {}
 
   @Get("dashboard") dashboard(@Req() r: PlatformRequest) { return this.platform.dashboard(admin(r)); }
   @Get("health") @RequirePlatform("system.view") health() { return this.platform.health(); }
 
   // Organisations
   @Get("tenants") @RequirePlatform("tenants.view") tenants(@Req() r: PlatformRequest, @Query() query: Record<string, string>) { return this.platform.listTenants(admin(r), query); }
+  // Before tenants/:id, so these paths are not read as an id.
+  @Get("tenants/filters") @RequirePlatform("tenants.view") tenantFilters(@Req() r: PlatformRequest) { return this.platform.tenantFilterOptions(admin(r)); }
+  @Get("tenants/export") @RequirePlatform("exports.run") @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  async exportTenants(@Req() r: PlatformRequest, @Query() query: Record<string, string>, @Res({ passthrough: true }) response: Response) {
+    const csv = await this.organisations.exportCsv(admin(r), query);
+    response.setHeader("content-type", "text/csv; charset=utf-8");
+    response.setHeader("content-disposition", `attachment; filename="organisations-${new Date().toISOString().slice(0, 10)}.csv"`);
+    response.setHeader("cache-control", "no-store");
+    return csv;
+  }
+  @Post("tenants/bulk") @HttpCode(HttpStatus.OK) @RequirePlatform("tenants.manage") @Throttle({ default: { limit: 10, ttl: 60_000 } }) bulkTenants(@Req() r: PlatformRequest, @Body() body: unknown) { return this.organisations.bulk(admin(r), body); }
+  @Get("tenants/:id/timeline") @RequirePlatform("tenants.view") timeline(@Req() r: PlatformRequest, @Param("id") id: string, @Query() query: Record<string, string>) { return this.organisations.timeline(admin(r), id, query); }
+  @Post("tenants/:id/notes") @RequirePlatform("tenants.view") addNote(@Req() r: PlatformRequest, @Param("id") id: string, @Body() body: unknown) { return this.organisations.addNote(admin(r), id, body); }
+  @Patch("tenants/:id/notes/:noteId") @RequirePlatform("tenants.view") updateNote(@Req() r: PlatformRequest, @Param("id") id: string, @Param("noteId") noteId: string, @Body() body: unknown) { return this.organisations.updateNote(admin(r), id, noteId, body); }
+  @Delete("tenants/:id/notes/:noteId") @HttpCode(HttpStatus.NO_CONTENT) @RequirePlatform("tenants.view") async deleteNote(@Req() r: PlatformRequest, @Param("id") id: string, @Param("noteId") noteId: string) { await this.organisations.deleteNote(admin(r), id, noteId); }
   @Get("tenants/:id") @RequirePlatform("tenants.view") tenant(@Req() r: PlatformRequest, @Param("id") id: string) { return this.platform.tenant(admin(r), id); }
   @Post("tenants") @RequirePlatform("tenants.manage") createTenant(@Req() r: PlatformRequest, @Body() body: unknown) { return this.platform.createTenant(admin(r), body); }
   @Patch("tenants/:id") @RequirePlatform("tenants.manage") updateTenant(@Req() r: PlatformRequest, @Param("id") id: string, @Body() body: unknown) { return this.platform.updateTenant(admin(r), id, body); }
@@ -169,6 +185,6 @@ export class PlatformController {
 @Module({
   imports: [AuthModule],
   controllers: [PlatformAuthController, PlatformController],
-  providers: [PlatformService, PlatformAdminsService, PlatformTemplatesService, PlatformGuard],
+  providers: [PlatformService, PlatformAdminsService, PlatformTemplatesService, PlatformOrganisationsService, PlatformGuard],
 })
 export class PlatformModule {}

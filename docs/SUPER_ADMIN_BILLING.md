@@ -348,3 +348,37 @@ snapshot, never dropping tables.
   admins first, because dropping the limits would widen their access.
 - **Not done.** Approval for making someone a super admin needs the approvals engine
   (Sprint 7).
+
+### Sprint 3: organisation management (done)
+
+- **Status history.** `OrganisationStatusChange`, append-only like the audit logs. Every suspend
+  or reactivate needs a reason of at least 5 characters. The migration backfills earlier
+  changes from the platform audit log; a missing reason reads "Not recorded (before status
+  history)".
+- **Lifecycle states.** The states stay ACTIVE, SUSPENDED and DELETED. Trial, past due and
+  cancelled are subscription states, so they come with subscriptions (Sprint 5, design 2.4)
+  and not as organisation states. This keeps one source of truth.
+- **Internal notes.** `OrganisationNote`, never shown to the organisation (platform-only
+  row-level security). The author can pin a note, and so can an admin with `tenants.manage`.
+  Only the author or a super admin can delete one. The audit log records only that a note
+  exists, never its text.
+- **Support timeline.** `GET /platform/tenants/:id/timeline` merges the platform audit for the
+  organisation with its notes, newest first.
+- **Support owner.** `Organisation.supportOwnerUserId`. It must be an active admin who can see
+  that organisation.
+- **List filters and sorting.** Filters: plan (or none), industry, support owner (mine,
+  unassigned, a named admin) and created date range. Sorts: newest, oldest, name and most
+  members.
+- **CSV export.** New permission `exports.run` (scopable), which also needs `tenants.view`.
+  Limits: at most 5,000 rows and 10 exports a minute. Each export is recorded with its filters
+  and row count. Cells are protected against CSV formula injection.
+- **Bulk actions.** Suspend, reactivate, or assign a support owner for up to 50 organisations,
+  at most 10 bulk requests a minute. Each organisation goes through the same checks, history
+  and audit as a single change. The result lists what was done, skipped or failed. A scoped
+  admin's requests for other organisations fail with "Not found".
+- **Entitlement view.** The organisation page shows the plan's list price and its limits
+  (used against maximum), plus the template modules and their status. Billing is shown as
+  "not set up" until Sprint 5.
+- **Migration.** `20261231095153_organisation_management`, with the rollback script
+  `sql/rollback/20261231095153_organisation_management.sql`. The rollback deletes notes,
+  support owners and the status history. Status changes also stay in the platform audit log.

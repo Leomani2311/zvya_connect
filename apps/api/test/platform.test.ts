@@ -236,7 +236,7 @@ describe("organisations", () => {
     ok(await call(superCookie, "PATCH", `/platform/tenants/${a.organisationId}`, { status: "SUSPENDED", reason: "Test suspension" }), "suspend");
     assert.equal((await call(a, "GET", `/organisations/${a.organisationId}/customers`)).status, 403);
     ok(await call(b, "GET", `/organisations/${b.organisationId}/customers`), "other organisation unaffected");
-    ok(await call(superCookie, "PATCH", `/platform/tenants/${a.organisationId}`, { status: "ACTIVE" }), "reactivate");
+    ok(await call(superCookie, "PATCH", `/platform/tenants/${a.organisationId}`, { status: "ACTIVE", reason: "Reactivated by the test" }), "reactivate");
     ok(await call(a, "GET", `/organisations/${a.organisationId}/customers`), "open again");
   });
 
