@@ -26,13 +26,12 @@ const nav: NavItem[] = [
   { label: "Reports", href: "/reports", icon: ChartNoAxesCombined, module: "reports" },
 ];
 
-/** Manage, in groups: the workspace itself; how sales work; what the business knows and says; other tools. */
+/** Manage, in groups: the workspace itself; how sales work; what the business knows and says; what is switched on and connected. */
 const manageGroups: Array<{ title: string; items: NavItem[] }> = [
   { title: "Workspace", items: [
     { label: "Settings", href: "/settings", icon: Settings2 },
     { label: "Team", href: "/team", icon: UsersRound },
     { label: "Branches", href: "/branches", icon: Building2 },
-    { label: "Modules", href: "/settings/modules", icon: Blocks },
     { label: "Plan & billing", href: "/settings/billing", icon: CreditCard },
     { label: "Audit log", href: "/audit", icon: ScrollText },
   ] },
@@ -47,7 +46,8 @@ const manageGroups: Array<{ title: string; items: NavItem[] }> = [
     { label: "Templates", href: "/settings/templates", icon: FileText, module: "communication", prefix: true },
     { label: "Workflows", href: "/settings/automation", icon: Zap, module: "workflows" },
   ] },
-  { title: "Connections", items: [
+  { title: "Apps & connections", items: [
+    { label: "Modules", href: "/settings/modules", icon: Blocks },
     { label: "Integrations", href: "/settings/integrations", icon: Plug, module: "integrations", prefix: true, alt: { module: "communication", href: "/settings/integrations/messaging" } },
   ] },
 ];
@@ -55,6 +55,8 @@ const manage: NavItem[] = manageGroups.flatMap((g) => g.items);
 
 const MANAGE_PATHS = ["/team", "/branches", "/settings", "/audit"];
 const MANAGE_OPEN_KEY = "zyva:manage-open";
+/** Manage groups the person closed (titles), remembered on this device. */
+const MANAGE_CLOSED_KEY = "zyva:manage-closed-groups";
 
 /** Breadcrumb trail from the URL, using the navigation labels. */
 function crumbsFor(pathname: string, section: string) {
@@ -93,6 +95,12 @@ export function AppShell({ children, section = "Overview" }: { children: ReactNo
   const [manageOpen, setManageOpen] = useState(true);
   useEffect(() => { if (localStorage.getItem(MANAGE_OPEN_KEY) === "false") setManageOpen(false); }, []);
   const toggleManage = () => setManageOpen((open) => { localStorage.setItem(MANAGE_OPEN_KEY, String(!open)); return !open; });
+  const [closedGroups, setClosedGroups] = useState<string[]>([]);
+  useEffect(() => { try { const v = JSON.parse(localStorage.getItem(MANAGE_CLOSED_KEY) ?? "[]"); if (Array.isArray(v)) setClosedGroups(v.filter((x) => typeof x === "string")); } catch { /* ignore a bad value */ } }, []);
+  const toggleGroup = (title: string) => setClosedGroups((closed) => {
+    const next = closed.includes(title) ? closed.filter((t) => t !== title) : [...closed, title];
+    localStorage.setItem(MANAGE_CLOSED_KEY, JSON.stringify(next)); return next;
+  });
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [menu, setMenu] = useState<"" | "notifications" | "profile" | "workspace">("");
   const [counts, setCounts] = useState<Counts | null>(null);
@@ -179,12 +187,19 @@ export function AppShell({ children, section = "Overview" }: { children: ReactNo
         {manageGroups.map((group) => {
           const items = group.items.filter(visible).map(resolve);
           if (!items.length) return null;
-          return <div key={group.title} className="manage-group" role="group" aria-label={group.title}>
-            <div className="manage-group-title nav-label">{group.title}</div>
-            <div className="nav-list">{items.map(({ label, href, icon: Icon, prefix }) => {
-              const active = prefix ? pathname.startsWith(href) : pathname === href;
+          const isActive = (i: NavItem) => i.prefix ? pathname.startsWith(i.href) : pathname === i.href;
+          // The group holding the current page stays open, so the highlighted item is never hidden.
+          const here = items.some(isActive);
+          const open = here || !closedGroups.includes(group.title);
+          const id = `manage-${group.title.toLowerCase().replace(/[^a-z]+/g, "-")}`;
+          return <div key={group.title} className="manage-group">
+            <button type="button" className="manage-group-title" aria-expanded={open} aria-controls={id} disabled={here} title={here ? "Contains the page you're on" : open ? `Close ${group.title}` : `Open ${group.title}`} onClick={() => toggleGroup(group.title)}>
+              <span className="nav-label">{group.title}</span><ChevronRight size={12} className={`manage-group-chevron ${open ? "open" : ""}`} aria-hidden="true" />
+            </button>
+            {open && <div className="nav-list" id={id} role="group" aria-label={group.title}>{items.map((item) => {
+              const { label, href, icon: Icon } = item; const active = isActive(item);
               return <Link key={href} title={label} aria-current={active ? "page" : undefined} className={`nav-item manage-item ${active ? "active" : ""}`} href={href}><Icon size={16} strokeWidth={1.9} /><span className="nav-label">{label}</span></Link>;
-            })}</div>
+            })}</div>}
           </div>;
         })}
       </div>}

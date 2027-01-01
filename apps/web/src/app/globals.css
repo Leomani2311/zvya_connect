@@ -133,8 +133,14 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .manage-chevron.open { transform: rotate(180deg); }
 .manage-list { animation: fade-in .12s ease both; }
 .manage-item { font-size: 13.5px; }
-.manage-group + .manage-group { margin-top: 12px; }
-.manage-group-title { padding: 0 8px 4px; font-size: 11px; font-weight: 500; color: var(--text-3); }
+.manage-group + .manage-group { margin-top: 8px; }
+.manage-group-title { display: flex; width: 100%; align-items: center; gap: 4px; height: 24px; padding: 0 8px; border: 0; border-radius: 6px; background: transparent; font: inherit; font-size: 11px; font-weight: 500; color: var(--text-3); cursor: pointer; text-align: left; transition: color .12s, background-color .12s; }
+.manage-group-title:hover:not(:disabled) { color: var(--text); background: var(--hover); }
+.manage-group-title:disabled { cursor: default; }
+.manage-group-title:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+.manage-group-chevron { margin-left: auto; transition: transform .15s var(--ease); }
+.manage-group-chevron.open { transform: rotate(90deg); }
+.manage-group-title:disabled .manage-group-chevron { opacity: .4; }
 
 .sidebar-user {
   display: flex; align-items: center; gap: 8px; margin-top: auto; padding: 8px; border-top: 1px solid var(--line);
