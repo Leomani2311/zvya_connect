@@ -6,8 +6,8 @@ import { Copy, Send } from "lucide-react";
 import { api } from "@/lib/api";
 import { CHANNELS, isSendable, type Preview, type Template } from "@/lib/templates";
 
-type Message = { id: string; channel: string; purpose: string; status: string; body: string; blockedReason: string | null; error: string | null; createdAt: string; template: { name: string } | null };
-const STATUS_BADGE: Record<string, string> = { SENT: "green", DELIVERED: "green", READ: "green", BLOCKED: "amber", FAILED: "amber" };
+type Message = { id: string; channel: string; purpose: string; status: string; direction?: "INBOUND" | "OUTBOUND"; body: string; blockedReason: string | null; error: string | null; createdAt: string; template: { name: string } | null };
+const STATUS_BADGE: Record<string, string> = { RECEIVED: "blue", SENT: "green", DELIVERED: "green", READ: "green", BLOCKED: "amber", FAILED: "amber" };
 
 /** Send a template to one customer (consent-checked by the server) and show their message history. */
 export function CustomerMessages({ organisationId, customerId, onSent }: { organisationId: string; customerId: string; onSent?: () => void }) {
@@ -70,6 +70,6 @@ export function CustomerMessages({ organisationId, customerId, onSent }: { organ
       {copyText && <div className="copy-out-text">{copyText.text}</div>}
       {copyText && copyText.missing.length > 0 && <div className="task-meta" style={{ color: "var(--gold-600)" }}>{copyText.missing.join(". ")}</div>}
     </div>}
-    {messages.map((m) => <div className="consent-row" key={m.id}><div style={{ minWidth: 0 }}><div className="task-title">{m.template?.name ?? "Message"} · {m.channel.toLowerCase()}</div><div className="task-meta" style={{ whiteSpace: "pre-wrap" }}>{m.body}</div>{(m.blockedReason || m.error) && <div className="task-meta" style={{ color: "var(--gold-600)" }}>{m.blockedReason ?? m.error}</div>}<div className="task-meta">{new Date(m.createdAt).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}</div></div><span className={`badge ${STATUS_BADGE[m.status] ?? ""}`}>{m.status.toLowerCase()}</span></div>)}
+    {messages.map((m) => <div className="consent-row" key={m.id}><div style={{ minWidth: 0 }}><div className="task-title">{m.direction === "INBOUND" ? "Customer reply" : m.template?.name ?? "Message"} · {m.channel.toLowerCase()}</div><div className="task-meta" style={{ whiteSpace: "pre-wrap" }}>{m.body}</div>{(m.blockedReason || m.error) && <div className="task-meta" style={{ color: "var(--gold-600)" }}>{m.blockedReason ?? m.error}</div>}<div className="task-meta">{new Date(m.createdAt).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}</div></div><span className={`badge ${STATUS_BADGE[m.status] ?? ""}`}>{m.status.toLowerCase()}</span></div>)}
   </section>;
 }

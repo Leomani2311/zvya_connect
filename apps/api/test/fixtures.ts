@@ -93,6 +93,8 @@ export async function populateEveryTable(tenant: Tenant) {
     await tx.channelConfig.create({ data: { organisationId: o, channel: "EMAIL", provider: "test", sender: `sender-${tag}@example.test` } });
     const template = await tx.messageTemplate.create({ data: { organisationId: o, name: `Template ${tag}`, channel: "EMAIL", purpose: "SERVICE", body: "Hello" } });
     await tx.message.create({ data: { organisationId: o, customerId: customer.id, channel: "EMAIL", purpose: "SERVICE", toAddress: customer.email!, body: "Hello" } });
+    const conversation = await tx.conversation.create({ data: { organisationId: o, customerId: customer.id, channel: "WHATSAPP", lastInboundAt: new Date(), unreadCount: 1 } });
+    await tx.message.create({ data: { organisationId: o, customerId: customer.id, conversationId: conversation.id, channel: "WHATSAPP", purpose: "SERVICE", direction: "INBOUND", status: "RECEIVED", toAddress: "+919876500000", body: "Is the shop open on Sunday?" } });
     await tx.campaign.create({ data: { organisationId: o, name: `Campaign ${tag}`, channel: "EMAIL", templateId: template.id } });
     await tx.webhookEndpoint.create({ data: { organisationId: o, url: "https://example.test/hook", secretEnc: "test", events: [] } });
     await tx.apiKey.create({ data: { organisationId: o, name: `Key ${tag}`, prefix: `zk_${tag}`, keyHash: randomUUID(), scopes: [] } });
@@ -136,7 +138,7 @@ export async function populateEveryTable(tenant: Tenant) {
 
 // Children before parents (foreign keys are ON DELETE RESTRICT).
 const TENANT_TABLES = [
-  "AdLeadReceipt", "AdLeadConnection", "OrganisationLogo", "KnowledgePublication", "KnowledgeStory", "KnowledgeProduct", "CompanyKnowledge", "CreditNote", "Refund", "Invoice", "BillingProfile", "PaymentOrder", "SubscriptionChange", "SubscriptionItem", "Subscription", "OrganisationStatusChange", "OrganisationNote", "OrganisationLimitOverride", "TenantAccessGrant", "OutboxJob", "AuditLog", "LeadEvent", "Message", "Campaign", "MessageTemplate", "Appointment", "FollowUpTask",
+  "AdLeadReceipt", "AdLeadConnection", "OrganisationLogo", "KnowledgePublication", "KnowledgeStory", "KnowledgeProduct", "CompanyKnowledge", "CreditNote", "Refund", "Invoice", "BillingProfile", "PaymentOrder", "SubscriptionChange", "SubscriptionItem", "Subscription", "OrganisationStatusChange", "OrganisationNote", "OrganisationLimitOverride", "TenantAccessGrant", "OutboxJob", "AuditLog", "LeadEvent", "Message", "Conversation", "Campaign", "MessageTemplate", "Appointment", "FollowUpTask",
   "ConsentRecord", "CustomerTag", "Tag", "Lead", "Customer", "LeadStage", "Pipeline", "LeadSource",
   "OrganisationWorkflow", "OrganisationModule", "OrganisationProfile",
   "CustomFieldDefinition", "AutomationRule", "SourceSpend", "ChannelConfig", "WebhookEndpoint", "ApiKey",

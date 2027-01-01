@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Bell, Blocks, BookOpen, Building2, Plus, CalendarClock, ChartNoAxesCombined, Kanban, ListPlus, CheckSquare, Check, ChevronDown, ChevronRight, ChevronsUpDown, ContactRound, LayoutDashboard, LogOut, Menu, ScrollText, Search, Settings2, Share2, ShieldCheck, UsersRound, X, Zap, Megaphone, MapPinned, MessageSquare, MessageSquareHeart, Plug, Target, CreditCard, FileText } from "lucide-react";
+import { Bell, Blocks, BookOpen, Building2, Plus, CalendarClock, ChartNoAxesCombined, Kanban, ListPlus, CheckSquare, Check, ChevronDown, ChevronRight, ChevronsUpDown, ContactRound, Inbox, LayoutDashboard, LogOut, Menu, ScrollText, Search, Settings2, Share2, ShieldCheck, UsersRound, X, Zap, Megaphone, MapPinned, MessageSquare, MessageSquareHeart, Plug, Target, CreditCard, FileText } from "lucide-react";
 import { FormEvent, ReactNode, useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { Logo, OrgMark, useOrgLogo } from "@/components/logo";
@@ -16,6 +16,7 @@ type Counts = { openTasks: number; overdueTasks: number; newFeedback?: { count: 
 
 const nav: NavItem[] = [
   { label: "Overview", href: "/dashboard", icon: LayoutDashboard },
+  { label: "Inbox", href: "/inbox", icon: Inbox, module: "communication" },
   { label: "Leads", href: "/leads", icon: Target },
   { label: "Prospecting", href: "/prospecting", icon: MapPinned },
   { label: "Customers", href: "/customers", icon: ContactRound },
@@ -25,22 +26,32 @@ const nav: NavItem[] = [
   { label: "Reports", href: "/reports", icon: ChartNoAxesCombined, module: "reports" },
 ];
 
-const manage: NavItem[] = [
-  { label: "Team", href: "/team", icon: UsersRound },
-  { label: "Branches", href: "/branches", icon: Building2 },
-  { label: "Pipelines", href: "/settings/pipelines", icon: Kanban },
-  { label: "Fields & sources", href: "/settings/fields", icon: ListPlus },
-  { label: "Modules", href: "/settings/modules", icon: Blocks },
-  { label: "Automation", href: "/settings/automation", icon: Zap, module: "workflows" },
-  { label: "Company knowledge", href: "/settings/knowledge", icon: BookOpen, module: "communication" },
-  { label: "Templates", href: "/settings/templates", icon: FileText, module: "communication", prefix: true },
-  { label: "Integrations", href: "/settings/integrations", icon: Plug, module: "integrations", prefix: true, alt: { module: "communication", href: "/settings/integrations/messaging" } },
-  { label: "Lead capture", href: "/settings/lead-capture", icon: Share2, prefix: true },
-  { label: "Customer feedback", href: "/settings/feedback", icon: MessageSquareHeart },
-  { label: "Plan & billing", href: "/settings/billing", icon: CreditCard },
-  { label: "Audit log", href: "/audit", icon: ScrollText },
-  { label: "Settings", href: "/settings", icon: Settings2 },
+/** Manage, in groups: the workspace itself; how sales work; what the business knows and says; other tools. */
+const manageGroups: Array<{ title: string; items: NavItem[] }> = [
+  { title: "Workspace", items: [
+    { label: "Settings", href: "/settings", icon: Settings2 },
+    { label: "Team", href: "/team", icon: UsersRound },
+    { label: "Branches", href: "/branches", icon: Building2 },
+    { label: "Modules", href: "/settings/modules", icon: Blocks },
+    { label: "Plan & billing", href: "/settings/billing", icon: CreditCard },
+    { label: "Audit log", href: "/audit", icon: ScrollText },
+  ] },
+  { title: "Sales", items: [
+    { label: "Pipelines", href: "/settings/pipelines", icon: Kanban },
+    { label: "Fields & sources", href: "/settings/fields", icon: ListPlus },
+    { label: "Lead capture", href: "/settings/lead-capture", icon: Share2, prefix: true },
+    { label: "Customer feedback", href: "/settings/feedback", icon: MessageSquareHeart },
+  ] },
+  { title: "Knowledge base", items: [
+    { label: "Company knowledge", href: "/settings/knowledge", icon: BookOpen, module: "communication" },
+    { label: "Templates", href: "/settings/templates", icon: FileText, module: "communication", prefix: true },
+    { label: "Workflows", href: "/settings/automation", icon: Zap, module: "workflows" },
+  ] },
+  { title: "Connections", items: [
+    { label: "Integrations", href: "/settings/integrations", icon: Plug, module: "integrations", prefix: true, alt: { module: "communication", href: "/settings/integrations/messaging" } },
+  ] },
 ];
+const manage: NavItem[] = manageGroups.flatMap((g) => g.items);
 
 const MANAGE_PATHS = ["/team", "/branches", "/settings", "/audit"];
 const MANAGE_OPEN_KEY = "zyva:manage-open";
@@ -85,6 +96,7 @@ export function AppShell({ children, section = "Overview" }: { children: ReactNo
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [menu, setMenu] = useState<"" | "notifications" | "profile" | "workspace">("");
   const [counts, setCounts] = useState<Counts | null>(null);
+  const [unread, setUnread] = useState(0);
   const [roleName, setRoleName] = useState("");
   const [term, setTerm] = useState("");
   const closeMenu = useRef(() => setMenu("")).current;
@@ -125,6 +137,8 @@ export function AppShell({ children, section = "Overview" }: { children: ReactNo
   useEffect(() => {
     if (!currentOrganisation?.id) return;
     api<Counts>(`/organisations/${currentOrganisation.id}/analytics/dashboard`).then(setCounts).catch(() => setCounts(null));
+    // Unread Inbox conversations, for the menu badge (403 when messaging is off: no badge).
+    api<{ unread: number }>(`/organisations/${currentOrganisation.id}/inbox/counts`).then((c) => setUnread(c.unread)).catch(() => setUnread(0));
     api<{ roleName: string }>(`/organisations/${currentOrganisation.id}/access`).then((access) => setRoleName(access.roleName)).catch(() => setRoleName(""));
   }, [currentOrganisation?.id, pathname]);
 
@@ -158,13 +172,20 @@ export function AppShell({ children, section = "Overview" }: { children: ReactNo
         <button className="icon-button sidebar-close" aria-label="Close menu" onClick={() => setSidebarOpen(false)}><X size={17} /></button>
       </div>
 
-      <nav className="nav-list">{nav.filter(visible).map(({ label, href, icon: Icon }) => <Link key={href} title={label} aria-current={pathname === href ? "page" : undefined} className={`nav-item ${pathname === href ? "active" : ""}`} href={href}><Icon size={17} strokeWidth={1.9} /><span className="nav-label">{label}</span></Link>)}</nav>
+      <nav className="nav-list">{nav.filter(visible).map(({ label, href, icon: Icon }) => <Link key={href} title={label} aria-current={pathname === href ? "page" : undefined} className={`nav-item ${pathname === href ? "active" : ""}`} href={href}><Icon size={17} strokeWidth={1.9} /><span className="nav-label">{label}</span>{href === "/inbox" && unread > 0 && <span className="nav-count" aria-label={`${unread} unread`}>{unread > 99 ? "99+" : unread}</span>}</Link>)}</nav>
 
       <button className="manage-trigger" title="Manage" aria-expanded={manageOpen} onClick={toggleManage}><Settings2 size={15} /><span className="nav-label">Manage</span><ChevronDown size={13} className={manageOpen ? "manage-chevron open" : "manage-chevron"} /></button>
-      {manageOpen && <div className="nav-list manage-list">
-        {manage.filter(visible).map(resolve).map(({ label, href, icon: Icon, prefix }) => {
-          const active = prefix ? pathname.startsWith(href) : pathname === href;
-          return <Link key={href} title={label} aria-current={active ? "page" : undefined} className={`nav-item manage-item ${active ? "active" : ""}`} href={href}><Icon size={16} strokeWidth={1.9} /><span className="nav-label">{label}</span></Link>;
+      {manageOpen && <div className="manage-list">
+        {manageGroups.map((group) => {
+          const items = group.items.filter(visible).map(resolve);
+          if (!items.length) return null;
+          return <div key={group.title} className="manage-group" role="group" aria-label={group.title}>
+            <div className="manage-group-title nav-label">{group.title}</div>
+            <div className="nav-list">{items.map(({ label, href, icon: Icon, prefix }) => {
+              const active = prefix ? pathname.startsWith(href) : pathname === href;
+              return <Link key={href} title={label} aria-current={active ? "page" : undefined} className={`nav-item manage-item ${active ? "active" : ""}`} href={href}><Icon size={16} strokeWidth={1.9} /><span className="nav-label">{label}</span></Link>;
+            })}</div>
+          </div>;
         })}
       </div>}
 

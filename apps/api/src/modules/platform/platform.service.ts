@@ -260,7 +260,7 @@ export class PlatformService {
       db.membership.findMany({ where: { organisationId: id }, orderBy: { createdAt: "asc" }, take: 200, select: { id: true, role: true, status: true, createdAt: true, user: { select: { id: true, fullName: true, email: true, disabledAt: true, deletedAt: true } } } }),
       countUsers(db, id), countCustomers(db, id),
       db.lead.count({ where: { organisationId: id, status: "OPEN", deletedAt: null } }),
-      db.message.count({ where: { organisationId: id, createdAt: { gte: monthStart() } } }),
+      db.message.count({ where: { organisationId: id, direction: "OUTBOUND", createdAt: { gte: monthStart() } } }),
       db.tenantAccessGrant.findMany({ where: { organisationId: id }, orderBy: { createdAt: "desc" }, take: 20, include: { user: { select: { fullName: true, email: true } } } }),
       db.auditLog.findMany({ where: { organisationId: id }, orderBy: { createdAt: "desc" }, take: 25, include: { actor: { select: { fullName: true, email: true } } } }),
       db.organisationStatusChange.findMany({ where: { organisationId: id }, orderBy: { createdAt: "desc" }, take: 20 }),

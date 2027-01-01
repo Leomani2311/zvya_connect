@@ -17,7 +17,7 @@ import {
   checkContent, contentOf, customerMissing, customerNeeds, emailHtml, emailText, formatAppointment, isSendable, render, SAMPLE_CUSTOMER, SENDABLE,
   TemplateContent, TemplateRuleError, type SendableChannel,
 } from "./templates.js";
-import { ProviderError, sendMsg91Sms, sendSesEmail, sendWhatsApp, type SendRequest, type SendResult } from "./providers.js";
+import { ProviderError, sendMsg91Sms, sendSesEmail, sendWhatsApp, sendWhatsAppText, verifyWhatsAppNumber, type SendRequest, type SendResult } from "./providers.js";
 
 const Channel = z.enum(SENDABLE);
 const PROVIDER_FOR: Record<(typeof SENDABLE)[number], string> = { EMAIL: "SES", SMS: "MSG91", WHATSAPP: "META_CLOUD" };
@@ -44,9 +44,15 @@ export type Providers = {
   email: (sender: string, req: SendRequest) => Promise<SendResult>;
   sms: (sender: string, creds: { authKey: string }, req: SendRequest) => Promise<SendResult>;
   whatsapp: (phoneNumberId: string, creds: { accessToken: string }, req: SendRequest) => Promise<SendResult>;
+  /** Inbox free-text reply. Optional so test doubles may leave it out (the reply then fails, never reaching Meta). */
+  whatsappText?: (phoneNumberId: string, creds: { accessToken: string }, req: { to: string; body: string }) => Promise<SendResult>;
+  /** Whether the token controls the phone-number ID. Optional for test doubles: without it a number is never verified. */
+  verifyWhatsApp?: (phoneNumberId: string, creds: { accessToken: string }) => Promise<boolean>;
 };
+/** Meta allows free-text WhatsApp replies for this long after the customer's last message. */
+export const WHATSAPP_WINDOW_MS = 24 * 60 * 60 * 1000;
 export const MESSAGE_PROVIDERS = Symbol("MESSAGE_PROVIDERS");
-const realProviders: Providers = { email: sendSesEmail, sms: sendMsg91Sms, whatsapp: sendWhatsApp };
+const realProviders: Providers = { email: sendSesEmail, sms: sendMsg91Sms, whatsapp: sendWhatsApp, whatsappText: sendWhatsAppText, verifyWhatsApp: verifyWhatsAppNumber };
 type Eligibility = { eligible: true; to: string } | { eligible: false; reason: string };
 
 export { render } from "./templates.js";
@@ -79,7 +85,7 @@ export class MessagingService {
     const byChannel = new Map(configs.map((c) => [c.channel, c]));
     return SENDABLE.map((channel) => {
       const c = byChannel.get(channel);
-      return { channel, provider: PROVIDER_FOR[channel], configured: Boolean(c && (channel === "EMAIL" || c.credentialsEnc)), active: c?.active ?? false, sender: c?.sender ?? null, hasCredentials: Boolean(c?.credentialsEnc) };
+      return { channel, provider: PROVIDER_FOR[channel], configured: Boolean(c && (channel === "EMAIL" || c.credentialsEnc)), active: c?.active ?? false, sender: c?.sender ?? null, hasCredentials: Boolean(c?.credentialsEnc), ...(channel === "WHATSAPP" ? { verified: Boolean(c?.verifiedAt) } : {}) };
     });
   }
 
@@ -94,13 +100,34 @@ export class MessagingService {
     const existing = await this.db.client.channelConfig.findUnique({ where: { organisationId_channel: { organisationId: ctx.organisationId, channel: data.channel } } });
     if (needs && !data.credentials?.[needs] && !existing?.credentialsEnc) throw new BadRequestException(needs === "authKey" ? "Enter the MSG91 auth key" : "Enter the WhatsApp Cloud API access token");
     const credentialsEnc = needs && data.credentials?.[needs] ? encryptSecret("channel-credentials", JSON.stringify({ [needs]: data.credentials[needs] })) : undefined;
-    const saved = await this.db.client.channelConfig.upsert({
+    // WhatsApp: Meta must confirm that this token controls the number before customer replies are
+    // routed here. Re-checked whenever the number or token changes; kept otherwise.
+    let verifiedAt: Date | null | undefined;
+    if (data.channel === "WHATSAPP") {
+      const unchanged = existing?.verifiedAt && existing.sender === data.sender && !credentialsEnc;
+      if (unchanged) verifiedAt = existing.verifiedAt;
+      else {
+        const token = data.credentials?.accessToken ?? (existing?.credentialsEnc ? (JSON.parse(decryptSecret("channel-credentials", existing.credentialsEnc)) as { accessToken?: string }).accessToken : undefined);
+        verifiedAt = token && this.providers.verifyWhatsApp && await this.providers.verifyWhatsApp(data.sender, { accessToken: token }) ? new Date() : null;
+      }
+    }
+    const write = (v: Date | null | undefined) => this.db.client.channelConfig.upsert({
       where: { organisationId_channel: { organisationId: ctx.organisationId, channel: data.channel } },
-      create: { organisationId: ctx.organisationId, channel: data.channel, provider: PROVIDER_FOR[data.channel], sender: data.sender, active: data.active, credentialsEnc: credentialsEnc ?? null },
-      update: { sender: data.sender, active: data.active, ...(credentialsEnc ? { credentialsEnc } : {}) },
+      create: { organisationId: ctx.organisationId, channel: data.channel, provider: PROVIDER_FOR[data.channel], sender: data.sender, active: data.active, credentialsEnc: credentialsEnc ?? null, ...(v !== undefined ? { verifiedAt: v } : {}) },
+      update: { sender: data.sender, active: data.active, ...(credentialsEnc ? { credentialsEnc } : {}), ...(v !== undefined ? { verifiedAt: v } : {}) },
     });
-    await this.audit.record(ctx, { action: "channel.configured", objectType: "ChannelConfig", objectId: saved.id, metadata: { channel: data.channel, credentialsChanged: Boolean(credentialsEnc) } });
-    return (await this.listChannels(ctx.organisationId)).find((c) => c.channel === data.channel);
+    let verifyError: string | undefined;
+    let saved;
+    try { saved = await write(verifiedAt); }
+    catch (e) {
+      // Another workspace already has this number verified: save the channel, but leave it unverified.
+      if ((e as { code?: string }).code !== "P2002" || !verifiedAt) throw e;
+      saved = await write(null); verifiedAt = null; verifyError = "WHATSAPP_NUMBER_IN_USE";
+    }
+    if (data.channel === "WHATSAPP" && !verifiedAt && !verifyError) verifyError = "WHATSAPP_NUMBER_NOT_VERIFIED";
+    await this.audit.record(ctx, { action: "channel.configured", objectType: "ChannelConfig", objectId: saved.id, metadata: { channel: data.channel, credentialsChanged: Boolean(credentialsEnc), ...(data.channel === "WHATSAPP" ? { verified: Boolean(verifiedAt) } : {}) } });
+    const channel = (await this.listChannels(ctx.organisationId)).find((c) => c.channel === data.channel);
+    return verifyError ? { ...channel, verifyError } : channel;
   }
 
   // ---------- Templates ----------
@@ -403,6 +430,7 @@ export class MessagingService {
       this.db.client.channelConfig.findUnique({ where: { organisationId_channel: { organisationId, channel: message.channel } } }),
     ]);
     const consent = customer ? (await this.latestConsent(organisationId, message.channel, [customer.id])).get(customer.id) : undefined;
+    if (!message.template && message.conversationId) { await this.sendInboxReply(message, customer, consent, config); return; }
     const needs = message.template ? customerNeeds(message.template.body, message.template.subject) : null;
     let personVars = customer && needs ? (await this.customerVars(organisationId, [customer], needs)).get(customer.id) : undefined;
     // A feedback request's link carries a one-time token, sealed on the request until this send.
@@ -490,6 +518,42 @@ export class MessagingService {
     } catch (e) {
       const error = e instanceof ProviderError ? e.message : "Sending failed";
       if (!(e instanceof ProviderError)) this.log.warn({ msg: "send failed", messageId: message.id, error: (e as Error).message });
+      return finish({ status: "FAILED", error: error.slice(0, 500) });
+    }
+  }
+
+  /**
+   * Sends one queued Inbox reply (free text, WhatsApp): consent and the 24-hour window are checked
+   * again at send time, then the same claim as other sends, so it goes out at most once.
+   */
+  private async sendInboxReply(
+    message: { id: string; organisationId: string; customerId: string; conversationId: string | null; channel: ConsentChannel; purpose: MessagePurpose; body: string; sendStartedAt: Date | null },
+    customer: Recipient | null, consent: string | undefined, config: ChannelConfig | null,
+  ): Promise<MessageStatus | null> {
+    const finish = async (data: { status: MessageStatus; error?: string; blockedReason?: string; providerMessageId?: string | null }) => {
+      await this.db.client.message.updateMany({ where: { id: message.id, status: "QUEUED" }, data });
+      return data.status;
+    };
+    if (message.sendStartedAt) return finish({ status: "FAILED", error: "Sending was interrupted by a restart and was not repeated, to avoid a duplicate message. Check with the customer if needed." });
+    if (message.channel !== "WHATSAPP") return finish({ status: "FAILED", error: "Inbox replies are available on WhatsApp only" });
+    if (!customer) return finish({ status: "BLOCKED", blockedReason: "Customer was deleted" });
+    const check = this.eligibility(customer, message.channel, message.purpose, consent);
+    if (!check.eligible) return finish({ status: "BLOCKED", blockedReason: check.reason });
+    if (!config?.active) return finish({ status: "FAILED", error: this.notSetUp(message.channel) });
+    const conversation = await this.db.client.conversation.findFirst({ where: { organisationId: message.organisationId, id: message.conversationId ?? undefined }, select: { lastInboundAt: true } });
+    if (!conversation?.lastInboundAt || Date.now() - conversation.lastInboundAt.getTime() > WHATSAPP_WINDOW_MS) return finish({ status: "FAILED", error: "WhatsApp's 24-hour reply window closed before this was sent. Send an approved template instead." });
+    const claimed = await this.db.client.message.updateMany({ where: { id: message.id, status: "QUEUED", sendStartedAt: null }, data: { sendStartedAt: new Date(), toAddress: check.to } });
+    if (!claimed.count) return null;
+    try {
+      if (!this.providers.whatsappText) throw new ProviderError("WhatsApp replies aren't available");
+      const creds = config.credentialsEnc ? JSON.parse(decryptSecret("channel-credentials", config.credentialsEnc)) : {};
+      const result = await this.providers.whatsappText(config.sender, creds, { to: check.to, body: message.body });
+      const sent = await finish({ status: "SENT", providerMessageId: result.providerMessageId || null });
+      await markFirstContact(this.db.client, message.organisationId, { customerId: message.customerId }).catch((e: Error) => this.log.warn({ msg: "first contact not recorded", messageId: message.id, error: e.message }));
+      return sent;
+    } catch (e) {
+      const error = e instanceof ProviderError ? e.message : "Sending failed";
+      if (!(e instanceof ProviderError)) this.log.warn({ msg: "reply failed", messageId: message.id, error: (e as Error).message });
       return finish({ status: "FAILED", error: error.slice(0, 500) });
     }
   }
@@ -669,10 +733,13 @@ export class MessagingService {
         if (done) applied++; else duplicates++;
       }
       for (const m of value.messages) {
-        if (!STOP_WORDS.test(m.text?.body ?? "")) continue;
         const phone = normalizePhone(m.from);
         if (!phone) continue;
+        const stop = STOP_WORDS.test(m.text?.body ?? "");
+        const name = value.contacts.find((c) => c.wa_id === m.from)?.profile?.name;
         const done = await this.applyOnce(`message:${m.id}`, async (tx) => {
+          await this.storeInbound(tx, value.metadata.phone_number_id, phone, m, name);
+          if (!stop) return;
           // Organisations that use this WhatsApp number; the opt-out is recorded in each of them.
           const configs = await tx.channelConfig.findMany({ where: { channel: "WHATSAPP", sender: value.metadata.phone_number_id }, select: { organisationId: true } });
           for (const { organisationId } of configs) {
@@ -687,6 +754,37 @@ export class MessagingService {
       }
     }
     return { applied, duplicates };
+  }
+
+  /**
+   * Keeps a customer's WhatsApp message in the Inbox of the one workspace that verified this number
+   * (none: the message is not kept). An unknown phone number becomes a new prospect customer.
+   * Runs in the webhook's system transaction.
+   */
+  private async storeInbound(tx: Prisma.TransactionClient, phoneNumberId: string, phone: string, m: InboundWhatsApp, profileName: string | undefined) {
+    const owner = await tx.channelConfig.findFirst({ where: { channel: "WHATSAPP", sender: phoneNumberId, active: true, verifiedAt: { not: null } }, select: { organisationId: true } });
+    if (!owner) return;
+    const { organisationId } = owner;
+    // Meta's timestamp has whole seconds only: the window runs from it, but the thread is ordered by
+    // when the message arrived, unless Meta delivered it late (a retry), when its own time is used.
+    const at = new Date(Number(m.timestamp) * 1000 || Date.now());
+    const received = Date.now() - at.getTime() > 60_000 ? at : new Date();
+    let customer = await tx.customer.findFirst({ where: { organisationId, phoneNormalized: phone, deletedAt: null, mergedIntoId: null }, orderBy: { createdAt: "asc" }, select: { id: true } });
+    if (!customer) {
+      const fullName = (profileName?.trim() || `+${phone}`).slice(0, 180);
+      customer = await tx.customer.create({ data: { organisationId, fullName, phone: `+${phone}`, phoneNormalized: phone, source: "WhatsApp", status: "PROSPECT" }, select: { id: true } });
+      await this.audit.record({ organisationId, userId: null }, { action: "customer.created", objectType: "Customer", objectId: customer.id, metadata: { via: "WhatsApp message" } }, tx);
+    }
+    const conversation = await tx.conversation.upsert({
+      where: { organisationId_customerId_channel: { organisationId, customerId: customer.id, channel: "WHATSAPP" } },
+      create: { organisationId, customerId: customer.id, channel: "WHATSAPP", unreadCount: 1, lastMessageAt: received, lastInboundAt: at },
+      update: { status: "OPEN", resolvedAt: null, unreadCount: { increment: 1 }, lastMessageAt: received, lastInboundAt: at },
+      select: { id: true },
+    });
+    await tx.message.create({ data: {
+      organisationId, customerId: customer.id, conversationId: conversation.id, channel: "WHATSAPP", purpose: "SERVICE", direction: "INBOUND", status: "RECEIVED",
+      toAddress: `+${phone}`, body: inboundText(m), providerMessageId: m.id, createdAt: received,
+    } });
   }
 
   /** Runs the effect and records the event id in one system transaction; false if the event was already applied. */
@@ -713,13 +811,32 @@ export const MAY_BECOME: Record<"SENT" | "DELIVERED" | "READ" | "FAILED", Messag
   FAILED: ["QUEUED", "SENT", "DELIVERED"],
 };
 const STOP_WORDS = /^\s*(stop|unsubscribe|stop all)\s*$/i;
+type InboundWhatsApp = z.infer<typeof WhatsAppPayload>["entry"][number]["changes"][number]["value"]["messages"][number];
+/** The text kept for an inbound message: its text, or a label for other kinds, with any caption. */
+function inboundText(m: InboundWhatsApp): string {
+  if (m.text?.body) return m.text.body;
+  const reply = m.interactive?.button_reply?.title ?? m.interactive?.list_reply?.title ?? m.button?.text;
+  if (reply) return reply;
+  const kind = m.type ?? "message";
+  const caption = m.image?.caption ?? m.video?.caption ?? m.document?.caption ?? m.document?.filename;
+  return caption ? `[${kind}] ${caption}` : `[${kind}]`;
+}
 const WhatsAppPayload = z.object({
   entry: z.array(z.object({
     changes: z.array(z.object({
       value: z.object({
         metadata: z.object({ phone_number_id: z.string().min(1).max(64) }),
         statuses: z.array(z.object({ id: z.string().min(1).max(200), status: z.string().max(40) })).max(1000).default([]),
-        messages: z.array(z.object({ id: z.string().min(1).max(200), from: z.string().min(5).max(32), timestamp: z.string().max(20).optional(), text: z.object({ body: z.string().max(4096) }).optional() })).max(1000).default([]),
+        messages: z.array(z.object({
+          id: z.string().min(1).max(200), from: z.string().min(5).max(32), timestamp: z.string().max(20).optional(), type: z.string().max(40).optional(),
+          text: z.object({ body: z.string().max(4096) }).optional(),
+          // Media and other kinds: only a caption or label is kept (no media download yet).
+          image: z.object({ caption: z.string().max(1024).optional() }).optional(), video: z.object({ caption: z.string().max(1024).optional() }).optional(),
+          document: z.object({ caption: z.string().max(1024).optional(), filename: z.string().max(240).optional() }).optional(),
+          button: z.object({ text: z.string().max(256).optional() }).optional(),
+          interactive: z.object({ button_reply: z.object({ title: z.string().max(256) }).optional(), list_reply: z.object({ title: z.string().max(256) }).optional() }).optional(),
+        })).max(1000).default([]),
+        contacts: z.array(z.object({ wa_id: z.string().max(32), profile: z.object({ name: z.string().max(256) }).optional() })).max(1000).default([]),
       }),
     })).max(100).default([]),
   })).max(100),

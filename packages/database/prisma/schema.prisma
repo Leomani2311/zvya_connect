@@ -111,6 +111,18 @@ enum MessageStatus {
   READ
   FAILED
   BLOCKED
+  /// An inbound message from the customer
+  RECEIVED
+}
+
+enum MessageDirection {
+  OUTBOUND
+  INBOUND
+}
+
+enum ConversationStatus {
+  OPEN
+  RESOLVED
 }
 
 enum CampaignStatus {
@@ -174,6 +186,7 @@ model Organisation {
   prospects            Prospect[]
   feedbackSettings     FeedbackSettings?
   feedbackRequests     FeedbackRequest[]
+  conversations        Conversation[]
   invoices             Invoice[]
   refunds              Refund[]
   creditNotes          CreditNote[]
@@ -275,6 +288,7 @@ model User {
   assignedCustomers      Customer[]           @relation("CustomerAssignee")
   assignedLeads          Lead[]               @relation("LeadAssignee")
   assignedTasks          FollowUpTask[]       @relation("TaskAssignee")
+  assignedConversations  Conversation[]       @relation("ConversationAssignee")
   actedLeadEvents        LeadEvent[]          @relation("LeadEventActor")
   assignedAppointments   Appointment[]        @relation("AppointmentAssignee")
   auditLogs              AuditLog[]
@@ -489,6 +503,7 @@ model Customer {
   tasks             FollowUpTask[]
   appointments      Appointment[]
   messages          Message[]
+  conversations     Conversation[]
 
   @@unique([organisationId, id])
   @@index([organisationId, createdAt])
@@ -830,6 +845,10 @@ model ChannelConfig {
   sender         String         @db.VarChar(200)
   credentialsEnc String?        @db.Text
   active         Boolean        @default(true)
+  /// WhatsApp: when Meta confirmed that this workspace's token controls the phone-number ID.
+  /// Inbound messages are routed only to the one active, verified workspace for a number
+  /// (partial unique index in the migration).
+  verifiedAt     DateTime?
   createdAt      DateTime       @default(now())
   updatedAt      DateTime       @updatedAt
   organisation   Organisation   @relation(fields: [organisationId], references: [id], onDelete: Restrict)
@@ -921,10 +940,16 @@ model Message {
   /// Set by the worker just before it calls the provider. A QUEUED message with this set was
   /// interrupted mid-send: it is marked FAILED, never sent again (no duplicate texts).
   sendStartedAt     DateTime?
+  /// OUTBOUND (sent by the business) or INBOUND (a customer's reply, status RECEIVED). For both,
+  /// toAddress is the customer's address.
+  direction         MessageDirection @default(OUTBOUND)
+  /// The Inbox conversation this message is part of (set for inbound messages and Inbox replies).
+  conversationId    String?          @db.Uuid
   createdAt         DateTime         @default(now())
   updatedAt         DateTime         @updatedAt
   organisation      Organisation     @relation(fields: [organisationId], references: [id], onDelete: Restrict)
   customer          Customer         @relation(fields: [organisationId, customerId], references: [organisationId, id], onDelete: Restrict)
+  conversation      Conversation?    @relation(fields: [organisationId, conversationId], references: [organisationId, id], onDelete: Restrict)
   template          MessageTemplate? @relation(fields: [organisationId, templateId], references: [organisationId, id], onDelete: Restrict)
   campaign          Campaign?        @relation(fields: [organisationId, campaignId], references: [organisationId, id], onDelete: Restrict)
 
@@ -933,6 +958,35 @@ model Message {
   @@index([organisationId, customerId, createdAt])
   @@index([organisationId, campaignId])
   @@index([providerMessageId])
+  @@index([organisationId, conversationId, createdAt])
+}
+
+/// An Inbox thread: one per customer and channel. Inbound messages reopen it; staff reply,
+/// assign and resolve it. Messages keep the content; this row keeps the state.
+model Conversation {
+  id             String             @id @default(uuid()) @db.Uuid
+  organisationId String             @db.Uuid
+  customerId     String             @db.Uuid
+  channel        ConsentChannel
+  status         ConversationStatus @default(OPEN)
+  assignedUserId String?            @db.Uuid
+  /// Inbound messages not yet read by staff
+  unreadCount    Int                @default(0)
+  lastMessageAt  DateTime           @default(now())
+  /// The customer's last message; WhatsApp allows free-text replies for 24 hours after it.
+  lastInboundAt  DateTime?
+  resolvedAt     DateTime?
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+  organisation   Organisation       @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  customer       Customer           @relation(fields: [organisationId, customerId], references: [organisationId, id], onDelete: Restrict)
+  assignedUser   User?              @relation("ConversationAssignee", fields: [assignedUserId], references: [id], onDelete: SetNull)
+  messages       Message[]
+
+  @@unique([organisationId, id])
+  @@unique([organisationId, customerId, channel])
+  @@index([organisationId, status, lastMessageAt])
+  @@index([organisationId, assignedUserId, status])
 }
 
 model Campaign {

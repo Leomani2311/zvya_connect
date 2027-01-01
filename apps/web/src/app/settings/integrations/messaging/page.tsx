@@ -11,7 +11,7 @@ import { api, API_URL } from "@/lib/api";
 import { useOrganisationId } from "@/lib/use-organisation";
 
 type ChannelName = "WHATSAPP" | "EMAIL" | "SMS";
-type Channel = { channel: ChannelName; provider: string; configured: boolean; active: boolean; sender: string | null; hasCredentials: boolean };
+type Channel = { channel: ChannelName; provider: string; configured: boolean; active: boolean; sender: string | null; hasCredentials: boolean; verified?: boolean; verifyError?: string };
 type Template = { id: string; channel: string; status: "DRAFT" | "PUBLISHED"; draft: unknown };
 
 /** Everything the page says about each sending channel: what it is, who provides it, and how to set it up. */
@@ -104,6 +104,7 @@ export default function MessagingSettingsPage() {
           <dl className="channel-facts">
             <div><dt>{info.sender}</dt><dd>{c.sender ?? "—"}</dd></div>
             <div><dt>Published templates</dt><dd>{count(c.channel)}</dd></div>
+            {c.channel === "WHATSAPP" && c.configured && <div><dt>Replies in Inbox</dt><dd>{c.verified ? "On" : <span className="warn-text">Number not verified</span>}</dd></div>}
           </dl>
           <button type="button" className={c.configured ? "button secondary" : "button"} onClick={() => setOpen(c.channel)}>{c.configured ? (canEdit ? "Manage" : "View") : canEdit ? "Connect" : "View setup"}</button>
         </article>; })}
@@ -147,8 +148,11 @@ function ChannelPanel({ organisationId, channel, canEdit, onClose, onSaved }: { 
     e.preventDefault(); setBusy(true); setError("");
     try {
       const credentials = info.secret && secret ? { [info.secret.key]: secret } : undefined;
-      await api(`/organisations/${organisationId}/messaging/channels`, { method: "PUT", body: JSON.stringify({ channel: channel.channel, sender, active, credentials }) });
-      await onSaved(`${info.label} ${active ? "connected" : "saved, sending paused"}`);
+      const saved = await api<Channel>(`/organisations/${organisationId}/messaging/channels`, { method: "PUT", body: JSON.stringify({ channel: channel.channel, sender, active, credentials }) });
+      // WhatsApp: Meta confirmed (or not) that this token controls the number; replies need that.
+      if (saved.verifyError === "WHATSAPP_NUMBER_IN_USE") { setError("Saved, but another Zyva Connect workspace has already verified this WhatsApp number, so customer replies go there. If it's yours, contact support."); await onSaved(`${info.label} saved`); return; }
+      if (saved.verifyError === "WHATSAPP_NUMBER_NOT_VERIFIED") { setError("Saved, but Meta didn't confirm that this access token controls this phone number ID, so customer replies can't reach the Inbox. Check both in Meta Business Manager and save again."); return; }
+      await onSaved(`${info.label} ${active ? "connected" : "saved, sending paused"}${saved.verified ? ". Customer replies will appear in the Inbox." : ""}`);
     } catch (err) { setError(err instanceof Error ? err.message : "Could not save"); }
     finally { setBusy(false); }
   }

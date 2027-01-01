@@ -1455,6 +1455,86 @@ paths:
       responses:
         "2XX": { description: OK }
         "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/inbox/conversations:
+    get:
+      summary: "Inbox conversations, latest first, with the last message and whether WhatsApp's 24-hour reply window is open"
+      tags: ["inbox"]
+      security: 
+        - session: []
+      description: "Requires an active membership and the `messaging` feature. Returns `{ data, nextCursor }`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: status, in: query, required: false, schema: { type: string, enum: [OPEN, RESOLVED], default: OPEN } }
+        - { name: view, in: query, required: false, schema: { type: string, enum: [all, mine, unassigned], default: all } }
+        - { name: q, in: query, required: false, description: "Customer name or phone", schema: { type: string, maxLength: 100 } }
+        - { name: cursor, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 100, default: 30 } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/inbox/counts:
+    get:
+      summary: "Open, mine, unassigned and unread conversation counts"
+      tags: ["inbox"]
+      security: 
+        - session: []
+      description: "Requires an active membership and the `messaging` feature."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/inbox/conversations/{id}:
+    get:
+      summary: "A conversation and its thread: every message with the customer on that channel (latest 200), the reply window and whether a reply is allowed"
+      tags: ["inbox"]
+      security: 
+        - session: []
+      description: "Requires an active membership and the `messaging` feature. `CONVERSATION_NOT_FOUND` outside this workspace."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    patch:
+      summary: "Assign (an active member, or null) or resolve/reopen"
+      tags: ["inbox"]
+      security: 
+        - session: []
+      description: "Requires an active membership and the `messaging` feature. Permission: `records.write`. Body `{ status?, assignedUserId? }`. `ASSIGNEE_NOT_MEMBER` (409)."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/inbox/conversations/{id}/read:
+    post:
+      summary: "Mark the conversation read"
+      tags: ["inbox"]
+      security: 
+        - session: []
+      description: "Requires an active membership and the `messaging` feature. Permission: `records.write`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/inbox/conversations/{id}/messages:
+    post:
+      summary: "Reply with free text (WhatsApp, within 24 hours of the customer's last message); queued and sent by the worker"
+      tags: ["inbox"]
+      security: 
+        - session: []
+      description: "Requires an active membership and the `messaging` feature. Permission: `records.write`. Body `{ body }` (1-4096 characters). 409 codes: `WHATSAPP_WINDOW_CLOSED` (send an approved template through POST /messages instead), `MESSAGE_BLOCKED` (consent withdrawn), `CHANNEL_NOT_SET_UP`, `INBOX_CHANNEL_UNSUPPORTED`. An unassigned conversation is assigned to the person replying."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
   /organisations/{organisationId}/messaging/channels:
     get:
       summary: "Messaging channels (credentials never returned)"
@@ -1472,7 +1552,7 @@ paths:
       tags: ["messaging"]
       security: 
         - session: []
-      description: "Requires an active membership. Permission: `integrations.manage`."
+      description: "Requires an active membership. Permission: `integrations.manage`. WhatsApp: Zyva asks Meta whether the token controls the phone-number ID; the result is `verified`, and when it is false, `verifyError` is `WHATSAPP_NUMBER_NOT_VERIFIED` or `WHATSAPP_NUMBER_IN_USE` (another workspace verified it). Customer replies reach only a verified workspace. The channel is saved either way."
       parameters:
         - { name: organisationId, in: path, required: true, schema: { type: string } }
       responses:

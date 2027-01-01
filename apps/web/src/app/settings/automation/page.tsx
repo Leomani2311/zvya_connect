@@ -63,8 +63,8 @@ export default function AutomationPage() {
     void run(async () => { await api(`${base}/automations`, { method: "POST", body: JSON.stringify({ name: form.name, trigger: form.trigger, conditions, actions }) }); setForm(blank); setShowForm(false); });
   }
 
-  return <AppShell section="Automation">
-    <div className="page-head"><div><div className="eyebrow">Manage</div><h1>Automation</h1><p className="subhead">Rules that run instantly when a lead is created or changes stage: share new enquiries fairly across the team, create the next follow-up, or raise priority.</p></div>
+  return <AppShell section="Workflows">
+    <div className="page-head"><div><div className="eyebrow">Manage</div><h1>Workflows</h1><p className="subhead">Rules that run instantly when a lead is created or changes stage: share new enquiries fairly across the team, create the next follow-up, or raise priority.</p></div>
       <button className="button" onClick={() => setShowForm((v) => !v)}><Plus size={15} /> New rule</button></div>
     {error && <div className="error-box" role="alert" style={{ marginBottom: 14 }}>{error}</div>}
     {showForm && <form className="panel" style={{ marginBottom: 16 }} onSubmit={submit}>
