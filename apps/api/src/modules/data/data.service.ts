@@ -249,12 +249,14 @@ export class DataService {
 
   async listAuditLogs(organisationId: string, query: Record<string, string | undefined>) {
     const filters = parse(z.object({
-      action: z.string().max(100).optional(), objectType: z.string().max(80).optional(), actorUserId: z.uuid().optional(),
+      action: z.string().max(100).optional(), exclude: z.string().min(1).max(100).optional(), objectType: z.string().max(80).optional(), actorUserId: z.uuid().optional(),
       cursor: z.uuid().optional(), limit: z.coerce.number().int().min(1).max(100).default(50),
     }), query);
     const rows = await this.db.client.auditLog.findMany({
       where: { organisationId,
         ...(filters.action ? { action: { startsWith: filters.action } } : {}),
+        // Leaves out one action prefix, such as "auth." to hide sign-ins and other security events.
+        ...(filters.exclude ? { NOT: { action: { startsWith: filters.exclude } } } : {}),
         ...(filters.objectType ? { objectType: filters.objectType } : {}),
         ...(filters.actorUserId ? { actorUserId: filters.actorUserId } : {}),
       },

@@ -1252,9 +1252,15 @@ paths:
       tags: ["audit-logs"]
       security: 
         - session: []
-      description: "Requires an active membership. Permission: `audit.view`."
+      description: "Requires an active membership. Permission: `audit.view`. Returns `{ data, nextCursor }`."
       parameters:
         - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: action, in: query, required: false, description: "Only actions starting with this prefix, e.g. `customer.`", schema: { type: string, maxLength: 100 } }
+        - { name: exclude, in: query, required: false, description: "Leave out actions starting with this prefix, e.g. `auth.`", schema: { type: string, maxLength: 100 } }
+        - { name: objectType, in: query, required: false, schema: { type: string, maxLength: 80 } }
+        - { name: actorUserId, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: cursor, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
       responses:
         "2XX": { description: OK }
         "4XX": { $ref: "#/components/responses/Error" }

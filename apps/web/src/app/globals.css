@@ -1661,7 +1661,8 @@ td.strong { font-weight: 500; color: var(--text); }
 .connect-grid { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
 
 /* ---------- Audit log ---------- */
-.audit-areas { margin-bottom: 16px; }
+.audit-filters { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 16px; }
+.audit-hide { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-2); cursor: pointer; white-space: nowrap; }
 .audit-day + .audit-day { border-top: 1px solid var(--line-soft); }
 .audit-day-head { position: sticky; top: 0; z-index: 1; padding: 10px 20px; font-size: 12px; font-weight: 500; color: var(--text-2); background: var(--surface-2); border-bottom: 1px solid var(--line-soft); }
 .audit-list { list-style: none; margin: 0; padding: 0; }
