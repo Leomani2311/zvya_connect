@@ -121,6 +121,9 @@ export class PlatformController {
     return csv;
   }
   @Post("tenants/bulk") @HttpCode(HttpStatus.OK) @RequirePlatform("tenants.manage") @Throttle({ default: { limit: 10, ttl: 60_000 } }) bulkTenants(@Req() r: PlatformRequest, @Body() body: unknown) { return this.organisations.bulk(admin(r), body); }
+  @Get("entitlements/registry") @RequirePlatform("tenants.view") entitlementRegistry() { return this.organisations.registry(); }
+  @Post("tenants/:id/limit-overrides") @RequirePlatform("tenants.manage") @Throttle({ default: { limit: 20, ttl: 60_000 } }) addLimitOverride(@Req() r: PlatformRequest, @Param("id") id: string, @Body() body: unknown) { return this.organisations.addLimitOverride(admin(r), id, body); }
+  @Post("tenants/:id/limit-overrides/:overrideId/revoke") @HttpCode(HttpStatus.OK) @RequirePlatform("tenants.manage") revokeLimitOverride(@Req() r: PlatformRequest, @Param("id") id: string, @Param("overrideId") overrideId: string, @Body() body: unknown) { return this.organisations.revokeLimitOverride(admin(r), id, overrideId, body); }
   @Get("tenants/:id/timeline") @RequirePlatform("tenants.view") timeline(@Req() r: PlatformRequest, @Param("id") id: string, @Query() query: Record<string, string>) { return this.organisations.timeline(admin(r), id, query); }
   @Post("tenants/:id/notes") @RequirePlatform("tenants.view") addNote(@Req() r: PlatformRequest, @Param("id") id: string, @Body() body: unknown) { return this.organisations.addNote(admin(r), id, body); }
   @Patch("tenants/:id/notes/:noteId") @RequirePlatform("tenants.view") updateNote(@Req() r: PlatformRequest, @Param("id") id: string, @Param("noteId") noteId: string, @Body() body: unknown) { return this.organisations.updateNote(admin(r), id, noteId, body); }

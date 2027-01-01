@@ -414,3 +414,28 @@ marked placeholder plans and prices. Each phase needs its own go-ahead.
     entitlements only: user permissions and tenant scope stay separate checks.
   - The duplicate rule `effectiveFeatures()` is removed. No migration, no API change, and no
     change in behaviour; tests check that the guard's answers equal the resolver's.
+- **4c. Super admin views and limit overrides (done).**
+  - **Registry page:** "Entitlements" in the admin console (`tenants.view`) lists every key, its
+    type and unit, and whether it is enforced. API: `GET /platform/entitlements/registry`.
+  - **Organisation page:**
+    - The organisation detail response gains `entitlements` (every feature and limit with its
+      source, plus usage) and `limitOverrides`.
+    - The "Plan and limits" panel shows used against maximum, the plan amount plus extra, and
+      the limits not enforced yet.
+    - Each feature shows why it is on or off: platform default, set for this organisation, or
+      off because its module is not switched on.
+  - **Limit overrides:** `OrganisationLimitOverride` adds extra capacity on top of the plan.
+    - Only enforced limits (`users`, `customers`), from 1 to 1,000,000.
+    - A reason is required; the optional end date must be within 5 years.
+    - Revoking also needs a reason and keeps the row; a guarded update stops a second revoke.
+    - Extras never change an unlimited limit ("no effect while there is no plan limit").
+    - The 402 message names the extra: "allows 7 team members (including 5 extra from Zyva)".
+    - Routes: `POST /platform/tenants/:id/limit-overrides` and `.../:overrideId/revoke`
+      (`tenants.manage`, scoped). The platform audit records who, why, the extra, the end date
+      and the maximum before.
+  - **Row-level security:** the organisation can read its own overrides (its limit checks run
+    in its context) but never add, change or delete one; only the admin console writes. The
+    database also checks the extra's range, the key format and that a revoke has a reason.
+  - **Migration:** `20270101082508_limit_overrides`, with the rollback script
+    `sql/rollback/20270101082508_limit_overrides.sql`. Rolling back drops all overrides, so
+    organisations fall back to their plan limits at once.

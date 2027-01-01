@@ -18,7 +18,14 @@ type Tenant = {
   subscription: { plan: { id: string; name: string; active: boolean } | null; listPriceMonthlyPaise: number; limits: Record<"users" | "customers", { used: number; max: number | null }>; billing: "not_set_up" };
   modules: Array<{ key: string; name: string; category: string; status: string }>;
   statusHistory: Array<{ id: string; from: string; to: string; reason: string; createdAt: string; actor: { fullName: string } | null }>;
+  entitlements: {
+    features: Record<string, { on: boolean; source: "platform_default" | "organisation_override" | "module"; modules?: string[] }>;
+    limits: Record<string, { max: number | null; enforced: boolean; source: "plan" | "no_plan" | "not_enforced"; planMax?: number | null; extra?: number }>;
+    usage: Record<string, number>;
+  };
+  limitOverrides: Array<{ id: string; limitKey: string; extra: number; reason: string; expiresAt: string | null; createdAt: string; createdBy: { fullName: string } | null; revokedAt: string | null; revokeReason: string | null; revokedBy: { fullName: string } | null; state: "active" | "expired" | "revoked" }>;
 };
+type RegistryEntry = { key: string; type: "feature" | "capacity" | "allowance"; label: string; unit?: string; period?: string; enforced: boolean };
 type Person = { id: string; fullName: string };
 type TimelineItem = { id: string; kind: "event" | "note"; action: string; at: string; actor: Person | null; body?: string; pinned?: boolean; metadata?: Record<string, unknown> | null };
 type Timeline = { data: TimelineItem[]; nextBefore: string | null };
@@ -80,7 +87,8 @@ function Organisation() {
         <div className="mod-list">{settings.features.map((f) => {
           const override = tenant.features.overrides[f.key];
           return <div key={f.key} className="mod-row">
-            <span className="onb-option-text"><strong>{f.label} <span className={`badge ${tenant.features.effective[f.key] ? "green" : ""}`}>{tenant.features.effective[f.key] ? "on" : "off"}</span></strong><small>{f.description}</small></span>
+            <span className="onb-option-text"><strong>{f.label} <span className={`badge ${tenant.features.effective[f.key] ? "green" : ""}`}>{tenant.features.effective[f.key] ? "on" : "off"}</span></strong><small>{f.description}</small>
+              <small className="source-note">{featureSource(tenant, f.key)}</small></span>
             {manage ? <select className="select-control" style={{ width: 130 }} aria-label={`${f.label} for this organisation`} value={override === undefined ? "" : override ? "on" : "off"}
               onChange={(e) => void update({ features: { [f.key]: e.target.value === "" ? null : e.target.value === "on" } }, `${f.label}: ${e.target.value || "default"}.`)}>
               <option value="">Default ({tenant.features.defaults[f.key] ? "on" : "off"})</option><option value="on">On</option><option value="off">Off</option></select> : null}
@@ -91,7 +99,7 @@ function Organisation() {
 
     <section className="content-grid">
       <div className="org-stack">
-        <Subscription tenant={tenant} />
+        <Limits tenant={tenant} manage={manage} run={run} reload={load} />
         <SupportOwner tenant={tenant} manage={manage} onSave={(supportOwnerUserId) => update({ supportOwnerUserId }, supportOwnerUserId ? "Support owner assigned." : "Support owner removed.")} />
         <div className="panel">
           <div className="panel-title">Status history</div>
@@ -181,20 +189,92 @@ function SupportAccess({ tenant, run, reload }: { tenant: Tenant; run: (a: () =>
   </section>;
 }
 
-function Subscription({ tenant }: { tenant: Tenant }) {
-  const { subscription: sub } = tenant;
-  const limit = (label: string, l: { used: number; max: number | null }) => {
-    const share = l.max ? Math.min(100, Math.round((l.used / l.max) * 100)) : 0;
-    return <div className="limit-row" key={label}>
-      <div className="limit-label"><span>{label}</span><span>{l.used.toLocaleString()}{l.max ? ` of ${l.max.toLocaleString()}` : " · no limit"}</span></div>
-      {l.max ? <div className="limit-bar" role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={l.max} aria-valuenow={l.used}><span className={share >= 90 ? "high" : ""} style={{ width: `${share}%` }} /></div> : null}
-    </div>;
-  };
+/** Why a feature is on or off, from the same rule the server enforces. */
+function featureSource(tenant: Tenant, key: string) {
+  const f = tenant.entitlements.features[key];
+  if (!f) return "";
+  const names = (f.modules ?? []).map((m) => tenant.modules.find((x) => x.key === m)?.name ?? m).join(" or ");
+  if (f.source === "module") return `Off because its module (${names}) is not switched on`;
+  if (f.source === "organisation_override") return "Set for this organisation";
+  return `Platform default${names ? ` · needs ${names}` : ""}`;
+}
+
+type Run = (a: () => Promise<unknown>, done: string) => Promise<boolean>;
+
+/** Plan limits, extra capacity granted by admins, and the registry's other limits. */
+function Limits({ tenant, manage, run, reload }: { tenant: Tenant; manage: boolean; run: Run; reload: () => Promise<void> }) {
+  const [registry, setRegistry] = useState<RegistryEntry[]>([]);
+  const [adding, setAdding] = useState(false);
+  useEffect(() => { api<{ data: RegistryEntry[] }>("/platform/entitlements/registry").then((r) => setRegistry(r.data.filter((e) => e.type !== "feature"))).catch(() => setRegistry([])); }, []);
+  const { subscription: sub, entitlements } = tenant;
+  const label = (key: string) => registry.find((e) => e.key === key)?.label ?? key;
+  const unit = (key: string, n: number) => { const u = registry.find((e) => e.key === key)?.unit ?? ""; return `${n.toLocaleString()} ${u}${n === 1 || !u ? "" : u.endsWith("h") ? "es" : "s"}`; };
+
   return <div className="panel">
-    <div className="panel-title">Plan and limits</div>
-    <p className="panel-description">{sub.plan ? <>{sub.plan.name}{sub.plan.active ? "" : " (retired)"} · list price {rupees(sub.listPriceMonthlyPaise)}/month</> : "No plan: no limits."} Billing is not set up yet, so nothing is invoiced.</p>
-    {limit("Team members", sub.limits.users)}
-    {limit("Customers", sub.limits.customers)}
+    <div className="panel-heading"><div className="panel-title">Plan and limits</div>
+      {manage && tenant.status !== "DELETED" && !adding && <button className="chip-button" onClick={() => setAdding(true)}>Grant extra</button>}</div>
+    <p className="panel-description">{sub.plan ? <>{sub.plan.name}{sub.plan.active ? "" : " (retired)"} · list price {rupees(sub.listPriceMonthlyPaise)}/month.</> : "No plan, so no limits (legacy)."} Billing isn&apos;t set up yet, so nothing is invoiced.</p>
+    {(registry.length ? registry.map((e) => e.key) : Object.keys(entitlements.limits)).map((key) => {
+      const l = entitlements.limits[key];
+      if (!l) return null;
+      const used = entitlements.usage[key];
+      const share = l.max ? Math.min(100, Math.round(((used ?? 0) / l.max) * 100)) : 0;
+      const value = !l.enforced ? "Not enforced yet" : l.source === "no_plan" ? `${used?.toLocaleString() ?? "—"} · no limit (no plan)`
+        : l.max === null ? `${used?.toLocaleString() ?? "—"} · no limit on the plan` : `${(used ?? 0).toLocaleString()} of ${l.max.toLocaleString()}`;
+      return <div className={`limit-row ${l.enforced ? "" : "muted"}`} key={key}>
+        <div className="limit-label"><span>{label(key)}</span><span>{value}</span></div>
+        {l.enforced && l.max !== null && <div className="limit-bar" role="meter" aria-label={label(key)} aria-valuemin={0} aria-valuemax={l.max} aria-valuenow={used ?? 0}><span className={share >= 90 ? "high" : ""} style={{ width: `${share}%` }} /></div>}
+        {l.enforced && (l.extra ?? 0) > 0 && <div className="source-note">{l.planMax === null || l.planMax === undefined ? `${l.extra} extra granted (no effect while there is no plan limit)` : `Plan ${l.planMax.toLocaleString()} + ${l.extra} extra granted`}</div>}
+      </div>;
+    })}
+    {adding && <GrantForm tenant={tenant} registry={registry} run={run} onDone={async (granted) => { setAdding(false); if (granted) await reload(); }} />}
+    {tenant.limitOverrides.length > 0 && <div style={{ marginTop: 16 }}>
+      <div className="panel-title" style={{ fontSize: 13 }}>Extra granted</div>
+      <div className="activity-list">{tenant.limitOverrides.map((o) => <Override key={o.id} o={o} text={`+${unit(o.limitKey, o.extra)}`} manage={manage} tenantId={tenant.id} run={run} reload={reload} />)}</div>
+    </div>}
+  </div>;
+}
+
+function GrantForm({ tenant, registry, run, onDone }: { tenant: Tenant; registry: RegistryEntry[]; run: Run; onDone: (granted: boolean) => Promise<void> }) {
+  const enforced = registry.filter((e) => e.enforced);
+  const [form, setForm] = useState({ limitKey: enforced[0]?.key ?? "users", extra: "5", expiresAt: "", reason: "" });
+  const [busy, setBusy] = useState(false);
+  const tomorrow = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+  async function submit(event: FormEvent) {
+    event.preventDefault(); setBusy(true);
+    const okay = await run(() => api(`/platform/tenants/${tenant.id}/limit-overrides`, { method: "POST", body: JSON.stringify({
+      limitKey: form.limitKey, extra: Number(form.extra), reason: form.reason.trim(), expiresAt: form.expiresAt ? new Date(`${form.expiresAt}T23:59:59`).toISOString() : null,
+    }) }), "Extra capacity granted. It is recorded in the platform audit.");
+    setBusy(false);
+    if (okay) await onDone(true);
+  }
+  return <form className="grant-form" onSubmit={submit}>
+    <div className="admin-form">
+      <label className="field"><span>Limit</span><select value={form.limitKey} onChange={(e) => setForm({ ...form, limitKey: e.target.value })}>{enforced.map((e) => <option key={e.key} value={e.key}>{e.label}</option>)}</select></label>
+      <label className="field"><span>Extra</span><input type="number" required min={1} max={1000000} value={form.extra} onChange={(e) => setForm({ ...form, extra: e.target.value })} /></label>
+      <label className="field"><span>Until (optional)</span><input type="date" min={tomorrow} value={form.expiresAt} onChange={(e) => setForm({ ...form, expiresAt: e.target.value })} /></label>
+    </div>
+    <label className="field"><span>Reason</span><input required minLength={5} maxLength={500} placeholder="e.g. seasonal staff, ticket 77" value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} /></label>
+    <div className="admin-inline"><button className="button" disabled={busy || form.reason.trim().length < 5}>{busy ? "Granting…" : "Grant"}</button>
+      <button type="button" className="button secondary" onClick={() => void onDone(false)}>Cancel</button></div>
+  </form>;
+}
+
+function Override({ o, text, manage, tenantId, run, reload }: { o: Tenant["limitOverrides"][number]; text: string; manage: boolean; tenantId: string; run: Run; reload: () => Promise<void> }) {
+  const [revoking, setRevoking] = useState(false);
+  const [reason, setReason] = useState("");
+  const until = o.expiresAt ? `until ${day(o.expiresAt)}` : "until revoked";
+  return <div className="activity-item" style={{ alignItems: "flex-start" }}>
+    <div style={{ flex: 1 }}>
+      <div className="activity-text">{text} <StatusBadge status={o.state === "active" ? "active" : o.state === "expired" ? "expired" : "removed"} /> <span className="muted">{until}</span></div>
+      <div className="activity-time">{o.reason} · {o.createdBy?.fullName ?? "Former admin"} · {when(o.createdAt)}</div>
+      {o.revokedAt && <div className="activity-time">Revoked by {o.revokedBy?.fullName ?? "former admin"} · {when(o.revokedAt)} · {o.revokeReason}</div>}
+      {revoking && <form className="admin-inline" style={{ marginTop: 8 }} onSubmit={(e: FormEvent) => { e.preventDefault(); void run(() => api(`/platform/tenants/${tenantId}/limit-overrides/${o.id}/revoke`, { method: "POST", body: JSON.stringify({ reason: reason.trim() }) }), "Extra capacity revoked.").then(async (okay) => { if (okay) await reload(); }); }}>
+        <input className="select-control" required minLength={5} maxLength={500} autoFocus placeholder="Why revoke it now" value={reason} onChange={(e) => setReason(e.target.value)} aria-label="Reason for revoking" />
+        <button className="button danger-text" disabled={reason.trim().length < 5}>Revoke</button><button type="button" className="button secondary" onClick={() => setRevoking(false)}>Cancel</button>
+      </form>}
+    </div>
+    {manage && o.state === "active" && !revoking && <button className="chip-button danger" onClick={() => setRevoking(true)}>Revoke</button>}
   </div>;
 }
 

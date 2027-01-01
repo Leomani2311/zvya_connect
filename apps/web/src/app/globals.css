@@ -746,3 +746,7 @@ tr[aria-selected="true"] td { background: var(--blue-50); }
 .note-body { white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 640px) { .org-filters .select-control, .org-date .select-control { width: 100%; max-width: none; } .org-date { width: 100%; } .org-date span { min-width: 36px; } }
 .org-stack { display: grid; gap: 16px; align-content: start; }
+.source-note { display: block; font-size: 11px; color: var(--text-3); margin-top: 3px; }
+.limit-row.muted .limit-label { color: var(--text-3); }
+.grant-form { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line-soft); }
+.key-code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; background: var(--blue-50); color: var(--primary-strong); padding: 2px 6px; border-radius: 6px; }

@@ -14,6 +14,7 @@ import { parse } from "../core/validation.js";
 import { enqueue, sealToken } from "../jobs/jobs.js";
 import { adminEmailDomain, idleMinutes, platformAccessFor, sessionHours, type PlatformPermission } from "./platform-access.js";
 import { assertSuperAdminRemains, endPlatformAccess } from "./platform-admins.service.js";
+import { entitlementsFor } from "../core/entitlements.js";
 import { recordPlatformAudit, type PlatformActor } from "./platform-audit.js";
 
 /** The acting admin: who, from where, and what they may do (organisationIds null: every organisation). */
@@ -252,7 +253,7 @@ export class PlatformService {
     const db = this.db.client;
     const organisation = await db.organisation.findUnique({ where: { id }, include: { plan: true, supportOwner: { select: { id: true, fullName: true, email: true } }, _count: { select: { branches: true } } } });
     if (!organisation) throw new NotFoundException();
-    const [members, users, customers, openLeads, messages, grants, activity, statusHistory, notes, modules] = await Promise.all([
+    const [members, users, customers, openLeads, messages, grants, activity, statusHistory, notes, modules, entitlements, limitOverrides] = await Promise.all([
       db.membership.findMany({ where: { organisationId: id }, orderBy: { createdAt: "asc" }, take: 200, select: { id: true, role: true, status: true, createdAt: true, user: { select: { id: true, fullName: true, email: true, disabledAt: true, deletedAt: true } } } }),
       countUsers(db, id), countCustomers(db, id),
       db.lead.count({ where: { organisationId: id, status: "OPEN", deletedAt: null } }),
@@ -262,8 +263,10 @@ export class PlatformService {
       db.organisationStatusChange.findMany({ where: { organisationId: id }, orderBy: { createdAt: "desc" }, take: 20 }),
       db.organisationNote.findMany({ where: { organisationId: id }, orderBy: [{ pinned: "desc" }, { createdAt: "desc" }], take: 50 }),
       db.organisationModule.findMany({ where: { organisationId: id }, select: { moduleKey: true, status: true, module: { select: { name: true, category: true } } }, orderBy: { moduleKey: "asc" } }),
+      entitlementsFor(id),
+      db.organisationLimitOverride.findMany({ where: { organisationId: id }, orderBy: { createdAt: "desc" }, take: 30 }),
     ]);
-    const people = await this.namesOf([...statusHistory.map((c) => c.actorUserId), ...notes.map((n) => n.authorUserId)]);
+    const people = await this.namesOf([...statusHistory.map((c) => c.actorUserId), ...notes.map((n) => n.authorUserId), ...limitOverrides.flatMap((o) => [o.createdByUserId, o.revokedByUserId])]);
     const { featureOverrides, _count, ...details } = organisation;
     return {
       ...details, branches: _count.branches,
@@ -274,9 +277,20 @@ export class PlatformService {
       subscription: {
         plan: organisation.plan ? { id: organisation.plan.id, name: organisation.plan.name, active: organisation.plan.active } : null,
         listPriceMonthlyPaise: organisation.plan?.priceMonthlyPaise ?? 0,
-        limits: { users: { used: users, max: organisation.plan?.maxUsers ?? null }, customers: { used: customers, max: organisation.plan?.maxCustomers ?? null } },
+        limits: { users: { used: users, max: entitlements!.limits.users.max }, customers: { used: customers, max: entitlements!.limits.customers.max } },
         billing: "not_set_up" as const,
       },
+      // Every feature and limit with the layer that decided it (the same rules the server enforces).
+      entitlements: { features: entitlements!.features, limits: entitlements!.limits, usage: { users, customers } },
+      limitOverrides: limitOverrides.map((o) => {
+        const now = new Date();
+        return {
+          id: o.id, limitKey: o.limitKey, extra: o.extra, reason: o.reason, expiresAt: o.expiresAt, createdAt: o.createdAt,
+          createdBy: o.createdByUserId ? people.get(o.createdByUserId) ?? null : null,
+          revokedAt: o.revokedAt, revokeReason: o.revokeReason, revokedBy: o.revokedByUserId ? people.get(o.revokedByUserId) ?? null : null,
+          state: o.revokedAt ? "revoked" : o.expiresAt && o.expiresAt <= now ? "expired" : "active",
+        };
+      }),
       modules: modules.map((m) => ({ key: m.moduleKey, name: m.module.name, category: m.module.category, status: m.status })),
       statusHistory: statusHistory.map((c) => ({ id: c.id, from: c.fromStatus, to: c.toStatus, reason: c.reason, createdAt: c.createdAt, actor: c.actorUserId ? people.get(c.actorUserId) ?? null : null })),
       notes: notes.map((n) => ({ id: n.id, body: n.body, pinned: n.pinned, createdAt: n.createdAt, updatedAt: n.updatedAt, authorUserId: n.authorUserId, author: n.authorUserId ? people.get(n.authorUserId) ?? null : null })),

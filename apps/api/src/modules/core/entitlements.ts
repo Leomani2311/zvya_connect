@@ -1,7 +1,7 @@
 import { prisma, runAsSystem } from "@zyva/database";
 import { LIMIT_ENTRIES, type LimitKey } from "./entitlement-registry.js";
 import { resolveFeatures, type ResolvedFeatures } from "./features.js";
-import { limitFromPlan, type ResolvedLimit } from "./limits.js";
+import { activeOverride, limitFromPlan, type ResolvedLimit } from "./limits.js";
 
 export type Entitlements = {
   organisationId: string;
@@ -20,14 +20,18 @@ export type Entitlements = {
 export async function entitlementsFor(organisationId: string): Promise<Entitlements | null> {
   const organisation = await runAsSystem(() => prisma.organisation.findUnique({
     where: { id: organisationId },
-    select: { featureOverrides: true, plan: { select: { id: true, code: true, name: true, maxUsers: true, maxCustomers: true } } },
+    select: {
+      featureOverrides: true, plan: { select: { id: true, code: true, name: true, maxUsers: true, maxCustomers: true } },
+      limitOverrides: { where: activeOverride(), select: { limitKey: true, extra: true } },
+    },
   }));
   if (!organisation) return null;
   const { plan } = organisation;
+  const extra = (key: LimitKey) => organisation.limitOverrides.filter((o) => o.limitKey === key).reduce((sum, o) => sum + o.extra, 0);
   return {
     organisationId,
     plan: plan ? { id: plan.id, code: plan.code, name: plan.name } : null,
     features: await resolveFeatures(organisationId, organisation.featureOverrides),
-    limits: Object.fromEntries((Object.keys(LIMIT_ENTRIES) as LimitKey[]).map((key) => [key, limitFromPlan(plan, key)])) as Record<LimitKey, ResolvedLimit>,
+    limits: Object.fromEntries((Object.keys(LIMIT_ENTRIES) as LimitKey[]).map((key) => [key, limitFromPlan(plan, key, extra(key))])) as Record<LimitKey, ResolvedLimit>,
   };
 }

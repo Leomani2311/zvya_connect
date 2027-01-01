@@ -11,7 +11,7 @@ import { createApp } from "../src/app.js";
 import { encryptSecret } from "../src/modules/core/crypto.js";
 import { hashPassword } from "../src/modules/core/password.js";
 import { base32Decode, currentStep, hotp, newTotpSecret } from "../src/modules/core/totp.js";
-import { cleanupTenants, createTenant, trackPlatformRole, trackUser, type Tenant } from "./fixtures.js";
+import { cleanupTenants, createTenant, trackPlan, trackPlatformRole, trackUser, type Tenant } from "./fixtures.js";
 
 const DOMAIN = "zyva-admin.test";
 const PASSWORD = "Platform-test-password-1";
@@ -234,5 +234,71 @@ describe("bulk actions", () => {
     assert.equal(await status(call(scoped, "GET", `/platform/tenants/${clinicB.organisationId}/timeline`)), 404);
     assert.equal(await status(call(scoped, "POST", `/platform/tenants/${clinicB.organisationId}/notes`, { body: "Out of scope" })), 404);
     ok(await call(superAdmin, "PATCH", `/platform/tenants/${clinicA.organisationId}`, { status: "ACTIVE", reason: "Undo scoped test" }), "reactivate");
+  });
+});
+
+describe("entitlements and limit overrides", () => {
+  test("the registry is listed; the organisation page shows every feature and limit with its source", async () => {
+    const registry = ok(await call(superAdmin, "GET", "/platform/entitlements/registry"), "registry").data;
+    assert.ok(registry.some((e: any) => e.key === "users" && e.type === "capacity" && e.enforced === true));
+    assert.ok(registry.some((e: any) => e.key === "messagesPerMonth" && e.enforced === false));
+    const detail = ok(await call(superAdmin, "GET", `/platform/tenants/${clinicC.organisationId}`), "detail");
+    assert.equal(detail.entitlements.features.reports.source, "platform_default");
+    assert.equal(detail.entitlements.limits.users.source, "no_plan");
+    assert.equal(detail.entitlements.limits.branches.source, "not_enforced");
+  });
+
+  test("grant, see it counted, revoke once; reasons required; unenforced limits refused; audited", async () => {
+    const id = clinicC.organisationId;
+    const base = `/platform/tenants/${id}/limit-overrides`;
+    assert.equal(await status(call(superAdmin, "POST", base, { limitKey: "users", extra: 5 })), 400, "reason required");
+    assert.equal(await status(call(superAdmin, "POST", base, { limitKey: "branches", extra: 5, reason: "Not enforced yet" })), 400, "not enforced");
+    assert.equal(await status(call(superAdmin, "POST", base, { limitKey: "reports", extra: 5, reason: "A feature, not a limit" })), 400);
+    assert.equal(await status(call(superAdmin, "POST", base, { limitKey: "users", extra: 0, reason: "Zero is nothing" })), 400);
+    assert.equal(await status(call(superAdmin, "POST", base, { limitKey: "users", extra: 5, reason: "In the past", expiresAt: "2020-01-01" })), 400);
+
+    const plan = await runAsSystem(() => prisma.plan.create({ data: { code: `ovr-${randomUUID().slice(0, 8)}`, name: "Override test", maxUsers: 2 } }));
+    trackPlan(plan.id);
+    ok(await call(superAdmin, "PATCH", `/platform/tenants/${id}`, { planId: plan.id }), "put on a plan");
+    const granted = ok(await call(superAdmin, "POST", base, { limitKey: "users", extra: 5, reason: "Seasonal staff, ticket 77", expiresAt: new Date(Date.now() + 30 * 86_400_000).toISOString() }), "grant");
+    assert.deepEqual(granted.entitlements.limits.users, { max: 7, enforced: true, source: "plan", planMax: 2, extra: 5 });
+    const detail = ok(await call(superAdmin, "GET", `/platform/tenants/${id}`), "detail");
+    assert.equal(detail.subscription.limits.users.max, 7);
+    assert.equal(detail.limitOverrides[0].state, "active");
+    assert.equal(detail.limitOverrides[0].createdBy.fullName, "Super Org Admin");
+
+    const revokePath = `${base}/${granted.override.id}/revoke`;
+    assert.equal(await status(call(superAdmin, "POST", revokePath, {})), 400, "revoking needs a reason");
+    const revoked = ok(await call(superAdmin, "POST", revokePath, { reason: "Season over" }), "revoke");
+    assert.equal(revoked.entitlements.limits.users.max, 2);
+    assert.equal(await status(call(superAdmin, "POST", revokePath, { reason: "Again please" })), 400, "only once");
+    assert.equal(await status(call(superAdmin, "POST", `/platform/tenants/${clinicA.organisationId}/limit-overrides/${granted.override.id}/revoke`, { reason: "Wrong organisation" })), 404);
+
+    const audit = await runAsSystem(() => prisma.platformAuditLog.findMany({ where: { targetId: granted.override.id }, orderBy: { createdAt: "asc" } }));
+    assert.deepEqual(audit.map((a) => a.action), ["platform.limit_override_added", "platform.limit_override_revoked"]);
+    assert.equal((audit[0]!.metadata as { maxBefore: number }).maxBefore, 2);
+    const row = await runAsSystem(() => prisma.organisationLimitOverride.findUniqueOrThrow({ where: { id: granted.override.id } }));
+    assert.equal(row.revokeReason, "Season over");
+    ok(await call(superAdmin, "PATCH", `/platform/tenants/${id}`, { planId: null }), "off the plan");
+  });
+
+  test("only managers, only in scope; the organisation reads its own overrides and changes none", async () => {
+    const viewer = await adminWith({ permissions: ["tenants.view"] });
+    assert.equal(await status(call(viewer, "POST", `/platform/tenants/${clinicB.organisationId}/limit-overrides`, { limitKey: "users", extra: 1, reason: "Viewer tries" })), 403);
+    const scoped = await adminWith({ permissions: ["tenants.view", "tenants.manage"], organisationIds: [clinicA.organisationId] });
+    assert.equal(await status(call(scoped, "POST", `/platform/tenants/${clinicB.organisationId}/limit-overrides`, { limitKey: "users", extra: 1, reason: "Out of scope" })), 404);
+
+    const mine = await runAsSystem(() => prisma.organisationLimitOverride.create({ data: { organisationId: clinicB.organisationId, limitKey: "users", extra: 1, reason: "Tenant read test" } }));
+    const [own, others] = await runForTenant(clinicB.organisationId, () => Promise.all([
+      prisma.organisationLimitOverride.count({ where: { organisationId: clinicB.organisationId } }),
+      prisma.organisationLimitOverride.count({ where: { organisationId: { not: clinicB.organisationId } } }),
+    ]));
+    assert.ok(own >= 1, "reads its own");
+    assert.equal(others, 0, "never another organisation's");
+    await assert.rejects(runForTenant(clinicB.organisationId, () => prisma.organisationLimitOverride.create({ data: { organisationId: clinicB.organisationId, limitKey: "users", extra: 1000, reason: "Self-service seats" } })));
+    const changed = await runForTenant(clinicB.organisationId, () => prisma.organisationLimitOverride.updateMany({ where: { id: mine.id }, data: { extra: 1000 } }));
+    assert.equal(changed.count, 0, "cannot raise its own grant");
+    const removed = await runForTenant(clinicB.organisationId, () => prisma.organisationLimitOverride.deleteMany({ where: { id: mine.id } }));
+    assert.equal(removed.count, 0, "cannot remove a grant either");
   });
 });

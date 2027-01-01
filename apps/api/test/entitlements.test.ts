@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, describe, test } from "node:test";
-import { prisma, runAsSystem } from "@zyva/database";
+import { prisma, runAsSystem, runForTenant } from "@zyva/database";
 import { entitlementsFor } from "../src/modules/core/entitlements.js";
 import { composeFeatures, FEATURE_KEYS, organisationFeatures, resolveFeatures, type FeatureMap } from "../src/modules/core/features.js";
 import { assertWithinLimit, limitFromPlan } from "../src/modules/core/limits.js";
@@ -54,11 +54,16 @@ describe("the feature rule", () => {
 describe("the limit rule", () => {
   const plan = { name: "Test", maxUsers: 3, maxCustomers: null };
   test("a plan sets enforced limits; a null column is unlimited", () => {
-    assert.deepEqual(limitFromPlan(plan, "users"), { max: 3, enforced: true, source: "plan" });
-    assert.deepEqual(limitFromPlan(plan, "customers"), { max: null, enforced: true, source: "plan" });
+    assert.deepEqual(limitFromPlan(plan, "users"), { max: 3, enforced: true, source: "plan", planMax: 3, extra: 0 });
+    assert.deepEqual(limitFromPlan(plan, "customers"), { max: null, enforced: true, source: "plan", planMax: null, extra: 0 });
   });
   test("no plan is the legacy unlimited, labelled as such", () => {
-    assert.deepEqual(limitFromPlan(null, "users"), { max: null, enforced: true, source: "no_plan" });
+    assert.deepEqual(limitFromPlan(null, "users"), { max: null, enforced: true, source: "no_plan", planMax: null, extra: 0 });
+  });
+  test("extra capacity adds to a plan's limit, never to an unlimited one", () => {
+    assert.deepEqual(limitFromPlan(plan, "users", 5), { max: 8, enforced: true, source: "plan", planMax: 3, extra: 5 });
+    assert.equal(limitFromPlan(plan, "customers", 5).max, null);
+    assert.equal(limitFromPlan(null, "users", 5).max, null);
   });
   test("limits the server does not check yet say so, whatever the plan", () => {
     for (const key of ["branches", "messagesPerMonth", "aiCreditsPerMonth"] as const) {
@@ -101,8 +106,8 @@ describe("the check agrees with what the server enforces", () => {
     await runAsSystem(() => prisma.organisation.update({ where: { id: plain.organisationId }, data: { planId: plan.id } }));
     const entitlements = await entitlementsFor(plain.organisationId);
     assert.equal(entitlements!.plan?.id, plan.id);
-    assert.deepEqual(entitlements!.limits.users, { max: 1, enforced: true, source: "plan" });
-    assert.deepEqual(entitlements!.limits.customers, { max: null, enforced: true, source: "plan" });
+    assert.deepEqual(entitlements!.limits.users, { max: 1, enforced: true, source: "plan", planMax: 1, extra: 0 });
+    assert.deepEqual(entitlements!.limits.customers, { max: null, enforced: true, source: "plan", planMax: null, extra: 0 });
     assert.equal(entitlements!.limits.branches.source, "not_enforced");
 
     // The owner is the one member: adding nobody is fine, adding one more is refused with 402.
@@ -110,6 +115,18 @@ describe("the check agrees with what the server enforces", () => {
     await assert.rejects(runAsSystem(() => prisma.$transaction((tx) => assertWithinLimit(tx, plain.organisationId, "users", 1))),
       (error: { getStatus?: () => number; message: string }) => error.getStatus?.() === 402 && /Entitlement test plan allows 1 team members and you have 1/.test(error.message));
     await runAsSystem(() => prisma.$transaction((tx) => assertWithinLimit(tx, plain.organisationId, "customers", 10_000)));
+
+    // Extra capacity, read in the organisation's own context (its checks run there).
+    const expired = await runAsSystem(() => prisma.organisationLimitOverride.create({ data: { organisationId: plain.organisationId, limitKey: "users", extra: 50, reason: "Expired grant", expiresAt: new Date(Date.now() - 1000) } }));
+    const revoked = await runAsSystem(() => prisma.organisationLimitOverride.create({ data: { organisationId: plain.organisationId, limitKey: "users", extra: 50, reason: "Revoked grant", revokedAt: new Date(), revokeReason: "Test" } }));
+    const other = await runAsSystem(() => prisma.organisationLimitOverride.create({ data: { organisationId: templated.organisationId, limitKey: "users", extra: 50, reason: "Another organisation" } }));
+    await assert.rejects(runForTenant(plain.organisationId, () => prisma.$transaction((tx) => assertWithinLimit(tx, plain.organisationId, "users", 1))), "expired, revoked and other organisations' grants do not count");
+    await runAsSystem(() => prisma.organisationLimitOverride.create({ data: { organisationId: plain.organisationId, limitKey: "users", extra: 2, reason: "Two more seats" } }));
+    await runForTenant(plain.organisationId, () => prisma.$transaction((tx) => assertWithinLimit(tx, plain.organisationId, "users", 2)));
+    await assert.rejects(runForTenant(plain.organisationId, () => prisma.$transaction((tx) => assertWithinLimit(tx, plain.organisationId, "users", 3))),
+      (error: { message: string }) => /allows 3 team members \(including 2 extra from Zyva\) and you have 1/.test(error.message));
+    assert.deepEqual((await entitlementsFor(plain.organisationId))!.limits.users, { max: 3, enforced: true, source: "plan", planMax: 1, extra: 2 });
+    void expired; void revoked; void other;
     await runAsSystem(() => prisma.organisation.update({ where: { id: plain.organisationId }, data: { planId: null } }));
     assert.equal((await entitlementsFor(plain.organisationId))!.limits.users.source, "no_plan");
   });

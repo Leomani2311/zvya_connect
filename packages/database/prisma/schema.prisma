@@ -163,6 +163,7 @@ model Organisation {
   plan                 Plan?                      @relation(fields: [planId], references: [id], onDelete: Restrict)
   supportOwner         User?                      @relation("OrganisationSupportOwner", fields: [supportOwnerUserId], references: [id], onDelete: SetNull)
   statusChanges        OrganisationStatusChange[]
+  limitOverrides       OrganisationLimitOverride[]
   adminNotes           OrganisationNote[]
   accessGrants         TenantAccessGrant[]
   platformAdminScopes  PlatformAdminScope[]
@@ -1382,4 +1383,28 @@ model OrganisationNote {
   organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict)
 
   @@index([organisationId, createdAt])
+}
+
+/// Extra capacity a platform admin grants one organisation on top of its plan, e.g. 5 more team
+/// members until a date. Never deleted: revoking keeps the row. The organisation can read its own
+/// rows (its limit checks need them); only the admin console writes.
+model OrganisationLimitOverride {
+  id              String       @id @default(uuid()) @db.Uuid
+  organisationId  String       @db.Uuid
+  /// An enforced limit key from the entitlement registry (core/entitlement-registry.ts).
+  limitKey        String       @db.VarChar(40)
+  /// Added to the plan's limit while active.
+  extra           Int
+  reason          String       @db.VarChar(500)
+  /// Null: until revoked.
+  expiresAt       DateTime?
+  /// The admin (no foreign key: the row outlives the account).
+  createdByUserId String?      @db.Uuid
+  createdAt       DateTime     @default(now())
+  revokedAt       DateTime?
+  revokedByUserId String?      @db.Uuid
+  revokeReason    String?      @db.VarChar(500)
+  organisation    Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+
+  @@index([organisationId, limitKey])
 }

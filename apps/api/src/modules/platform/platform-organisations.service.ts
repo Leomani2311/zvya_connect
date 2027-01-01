@@ -3,6 +3,8 @@ import { z } from "zod";
 import { DatabaseService } from "../core/database.service.js";
 import { parse } from "../core/validation.js";
 import { csvRow } from "../data/csv.js";
+import { ENTITLEMENTS, ENTITLEMENT_KEYS, isLimitKey, LIMIT_ENTRIES, type LimitKey } from "../core/entitlement-registry.js";
+import { entitlementsFor } from "../core/entitlements.js";
 import { recordPlatformAudit } from "./platform-audit.js";
 import { PlatformService, TENANT_ROW, tenantWhere, type Admin } from "./platform.service.js";
 
@@ -19,6 +21,18 @@ const Bulk = z.discriminatedUnion("action", [
   z.object({ action: z.enum(["suspend", "reactivate"]), organisationIds: z.array(z.uuid()).min(1).max(BULK_LIMIT), reason: z.string().trim().min(5, "Give a reason (at least 5 characters)").max(500) }),
   z.object({ action: z.literal("assign_support"), organisationIds: z.array(z.uuid()).min(1).max(BULK_LIMIT), supportOwnerUserId: z.uuid().nullable(), reason: z.string().trim().max(500).optional() }),
 ]);
+
+const YEAR_MS = 365 * 86_400_000;
+const LimitOverrideInput = z.object({
+  limitKey: z.string().refine((key): key is LimitKey => isLimitKey(key) && LIMIT_ENTRIES[key].enforced, "Choose a limit the server enforces (team members or customers)"),
+  extra: z.number().int().min(1).max(1_000_000),
+  reason: z.string().trim().min(5, "Give a reason (at least 5 characters)").max(500),
+  /** Null or left out: until revoked. At most 5 years ahead. */
+  expiresAt: z.coerce.date().nullable().optional()
+    .refine((d) => !d || d.getTime() > Date.now(), "The end date must be in the future")
+    .refine((d) => !d || d.getTime() < Date.now() + 5 * YEAR_MS, "The end date must be within 5 years"),
+});
+const RevokeInput = z.object({ reason: z.string().trim().min(5, "Give a reason (at least 5 characters)").max(500) });
 
 /** Work on organisations beyond their own record: notes, the support timeline, export, bulk actions. */
 @Injectable()
@@ -132,6 +146,51 @@ export class PlatformOrganisationsService {
     const summary = { done: results.filter((r) => r.outcome === "done").length, skipped: results.filter((r) => r.outcome === "skipped").length, failed: results.filter((r) => r.outcome === "failed").length };
     await recordPlatformAudit(actor, { action: "platform.organisations_bulk_action", targetType: "Organisation", metadata: { action: data.action, requested: ids.length, ...summary, ...("reason" in data && data.reason ? { reason: data.reason } : {}) } });
     return { ...summary, results };
+  }
+
+  // ---------- Entitlements ----------
+
+  /** The entitlement registry, for the admin console (no prices: those belong to the catalogue). */
+  registry() {
+    return { data: ENTITLEMENT_KEYS.map((key) => ({ key, ...ENTITLEMENTS[key] })) };
+  }
+
+  /** Grants extra capacity on top of the plan, with a reason and an optional end date. */
+  async addLimitOverride(actor: Admin, organisationId: string, input: unknown) {
+    await this.inScope(actor, organisationId);
+    const data = parse(LimitOverrideInput, input);
+    const organisation = await this.db.client.organisation.findUniqueOrThrow({ where: { id: organisationId }, select: { status: true } });
+    if (organisation.status === "DELETED") throw new BadRequestException("This organisation has been deleted");
+    const before = (await entitlementsFor(organisationId))!.limits[data.limitKey as LimitKey];
+    const override = await this.db.client.$transaction(async (tx) => {
+      const created = await tx.organisationLimitOverride.create({ data: {
+        organisationId, limitKey: data.limitKey, extra: data.extra, reason: data.reason, expiresAt: data.expiresAt ?? null, createdByUserId: actor.userId,
+      } });
+      await recordPlatformAudit(actor, { action: "platform.limit_override_added", targetType: "OrganisationLimitOverride", targetId: created.id, tenantId: organisationId, metadata: {
+        limitKey: data.limitKey, extra: data.extra, expiresAt: data.expiresAt?.toISOString() ?? null, reason: data.reason, maxBefore: before.max,
+      } }, tx);
+      return created;
+    });
+    return { override, entitlements: await entitlementsFor(organisationId) };
+  }
+
+  /** Ends an override now. The row stays, with who revoked it and why. */
+  async revokeLimitOverride(actor: Admin, organisationId: string, overrideId: string, input: unknown) {
+    await this.inScope(actor, organisationId);
+    assertId(overrideId);
+    const data = parse(RevokeInput, input);
+    const override = await this.db.client.organisationLimitOverride.findFirst({ where: { id: overrideId, organisationId } });
+    if (!override) throw new NotFoundException();
+    if (override.revokedAt) throw new BadRequestException("This override has already been revoked");
+    await this.db.client.$transaction(async (tx) => {
+      // Guarded update: two admins revoking at once cannot both succeed.
+      const updated = await tx.organisationLimitOverride.updateMany({ where: { id: overrideId, revokedAt: null }, data: { revokedAt: new Date(), revokedByUserId: actor.userId, revokeReason: data.reason } });
+      if (!updated.count) throw new BadRequestException("This override has already been revoked");
+      await recordPlatformAudit(actor, { action: "platform.limit_override_revoked", targetType: "OrganisationLimitOverride", targetId: overrideId, tenantId: organisationId, metadata: {
+        limitKey: override.limitKey, extra: override.extra, reason: data.reason,
+      } }, tx);
+    });
+    return { entitlements: await entitlementsFor(organisationId) };
   }
 
   private async inScope(actor: Admin, organisationId: string) {

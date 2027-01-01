@@ -93,6 +93,7 @@ export async function populateEveryTable(tenant: Tenant) {
     await tx.webhookEndpoint.create({ data: { organisationId: o, url: "https://example.test/hook", secretEnc: "test", events: [] } });
     await tx.apiKey.create({ data: { organisationId: o, name: `Key ${tag}`, prefix: `zk_${tag}`, keyHash: randomUUID(), scopes: [] } });
     await tx.outboxJob.create({ data: { organisationId: o, type: "message.send", payload: { messageId: randomUUID() }, completedAt: new Date() } });
+    await tx.organisationLimitOverride.create({ data: { organisationId: o, limitKey: "users", extra: 1, reason: "Fixture override" } });
     await tx.tenantAccessGrant.create({ data: { organisationId: o, userId: tenant.userId, reason: "Test access (fixture)", expiresAt: new Date(Date.now() + 60_000), endedAt: new Date() } });
     return customer;
   }));
@@ -100,7 +101,7 @@ export async function populateEveryTable(tenant: Tenant) {
 
 // Children before parents (foreign keys are ON DELETE RESTRICT).
 const TENANT_TABLES = [
-  "OrganisationStatusChange", "OrganisationNote", "TenantAccessGrant", "OutboxJob", "AuditLog", "LeadEvent", "Message", "Campaign", "MessageTemplate", "Appointment", "FollowUpTask",
+  "OrganisationStatusChange", "OrganisationNote", "OrganisationLimitOverride", "TenantAccessGrant", "OutboxJob", "AuditLog", "LeadEvent", "Message", "Campaign", "MessageTemplate", "Appointment", "FollowUpTask",
   "ConsentRecord", "CustomerTag", "Tag", "Lead", "Customer", "LeadStage", "Pipeline", "LeadSource",
   "OrganisationWorkflow", "OrganisationModule", "OrganisationProfile",
   "CustomFieldDefinition", "AutomationRule", "SourceSpend", "ChannelConfig", "WebhookEndpoint", "ApiKey",
