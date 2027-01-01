@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Bell, Blocks, BookOpen, Building2, Plus, CalendarClock, ChartNoAxesCombined, Kanban, ListPlus, CheckSquare, Check, ChevronDown, ChevronRight, ChevronsUpDown, ContactRound, Inbox, LayoutDashboard, LogOut, Menu, ScrollText, Search, Settings2, Share2, ShieldCheck, UsersRound, X, Zap, Megaphone, MapPinned, MessageSquare, MessageSquareHeart, Plug, Target, CreditCard, FileText } from "lucide-react";
+import { Bell, Blocks, BookOpen, Building2, Plus, CalendarClock, ChartNoAxesCombined, Kanban, ListPlus, CheckSquare, Check, ChevronDown, ChevronRight, ChevronsUpDown, ContactRound, Inbox, LayoutDashboard, LogOut, Menu, ScrollText, Search, Settings2, Share2, ShieldCheck, UsersRound, X, Zap, Megaphone, MapPinned, MessageSquare, MessageSquareHeart, Plug, Target, CreditCard, FileText, Briefcase, TrendingUp, Library, Workflow, LayoutGrid, type LucideIcon } from "lucide-react";
 import { FormEvent, ReactNode, useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { Logo, OrgMark, useOrgLogo } from "@/components/logo";
@@ -27,28 +27,28 @@ const nav: NavItem[] = [
 ];
 
 /** Manage, in groups: the workspace itself; how sales work; what the business knows and says; what is switched on and connected. */
-const manageGroups: Array<{ title: string; items: NavItem[] }> = [
-  { title: "Workspace", items: [
+const manageGroups: Array<{ title: string; icon: LucideIcon; items: NavItem[] }> = [
+  { title: "Workspace", icon: Briefcase, items: [
     { label: "Settings", href: "/settings", icon: Settings2 },
     { label: "Team", href: "/team", icon: UsersRound },
     { label: "Branches", href: "/branches", icon: Building2 },
     { label: "Plan & billing", href: "/settings/billing", icon: CreditCard },
     { label: "Audit log", href: "/audit", icon: ScrollText },
   ] },
-  { title: "Sales", items: [
+  { title: "Sales", icon: TrendingUp, items: [
     { label: "Pipelines", href: "/settings/pipelines", icon: Kanban },
     { label: "Fields & sources", href: "/settings/fields", icon: ListPlus },
     { label: "Lead capture", href: "/settings/lead-capture", icon: Share2, prefix: true },
     { label: "Customer feedback", href: "/settings/feedback", icon: MessageSquareHeart },
   ] },
-  { title: "Knowledge base", items: [
+  { title: "Knowledge base", icon: Library, items: [
     { label: "Company knowledge", href: "/settings/knowledge", icon: BookOpen, module: "communication" },
     { label: "Templates", href: "/settings/templates", icon: FileText, module: "communication", prefix: true },
   ] },
-  { title: "Automation", items: [
+  { title: "Automation", icon: Workflow, items: [
     { label: "Workflows", href: "/settings/automation", icon: Zap, module: "workflows" },
   ] },
-  { title: "Apps & connections", items: [
+  { title: "Apps & connections", icon: LayoutGrid, items: [
     { label: "Modules", href: "/settings/modules", icon: Blocks },
     { label: "Integrations", href: "/settings/integrations", icon: Plug, module: "integrations", prefix: true, alt: { module: "communication", href: "/settings/integrations/messaging" } },
   ] },
@@ -199,7 +199,7 @@ export function AppShell({ children, section = "Overview" }: { children: ReactNo
           const id = `manage-${group.title.toLowerCase().replace(/[^a-z]+/g, "-")}`;
           return <div key={group.title} className="manage-group">
             <button type="button" className="manage-group-title" aria-expanded={open} aria-controls={id} disabled={here} title={here ? "Contains the page you're on" : open ? `Close ${group.title}` : `Open ${group.title}`} onClick={() => toggleGroup(group.title)}>
-              <span className="nav-label">{group.title}</span><ChevronRight size={12} className={`manage-group-chevron ${open ? "open" : ""}`} aria-hidden="true" />
+              <group.icon size={14} className="manage-group-icon" aria-hidden="true" /><span className="nav-label">{group.title}</span><ChevronRight size={12} className={`manage-group-chevron ${open ? "open" : ""}`} aria-hidden="true" />
             </button>
             {open && <div className="nav-list" id={id} role="group" aria-label={group.title}>{items.map((item) => {
               const { label, href, icon: Icon } = item; const active = isActive(item);
