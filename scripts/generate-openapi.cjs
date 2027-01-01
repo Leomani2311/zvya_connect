@@ -109,6 +109,9 @@ const R = [
   ["get", "/organisations/{organisationId}/audit-logs", "tenant", "audit.view", "Audit log (append-only), newest first"],
 
   ["get", "/organisations/{organisationId}/billing", "tenant", "billing.manage", "Plan & billing: the subscription, usage against limits, and the plans on offer as Zyva set them up, with server-worked totals including GST"],
+  ["post", "/organisations/{organisationId}/billing/checkout", "tenant", "billing.manage", "Start paying online (Cashfree): plan, period, extras and a mobile number; the server works out the amount from the catalogue and returns a Cashfree payment session (10/min)"],
+  ["get", "/organisations/{organisationId}/billing/orders", "tenant", "billing.manage", "The organisation's payments, newest first"],
+  ["get", "/organisations/{organisationId}/billing/orders/{orderId}", "tenant", "billing.manage", "A payment's status; while open, asks Cashfree first and applies it once paid"],
   ["get", "/organisations/{organisationId}/reports/summary", "tenant", "", "Report figures for a date range (≤ 400 days): sources, funnel (SQL), team, response time, appointments, follow-ups"],
   ["get", "/organisations/{organisationId}/reports/lead-scores", "tenant", "", "Scores for up to 500 open leads"],
   ["get", "/organisations/{organisationId}/reports/spend", "tenant", "", "Marketing spend per source and month"],
@@ -215,10 +218,11 @@ const R = [
   ["get", "/platform/audit", "admin", "audit.view", "Platform audit log (append-only)"],
   ["get", "/platform/logins", "admin", "audit.view", "Sign-in history, workspace and admin console"],
   ["get", "/webhooks/meta/whatsapp", "meta", "", "Meta subscription verification (hub.verify_token)"],
+  ["post", "/webhooks/cashfree", "cashfree", "", "Cashfree payment webhooks; x-webhook-signature and x-webhook-timestamp required; recorded once; a success is applied only after the order is read back from Cashfree's API"],
   ["post", "/webhooks/meta/whatsapp", "meta", "", "Delivery statuses and STOP replies; X-Hub-Signature-256 required; each event applied once, atomically"],
 ];
 
-const security = { public: "[]", session: "\n        - session: []", tenant: "\n        - session: []", apikey: "\n        - apiKey: []", meta: "\n        - metaSignature: []", admin: "\n        - adminSession: []" };
+const security = { public: "[]", session: "\n        - session: []", tenant: "\n        - session: []", apikey: "\n        - apiKey: []", meta: "\n        - metaSignature: []", cashfree: "\n        - cashfreeSignature: []", admin: "\n        - adminSession: []" };
 const q = (s) => JSON.stringify(s);
 const paths = new Map();
 for (const [method, path, auth, perm, summary, body] of R) {
@@ -258,6 +262,7 @@ components:
     adminSession: { type: apiKey, in: cookie, name: zyva_admin_session, description: "Admin console only; sent to /api/v1/platform" }
     apiKey: { type: http, scheme: bearer, bearerFormat: "zk_<prefix>_<secret>" }
     metaSignature: { type: apiKey, in: header, name: X-Hub-Signature-256, description: "sha256=HMAC-SHA256(META_APP_SECRET, raw body)" }
+    cashfreeSignature: { type: apiKey, in: header, name: x-webhook-signature, description: "base64(HMAC-SHA256(Cashfree secret key, x-webhook-timestamp + raw body))" }
   responses:
     Error:
       description: Error (400 validation, 401 not signed in, 403 not allowed, 404 not found, 409 conflict, 413 too large, 429 rate limited or locked)

@@ -125,9 +125,11 @@ Caching is set per object when uploading:
 **`zyva-web-strict`** (every page except the enquiry form):
 
 ```
-Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline';
-  img-src 'self' data:; font-src 'self'; connect-src 'self' https://api.<domain>;
-  frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'; upgrade-insecure-requests
+Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline' https://sdk.cashfree.com;
+  style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self';
+  connect-src 'self' https://api.<domain> https://sdk.cashfree.com https://api.cashfree.com https://sandbox.cashfree.com;
+  frame-src https://*.cashfree.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self' https://*.cashfree.com;
+  object-src 'none'; upgrade-insecure-requests
 Strict-Transport-Security: max-age=63072000; includeSubDomains   (+ preload when hsts_preload = true)
 X-Frame-Options: DENY
 X-Content-Type-Options: nosniff
@@ -140,6 +142,14 @@ Cross-Origin-Opener-Policy: same-origin
 and **no** `X-Frame-Options`. Lead capture settings give clinics an `<iframe>` snippet for their own
 websites; `frame-ancestors 'none'` would break every embedded form. The page holds no session data
 (public form, no cookie).
+
+**Cashfree (Plan & billing).** The checkout loads `https://sdk.cashfree.com/js/v3/cashfree.js`
+only when someone pays, then sends the browser to Cashfree's payment page, which returns to
+`/settings/billing?order=…`. The Cashfree entries above allow that script, its API calls, its frames
+and the redirect. They come from Cashfree's documentation and have **not yet been checked against a
+real sandbox checkout**: before switching payments on, pay once in sandbox on the deployed site with
+the browser console open and add anything the policy reports as blocked. Cashfree also requires the
+site's domain to be whitelisted in its dashboard.
 
 **Why `script-src 'unsafe-inline'`.** Measured on the export: every page carries 7 inline
 `<script>` blocks (Next.js page data), so `script-src 'self'` stops the app from starting. Nonces

@@ -161,11 +161,19 @@ describe("the trial on sign-up", () => {
 
 describe("when a period ends", () => {
   test("the rule for each kind of subscription", () => {
-    assert.equal(periodEndTransition({ status: "TRIALING", source: "TRIAL", cancelAtPeriodEnd: false })!.to, "EXPIRED");
-    assert.equal(periodEndTransition({ status: "TRIALING", source: "TRIAL", cancelAtPeriodEnd: true })!.to, "CANCELLED");
-    assert.equal(periodEndTransition({ status: "ACTIVE", source: "COMPLIMENTARY", cancelAtPeriodEnd: false })!.to, "EXPIRED");
-    assert.equal(periodEndTransition({ status: "ACTIVE", source: "MANUAL", cancelAtPeriodEnd: false })!.to, "PAST_DUE");
-    assert.equal(periodEndTransition({ status: "PAST_DUE", source: "MANUAL", cancelAtPeriodEnd: false }), null, "the payment phase decides");
+    const now = new Date("2027-03-10T12:00:00Z");
+    const ended = (days: number) => new Date(now.getTime() - days * 86_400_000);
+    const t = (status: "TRIALING" | "ACTIVE" | "PAST_DUE", source: "TRIAL" | "COMPLIMENTARY" | "MANUAL" | "ONLINE", endedDaysAgo = 1, cancelAtPeriodEnd = false) =>
+      periodEndTransition({ status, source, cancelAtPeriodEnd, currentPeriodEnd: ended(endedDaysAgo) }, now);
+    assert.equal(t("TRIALING", "TRIAL")!.to, "EXPIRED");
+    assert.equal(t("TRIALING", "TRIAL", 1, true)!.to, "CANCELLED");
+    assert.equal(t("ACTIVE", "COMPLIMENTARY")!.to, "EXPIRED");
+    assert.equal(t("ACTIVE", "MANUAL")!.to, "PAST_DUE");
+    assert.equal(t("ACTIVE", "ONLINE")!.to, "PAST_DUE", "paid online: grace first");
+    assert.equal(t("ACTIVE", "ONLINE", 1, true)!.to, "CANCELLED", "cancelled at period end: no grace");
+    assert.equal(t("PAST_DUE", "ONLINE", 6), null, "still within the 7 days' grace");
+    assert.equal(t("PAST_DUE", "ONLINE", 7)!.to, "EXPIRED", "grace over on the 7th day");
+    assert.equal(t("PAST_DUE", "MANUAL", 8)!.to, "EXPIRED");
   });
 
   test("due subscriptions move once, with a system entry in the log; others are untouched", async () => {
@@ -197,5 +205,23 @@ describe("when a period ends", () => {
     const [a, b] = await Promise.all([expireDueSubscriptions(new Date(Date.now() + 4 * 86_400_000), 200, only), expireDueSubscriptions(new Date(Date.now() + 4 * 86_400_000), 200, only)]);
     assert.equal(a.length + b.length, 1, "two workers at once move it only once");
     assert.equal(await runAsSystem(() => prisma.subscriptionChange.count({ where: { subscriptionId: running.s.id } })), 1);
+  });
+
+  test("a paid subscription keeps working for 7 days after its period, then lapses", async () => {
+    const t = await createTenant("PaidGrace");
+    const end = new Date(Date.now() - 86_400_000);
+    const s = await runAsSystem(() => prisma.subscription.create({ data: { organisationId: t.organisationId, status: "ACTIVE", source: "ONLINE", interval: "MONTHLY", currentPeriodStart: new Date(end.getTime() - 30 * 86_400_000), currentPeriodEnd: end } }));
+    const only = [t.organisationId];
+    const day = (n: number) => new Date(end.getTime() + n * 86_400_000);
+    const statusNow = async () => (await runAsSystem(() => prisma.subscription.findUniqueOrThrow({ where: { id: s.id } }))).status;
+
+    assert.equal((await expireDueSubscriptions(day(1), 200, only)).length, 1);
+    assert.equal(await statusNow(), "PAST_DUE");
+    assert.equal((await subscriptionTerms(t.organisationId, day(6))).state, "in_force", "in grace: still working");
+    assert.deepEqual(await expireDueSubscriptions(day(6), 200, only), [], "not picked up during grace");
+    assert.equal(await statusNow(), "PAST_DUE");
+    assert.equal((await subscriptionTerms(t.organisationId, day(7.1))).state, "lapsed", "grace over, even before the sweep runs");
+    assert.equal((await expireDueSubscriptions(day(7.1), 200, only)).length, 1);
+    assert.equal(await statusNow(), "EXPIRED");
   });
 });

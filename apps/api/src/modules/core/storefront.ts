@@ -68,7 +68,7 @@ export function quote(price: { id: string; interval: "MONTHLY" | "ANNUAL"; amoun
 }
 
 export type StorefrontEntry = {
-  itemId: string; kind: "PLAN" | "MODULE" | "BUNDLE" | "ADDON"; code: string; name: string; description: string;
+  itemId: string; versionId: string; kind: "PLAN" | "MODULE" | "BUNDLE" | "ADDON"; code: string; name: string; description: string;
   recommended: boolean; badge: string; highlights: string[];
   contents: z.infer<typeof Contents>;
   quotes: Quote[];
@@ -86,7 +86,7 @@ export async function storefrontEntries(config: StorefrontConfig, now = new Date
   const items = ids.length ? await runAsSystem(() => prisma.catalogueItem.findMany({
     where: { id: { in: ids } },
     include: {
-      versions: { where: { status: "PUBLISHED" }, select: { contents: true } },
+      versions: { where: { status: "PUBLISHED" }, select: { id: true, contents: true } },
       prices: { where: { effectiveFrom: { lte: now }, OR: [{ effectiveTo: null }, { effectiveTo: { gt: now } }] } },
     },
   })) : [];
@@ -104,7 +104,7 @@ export async function storefrontEntries(config: StorefrontConfig, now = new Date
     const annual = quotes.find((q) => q.interval === "ANNUAL");
     const savings = monthly && annual ? monthly.totalPaise * 12 - annual.totalPaise : null;
     entries.push({
-      itemId: item!.id, kind: item!.kind, code: item!.code, name: item!.name, description: item!.description,
+      itemId: item!.id, versionId: item!.versions[0]!.id, kind: item!.kind, code: item!.code, name: item!.name, description: item!.description,
       recommended: chosen.recommended && item!.kind === "PLAN", badge: chosen.badge, highlights: chosen.highlights,
       contents: Contents.parse(item!.versions[0]!.contents), quotes, annualSavingsPaise: savings && savings > 0 ? savings : null,
     });

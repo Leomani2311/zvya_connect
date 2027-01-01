@@ -5,6 +5,32 @@ type Tx = Prisma.TransactionClient;
 
 /** Trials last 30 days, with no card (decided 2027-01-01). */
 export const TRIAL_DAYS = 30;
+/** Paid subscriptions keep working this long after their period ends, while payment is due. */
+export const GRACE_DAYS = 7;
+export const PAID_SOURCES = ["MANUAL", "ONLINE"] as const;
+export const isPaidSource = (source: string) => (PAID_SOURCES as readonly string[]).includes(source);
+
+/** Until when a subscription gives access: its period end, plus the grace period for paid ones. */
+export function accessEnds(s: { source: string; currentPeriodEnd: Date | null }): Date | null {
+  if (!s.currentPeriodEnd) return null;
+  return isPaidSource(s.source) ? new Date(s.currentPeriodEnd.getTime() + GRACE_DAYS * 86_400_000) : s.currentPeriodEnd;
+}
+
+/**
+ * The end of a billing period that starts at `start`: one calendar month or year later, in UTC,
+ * kept on the last day of the month when that day does not exist (31 Jan -> 28/29 Feb).
+ */
+export function addInterval(start: Date, interval: "MONTHLY" | "ANNUAL"): Date {
+  const months = interval === "MONTHLY" ? 1 : 12;
+  const d = new Date(start.getTime());
+  const day = d.getUTCDate();
+  d.setUTCDate(1);
+  d.setUTCMonth(d.getUTCMonth() + months);
+  const last = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate();
+  d.setUTCDate(Math.min(day, last));
+  return d;
+}
+
 /** PlatformSetting holding the plan new organisations trial: { planItemId } or null (no trials). */
 export const TRIAL_PLAN_KEY = "billing.trialPlan";
 
@@ -44,20 +70,23 @@ export async function startSignupTrial(tx: Tx, organisationId: string, userId: s
   return subscription.id;
 }
 
-type Due = { id: string; organisationId: string; status: "TRIALING" | "ACTIVE" | "PAST_DUE"; source: "TRIAL" | "COMPLIMENTARY" | "MANUAL"; cancelAtPeriodEnd: boolean };
+type Due = { id: string; organisationId: string; status: "TRIALING" | "ACTIVE" | "PAST_DUE"; source: "TRIAL" | "COMPLIMENTARY" | "MANUAL" | "ONLINE"; cancelAtPeriodEnd: boolean; currentPeriodEnd: Date | null };
 
 /**
  * What happens to a live subscription when its period ends; null: nothing yet.
  * - set to end with its period: cancelled;
  * - a trial or a complimentary subscription: expired;
- * - a paid one that is active: past due (the payment phase decides the grace period and renewal);
- *   one already past due waits for that phase.
+ * - a paid one that is active: past due, and it keeps working for the grace period;
+ * - a paid one past due once the grace period is over too: expired.
+ * Called only for subscriptions whose period has ended.
  */
-export function periodEndTransition(s: Pick<Due, "status" | "source" | "cancelAtPeriodEnd">): { to: "CANCELLED" | "EXPIRED" | "PAST_DUE"; reason: string } | null {
+export function periodEndTransition(s: Pick<Due, "status" | "source" | "cancelAtPeriodEnd" | "currentPeriodEnd">, now = new Date()): { to: "CANCELLED" | "EXPIRED" | "PAST_DUE"; reason: string } | null {
   if (s.cancelAtPeriodEnd) return { to: "CANCELLED", reason: "Ended with its period, as scheduled" };
   if (s.status === "TRIALING") return { to: "EXPIRED", reason: "The free trial ended" };
   if (s.source === "COMPLIMENTARY") return { to: "EXPIRED", reason: "The complimentary period ended" };
-  if (s.status === "ACTIVE") return { to: "PAST_DUE", reason: "The period ended without a payment for the next one" };
+  if (s.status === "ACTIVE") return { to: "PAST_DUE", reason: `The period ended without a payment for the next one (${GRACE_DAYS} days' grace)` };
+  const graceOver = accessEnds(s);
+  if (s.status === "PAST_DUE" && graceOver && graceOver <= now) return { to: "EXPIRED", reason: `Not renewed within ${GRACE_DAYS} days of the period ending` };
   return null;
 }
 
@@ -69,13 +98,20 @@ export function periodEndTransition(s: Pick<Due, "status" | "source" | "cancelAt
 /** `only`: limit to these organisations (tests). */
 export async function expireDueSubscriptions(now = new Date(), batch = 200, only?: string[]) {
   const due = await runAsSystem(() => prisma.subscription.findMany({
-    where: { status: { in: ["TRIALING", "ACTIVE", "PAST_DUE"] }, currentPeriodEnd: { lte: now }, ...(only ? { organisationId: { in: only } } : {}) },
-    select: { id: true, organisationId: true, status: true, source: true, cancelAtPeriodEnd: true },
+    // Past due waits out its grace here, so those in grace never fill the batch and hold up the rest.
+    where: {
+      OR: [
+        { status: { in: ["TRIALING", "ACTIVE"] }, currentPeriodEnd: { lte: now } },
+        { status: "PAST_DUE", currentPeriodEnd: { lte: new Date(now.getTime() - GRACE_DAYS * 86_400_000) } },
+      ],
+      ...(only ? { organisationId: { in: only } } : {}),
+    },
+    select: { id: true, organisationId: true, status: true, source: true, cancelAtPeriodEnd: true, currentPeriodEnd: true },
     orderBy: { currentPeriodEnd: "asc" }, take: batch,
   })) as Due[];
   const moved: Array<{ id: string; to: string }> = [];
   for (const s of due) {
-    const next = periodEndTransition(s);
+    const next = periodEndTransition(s, now);
     if (!next) continue;
     const done = await runAsSystem(() => prisma.$transaction(async (tx) => {
       const ended = next.to !== "PAST_DUE";

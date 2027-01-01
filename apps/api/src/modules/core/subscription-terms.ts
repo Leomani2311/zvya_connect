@@ -1,6 +1,7 @@
 import { prisma, runAsSystem } from "@zyva/database";
 import { z } from "zod";
 import { FEATURE_ENTRIES, LIMIT_ENTRIES, type LimitKey } from "./entitlement-registry.js";
+import { accessEnds } from "./subscription-lifecycle.js";
 
 /** Live statuses: the subscription has not ended (its period may still have run out). */
 const LIVE = ["TRIALING", "ACTIVE", "PAST_DUE"] as const;
@@ -21,7 +22,7 @@ export const KEPT_WHEN_LAPSED = new Set(Object.entries(FEATURE_ENTRIES).filter((
  * and limits only for organisations that have one; the rest keep the legacy rules.
  *
  * - none: never subscribed. Legacy plan and switches, unchanged.
- * - in_force: a live subscription whose period has not run out. Modules: the plan's, its extras'
+ * - in_force: a live subscription whose period has not run out (paid ones: plus the grace period). Modules: the plan's, its extras'
  *   and the core ones. Features no module governs: the plan's list. Limits: the plan's plus
  *   add-ons times their quantity.
  * - lapsed: the latest subscription ended, or its period ran out (before the job that expires it
@@ -62,7 +63,9 @@ export async function subscriptionTerms(organisationId: string, now = new Date()
   ]));
   if (!subscription) return NONE;
   const live = (LIVE as readonly string[]).includes(subscription.status);
-  const inForce = live && (!subscription.currentPeriodEnd || subscription.currentPeriodEnd > now);
+  // Paid subscriptions keep working through the grace period while payment is due.
+  const until = accessEnds(subscription);
+  const inForce = live && (!until || until > now);
   const current = subscription.items.filter((i) => !i.removedAt);
   const planItem = current.find((i) => i.kind === "PLAN") ?? [...subscription.items].reverse().find((i) => i.kind === "PLAN");
   const planContents = planItem ? Contents.parse(planItem.version.contents) : Contents.parse({});

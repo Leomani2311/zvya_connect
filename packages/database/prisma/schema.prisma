@@ -165,6 +165,7 @@ model Organisation {
   statusChanges        OrganisationStatusChange[]
   limitOverrides       OrganisationLimitOverride[]
   subscriptions        Subscription[]
+  paymentOrders        PaymentOrder[]
   adminNotes           OrganisationNote[]
   accessGrants         TenantAccessGrant[]
   platformAdminScopes  PlatformAdminScope[]
@@ -1536,6 +1537,8 @@ enum SubscriptionSource {
   TRIAL
   COMPLIMENTARY
   MANUAL
+  /// Paid online (Cashfree), activated only from a confirmed payment.
+  ONLINE
 }
 
 /// An organisation's subscription to a catalogue plan (and add-ons). At most one is live (trial,
@@ -1560,6 +1563,7 @@ model Subscription {
   organisation       Organisation         @relation(fields: [organisationId], references: [id], onDelete: Restrict)
   items              SubscriptionItem[]
   changes            SubscriptionChange[]
+  paymentOrders      PaymentOrder[]
 
   @@index([organisationId, status])
 }
@@ -1608,4 +1612,87 @@ model SubscriptionChange {
 
   @@index([subscriptionId, createdAt])
   @@index([organisationId, createdAt])
+}
+
+// ---------- Payments (Sprint 5e) ----------
+
+enum PaymentOrderPurpose {
+  /// Starts a paid subscription (from none, a trial or one that ended).
+  NEW
+  /// Pays the next period of the same paid subscription.
+  RENEWAL
+}
+
+enum PaymentOrderStatus {
+  /// Created with Cashfree; not paid (a failed attempt keeps it open).
+  CREATED
+  FAILED
+  PAID
+  EXPIRED
+  CANCELLED
+}
+
+enum PaymentMode {
+  TEST
+  LIVE
+}
+
+/// One Cashfree order. The amount and what it buys are fixed when it is created (from the
+/// catalogue, worked out on the server) and never change; only its status moves, and a paid order
+/// is applied to a subscription once, in the transaction that records the payment.
+model PaymentOrder {
+  id                 String              @id @default(uuid()) @db.Uuid
+  organisationId     String              @db.Uuid
+  /// Our order_id at Cashfree.
+  orderId            String              @unique @db.VarChar(45)
+  purpose            PaymentOrderPurpose
+  status             PaymentOrderStatus  @default(CREATED)
+  mode               PaymentMode
+  interval           PriceInterval
+  /// What is bought, copied from the catalogue: [{ itemId, versionId, kind, code, name, quantity,
+  /// priceId, unitAmountPaise, taxInclusive, netPaise, gstPaise, totalPaise }].
+  lines              Json
+  netPaise           Int
+  gstPaise           Int
+  totalPaise         Int
+  gstRateBasisPoints Int
+  currency           String              @default("INR") @db.VarChar(3)
+  /// For RENEWAL: the subscription paid for. For NEW: the one created when it is applied.
+  subscriptionId     String?             @db.Uuid
+  /// The phone number Cashfree asked for (needed by its checkout).
+  customerPhone      String              @db.VarChar(16)
+  cfOrderId          String?             @db.VarChar(64)
+  paymentSessionId   String?             @db.VarChar(400)
+  cfPaymentId        String?             @db.VarChar(64)
+  paidAt             DateTime?
+  appliedAt          DateTime?
+  /// Set when a paid order could not be applied automatically; an admin must look at it.
+  problem            String?             @db.VarChar(500)
+  createdByUserId    String?             @db.Uuid
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
+  organisation       Organisation        @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  subscription       Subscription?       @relation(fields: [subscriptionId], references: [id], onDelete: Restrict)
+
+  @@index([organisationId, createdAt])
+  @@index([status, createdAt])
+}
+
+/// A Cashfree webhook as received (signature checked), kept as evidence and to ignore repeats.
+/// Only the fields needed are kept, not the customer's details. Append-only.
+model PaymentEvent {
+  id          String   @id @default(uuid()) @db.Uuid
+  provider    String   @db.VarChar(20)
+  /// Cashfree's idempotency key header, or a digest of the body.
+  eventKey    String   @db.VarChar(128)
+  type        String   @db.VarChar(60)
+  orderId     String?  @db.VarChar(45)
+  cfPaymentId String?  @db.VarChar(64)
+  paymentStatus String? @db.VarChar(30)
+  /// What was done: applied, failed_recorded, ignored_unknown_order, mismatch, ...
+  outcome     String   @db.VarChar(60)
+  receivedAt  DateTime @default(now())
+
+  @@unique([provider, eventKey])
+  @@index([orderId])
 }

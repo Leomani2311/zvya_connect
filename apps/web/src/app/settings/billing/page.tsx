@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { Check, CreditCard, Mail } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Check, CreditCard, Mail, RotateCw } from "lucide-react";
 import { AppShell } from "@/components/app-shell";
 import { api } from "@/lib/api";
 import { useOrganisationId } from "@/lib/use-organisation";
@@ -11,16 +11,19 @@ type Quote = { interval: Interval; amountPaise: number; taxInclusive: boolean; n
 type Entry = { itemId: string; kind: "PLAN" | "MODULE" | "BUNDLE" | "ADDON"; code: string; name: string; description: string; recommended: boolean; badge: string; highlights: string[]; quotes: Quote[]; annualSavingsPaise: number | null };
 type Billing = {
   state: "none" | "in_force" | "lapsed";
-  subscription: null | { status: string; source: string; interval: Interval | null; currentPeriodStart: string; currentPeriodEnd: string | null; trialEndsAt: string | null; cancelAtPeriodEnd: boolean; endedAt: string | null; items: Array<{ kind: string; name: string; quantity: number }> };
+  subscription: null | { status: string; source: string; interval: Interval | null; currentPeriodStart: string; currentPeriodEnd: string | null; trialEndsAt: string | null; cancelAtPeriodEnd: boolean; endedAt: string | null; items: Array<{ itemId: string; kind: string; name: string; quantity: number }> };
   usage: Record<"users" | "customers", { used: number; max: number | null; enforced: boolean }>;
-  storefront: null | { headline: string; description: string; termsNote: string; intervals: "MONTHLY" | "ANNUAL" | "BOTH"; annualSavingsLabel: string; checkout: "SELF_SERVE" | "CONTACT_SALES"; contactEmail: string; paymentsAvailable: boolean; items: Entry[] };
+  storefront: null | { headline: string; description: string; termsNote: string; intervals: "MONTHLY" | "ANNUAL" | "BOTH"; annualSavingsLabel: string; checkout: "SELF_SERVE" | "CONTACT_SALES"; contactEmail: string; paymentsAvailable: boolean; paymentMode: "sandbox" | "production"; renewWindowDays: number; items: Entry[] };
 };
 
 /** One money format on this page: rupees with paise, Indian digit grouping. */
 const inr = (paise: number) => `₹${(paise / 100).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const day = (iso: string | null) => iso ? new Date(iso).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" }) : "";
 const per = (interval: Interval) => interval === "MONTHLY" ? "month" : "year";
-const SOURCE: Record<string, string> = { TRIAL: "Free trial", COMPLIMENTARY: "Complimentary", MANUAL: "Paid" };
+const SOURCE: Record<string, string> = { TRIAL: "Free trial", COMPLIMENTARY: "Complimentary", MANUAL: "Paid", ONLINE: "Paid online" };
+/** What is being paid for: a plan and its extras, for one period. */
+type Basket = { plan: Entry; interval: Interval; extras: Record<string, number>; renewal: boolean };
+type OrderStatus = { orderId: string; status: "CREATED" | "FAILED" | "PAID" | "EXPIRED" | "CANCELLED"; totalPaise: number; purpose: "NEW" | "RENEWAL"; applied: boolean; needsAttention: boolean };
 
 /** Plan & billing: the organisation's subscription, its usage, and the plans Zyva offers. */
 export default function BillingPage() {
@@ -28,36 +31,64 @@ export default function BillingPage() {
   const [data, setData] = useState<Billing | null>(null);
   const [error, setError] = useState("");
   const [interval, setInterval] = useState<Interval>("MONTHLY");
+  const [basket, setBasket] = useState<Basket | null>(null);
 
-  useEffect(() => {
+  const load = useCallback((keepInterval = false) => {
     if (!orgId) return;
     api<Billing>(`/organisations/${orgId}/billing`).then((b) => {
       setData(b);
       const hasMonthly = b.storefront?.items.some((e) => e.quotes.some((q) => q.interval === "MONTHLY"));
-      if (b.storefront && (b.storefront.intervals === "ANNUAL" || !hasMonthly)) setInterval("ANNUAL");
+      if (!keepInterval && b.storefront && (b.storefront.intervals === "ANNUAL" || !hasMonthly)) setInterval("ANNUAL");
     }).catch((e) => setError(e instanceof Error ? e.message : "Plan & billing could not be loaded"));
   }, [orgId]);
+  useEffect(() => load(), [load]);
+
+  // What the current subscription would renew as, when it can be renewed online now.
+  const renewal = data?.storefront?.paymentsAvailable ? renewable(data) : null;
 
   return <AppShell section="Plan & billing">
     <div className="page-head"><div><div className="eyebrow">Manage</div><h1>Plan &amp; billing</h1><p className="subhead">Your subscription, what you are using and the plans available</p></div></div>
     {error && <div className="error-box" role="alert" style={{ marginBottom: 14 }}>{/permission/i.test(error) ? "Only people who manage billing can see this page. Ask your workspace owner." : error}</div>}
     {!data && !error && <div className="panel" role="status">Loading…</div>}
     {data && <>
+      {orgId && <Returned orgId={orgId} onSettled={() => load(true)} />}
       <section className="content-grid billing-top">
-        <Current data={data} />
+        <Current data={data} onRenew={renewal ? () => setBasket(renewal) : null} />
         <div className="panel">
           <div className="panel-title">Usage</div>
           <Usage label="Team members" {...data.usage.users} />
           <Usage label="Customers" {...data.usage.customers} />
         </div>
       </section>
-      {data.storefront ? <Offer store={data.storefront} interval={interval} setInterval={setInterval} />
+      {data.storefront ? <Offer store={data.storefront} interval={interval} setInterval={setInterval} onChoose={(plan) => setBasket({ plan, interval, extras: {}, renewal: false })} paidPlan={paidPlan(data)} />
         : <section className="panel" style={{ marginTop: 16 }}><p className="panel-description">To change your plan, contact Zyva support</p></section>}
     </>}
+    {basket && data?.storefront && orgId && <Checkout orgId={orgId} store={data.storefront} basket={basket} setBasket={setBasket} onClose={() => setBasket(null)} />}
   </AppShell>;
 }
 
-function Current({ data }: { data: Billing }) {
+/** A paid subscription (paid online or invoiced by Zyva) that is still running. */
+const paidPlan = (data: Billing) => data.state === "in_force" && data.subscription && ["MANUAL", "ONLINE"].includes(data.subscription.source) ? data.subscription : null;
+
+/** The same plan and extras, for the same period, when the period ends within the renewal window or has ended. */
+function renewable(data: Billing): Basket | null {
+  const s = paidPlan(data);
+  const store = data.storefront;
+  if (!s || !store || !s.interval) return null;
+  const opens = s.currentPeriodEnd ? new Date(s.currentPeriodEnd).getTime() - store.renewWindowDays * 86_400_000 : Infinity;
+  if (s.status === "ACTIVE" && Date.now() < opens) return null;
+  const planItem = s.items.find((i) => i.kind === "PLAN");
+  const plan = store.items.find((e) => e.itemId === planItem?.itemId);
+  if (!plan || !plan.quotes.some((q) => q.interval === s.interval)) return null;
+  const extras: Record<string, number> = {};
+  for (const i of s.items.filter((x) => x.kind !== "PLAN")) {
+    if (!store.items.some((e) => e.itemId === i.itemId)) return null;
+    extras[i.itemId] = i.quantity;
+  }
+  return { plan, interval: s.interval, extras, renewal: true };
+}
+
+function Current({ data, onRenew }: { data: Billing; onRenew: (() => void) | null }) {
   const s = data.subscription;
   if (!s || data.state === "none") return <div className="panel"><div className="panel-title">Your plan</div><p className="panel-description">You don&apos;t have a subscription. Your workspace uses the limits Zyva set for it.</p></div>;
   const plan = s.items.find((i) => i.kind === "PLAN");
@@ -70,10 +101,12 @@ function Current({ data }: { data: Billing }) {
     <p className="panel-description">
       {ended ? <>Ended{s.endedAt ? ` on ${day(s.endedAt)}` : s.currentPeriodEnd ? ` on ${day(s.currentPeriodEnd)}` : ""}. Core features still work and all your data is kept. Choose a plan below to get everything back.</>
         : s.status === "TRIALING" ? <>Free trial until {day(s.trialEndsAt)}. No card needed.</>
-        : s.currentPeriodEnd ? <>{SOURCE[s.source] ?? ""} · {s.cancelAtPeriodEnd ? "ends" : s.source === "MANUAL" ? "renews" : "until"} {day(s.currentPeriodEnd)}.</>
+        : s.status === "PAST_DUE" ? <>{SOURCE[s.source] ?? ""} · the period ended on {day(s.currentPeriodEnd)}. Renew within 7 days of that date to keep everything working.</>
+        : s.currentPeriodEnd ? <>{SOURCE[s.source] ?? ""} · {s.cancelAtPeriodEnd ? "ends" : s.source === "ONLINE" ? "paid until" : s.source === "MANUAL" ? "renews" : "until"} {day(s.currentPeriodEnd)}.</>
         : <>{SOURCE[s.source] ?? ""}, with no end date.</>}
     </p>
     {extras.length > 0 && !ended && <ul className="billing-list">{extras.map((e) => <li key={e.name}><Check size={16} strokeWidth={1.5} /> {e.name}{e.quantity > 1 ? ` × ${e.quantity}` : ""}</li>)}</ul>}
+    {onRenew && <div className="billing-renew"><button className="button" onClick={onRenew}><RotateCw size={16} strokeWidth={1.5} /> Renew for another {s.interval === "ANNUAL" ? "year" : "month"}</button></div>}
   </div>;
 }
 
@@ -86,7 +119,7 @@ function Usage({ label, used, max, enforced }: { label: string; used: number; ma
   </div>;
 }
 
-function Offer({ store, interval, setInterval }: { store: NonNullable<Billing["storefront"]>; interval: Interval; setInterval: (i: Interval) => void }) {
+function Offer({ store, interval, setInterval, onChoose, paidPlan }: { store: NonNullable<Billing["storefront"]>; interval: Interval; setInterval: (i: Interval) => void; onChoose: (plan: Entry) => void; paidPlan: Billing["subscription"] }) {
   const plans = store.items.filter((i) => i.kind === "PLAN");
   const extras = store.items.filter((i) => i.kind !== "PLAN");
   // Only the period chosen: never another period's price under this heading.
@@ -100,16 +133,20 @@ function Offer({ store, interval, setInterval }: { store: NonNullable<Billing["s
           {i === "MONTHLY" ? "Monthly" : "Yearly"}{i === "ANNUAL" && store.annualSavingsLabel ? <span className="segmented-note">{store.annualSavingsLabel}</span> : null}</button>)}
       </div>}
     </div>
-    <div className="billing-grid">{plans.map((e) => <Card key={e.itemId} entry={e} quote={quoteFor(e)} interval={interval} store={store} />)}</div>
+    <div className="billing-grid">{plans.map((e) => <Card key={e.itemId} entry={e} quote={quoteFor(e)} interval={interval} store={store} onChoose={() => onChoose(e)}
+      current={paidPlan?.items.some((i) => i.kind === "PLAN" && i.itemId === e.itemId) ?? false} locked={Boolean(paidPlan)} />)}</div>
     {extras.length > 0 && <>
       <h3 className="billing-subhead">Add to your plan</h3>
-      <div className="billing-grid small">{extras.map((e) => <Card key={e.itemId} entry={e} quote={quoteFor(e)} interval={interval} store={store} compact />)}</div>
+      <div className="billing-grid small">{extras.map((e) => <Card key={e.itemId} entry={e} quote={quoteFor(e)} interval={interval} store={store} compact extra />)}</div>
     </>}
     {store.termsNote && <p className="panel-description" style={{ marginTop: 14 }}>{store.termsNote}</p>}
   </section>;
 }
 
-function Card({ entry, quote, interval, store, compact = false }: { entry: Entry; quote: Quote | undefined; interval: Interval; store: NonNullable<Billing["storefront"]>; compact?: boolean }) {
+function Card({ entry, quote, interval, store, compact = false, extra = false, onChoose, current = false, locked = false }: {
+  entry: Entry; quote: Quote | undefined; interval: Interval; store: NonNullable<Billing["storefront"]>; compact?: boolean; extra?: boolean;
+  onChoose?: () => void; current?: boolean; locked?: boolean;
+}) {
   const mail = `mailto:${store.contactEmail}?subject=${encodeURIComponent(`Plan change: ${entry.name}`)}`;
   const label = entry.badge || (entry.recommended ? "Recommended" : "");
   return <div className={`panel billing-card ${entry.recommended ? "recommended" : ""} ${compact ? "compact" : ""}`}>
@@ -132,8 +169,137 @@ function Card({ entry, quote, interval, store, compact = false }: { entry: Entry
       {store.checkout === "CONTACT_SALES"
         ? <a className="button secondary" href={mail}><Mail size={16} strokeWidth={1.5} /> Contact us</a>
         : store.paymentsAvailable
-          ? <button className="button"><CreditCard size={16} strokeWidth={1.5} /> Choose</button>
+          ? extra ? <div className="billing-hint">Add it when you choose a plan</div>
+            : current ? <button className="button secondary" disabled>Your plan</button>
+            : locked ? <><a className="button secondary" href={mail}><Mail size={16} strokeWidth={1.5} /> Contact us to switch</a><div className="billing-hint">Switching plans online is coming soon</div></>
+            : <button className="button" onClick={onChoose} disabled={!quote}><CreditCard size={16} strokeWidth={1.5} /> Choose</button>
           : <><button className="button secondary" disabled aria-describedby={`soon-${entry.itemId}`}>Pay online soon</button><div id={`soon-${entry.itemId}`} className="billing-hint">Contact Zyva support to change your plan meanwhile</div></>}
     </div>
+  </div>;
+}
+
+/** The confirmation before paying: what is bought, what it costs with GST, and a mobile number for Cashfree. */
+function Checkout({ orgId, store, basket, setBasket, onClose }: { orgId: string; store: NonNullable<Billing["storefront"]>; basket: Basket; setBasket: (b: Basket) => void; onClose: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [phone, setPhone] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => { dialog.current?.showModal(); }, []);
+
+  const quoteOf = (e: Entry) => e.quotes.find((q) => q.interval === basket.interval);
+  const planQuote = quoteOf(basket.plan);
+  // Extras the plan does not already include, offered for this period.
+  const extras = store.items.filter((e) => e.kind !== "PLAN" && quoteOf(e));
+  const chosen = extras.filter((e) => basket.extras[e.itemId]);
+  // The page's own sum of the server's quotes, to show; the server works the charge out again.
+  const sum = (key: "netPaise" | "gstPaise" | "totalPaise") => (planQuote?.[key] ?? 0) + chosen.reduce((n, e) => n + (quoteOf(e)![key] * basket.extras[e.itemId]!), 0);
+  const gstRate = (planQuote?.gstRateBasisPoints ?? 0) / 100;
+  const toggle = (e: Entry, on: boolean) => {
+    const next = { ...basket.extras };
+    if (on) next[e.itemId] = 1; else delete next[e.itemId];
+    setBasket({ ...basket, extras: next });
+  };
+  const quantity = (e: Entry, n: number) => setBasket({ ...basket, extras: { ...basket.extras, [e.itemId]: Math.max(1, Math.min(100, n || 1)) } });
+
+  async function pay(event: React.FormEvent) {
+    event.preventDefault();
+    setBusy(true); setError("");
+    try {
+      const order = await api<{ orderId: string; mode: "sandbox" | "production"; paymentSessionId: string }>(`/organisations/${orgId}/billing/checkout`, {
+        method: "POST", body: JSON.stringify({ planItemId: basket.plan.itemId, interval: basket.interval, extras: chosen.map((e) => ({ itemId: e.itemId, quantity: basket.extras[e.itemId] })), phone }),
+      });
+      const cashfree = await loadCashfree();
+      // Leaves for Cashfree's payment page; it sends the customer back to ?order=<id>.
+      await cashfree({ mode: order.mode }).checkout({ paymentSessionId: order.paymentSessionId, redirectTarget: "_self" });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Payment could not be started");
+      setBusy(false);
+    }
+  }
+
+  return <dialog ref={dialog} className="billing-dialog" onClose={onClose} aria-labelledby="checkout-title">
+    <form onSubmit={pay}>
+      <h2 id="checkout-title">{basket.renewal ? "Renew your plan" : `Pay for ${basket.plan.name}`}</h2>
+      <p className="panel-description">{basket.interval === "MONTHLY" ? "For one month" : "For one year"}. You pay once for the period; nothing is charged automatically.</p>
+      <dl className="billing-receipt billing-dialog-lines">
+        <div><dt>{basket.plan.name}</dt><dd>{inr(planQuote?.netPaise ?? 0)}</dd></div>
+        {chosen.map((e) => <div key={e.itemId}><dt>{e.name}{basket.extras[e.itemId]! > 1 ? ` × ${basket.extras[e.itemId]}` : ""}</dt><dd>{inr(quoteOf(e)!.netPaise * basket.extras[e.itemId]!)}</dd></div>)}
+        <div><dt>GST {gstRate}%</dt><dd>{inr(sum("gstPaise"))}</dd></div>
+        <div className="billing-total"><dt>Total</dt><dd>{inr(sum("totalPaise"))}</dd></div>
+      </dl>
+      {!basket.renewal && extras.length > 0 && <fieldset className="billing-extras">
+        <legend>Extras</legend>
+        {extras.map((e) => <div key={e.itemId} className="billing-extra">
+          <label><input type="checkbox" checked={Boolean(basket.extras[e.itemId])} onChange={(ev) => toggle(e, ev.target.checked)} /> {e.name} <span className="billing-per">{inr(quoteOf(e)!.totalPaise)} a {per(basket.interval)}</span></label>
+          {e.kind === "ADDON" && basket.extras[e.itemId] ? <input type="number" min={1} max={100} aria-label={`How many ${e.name}`} value={basket.extras[e.itemId]} onChange={(ev) => quantity(e, Number(ev.target.value))} /> : null}
+        </div>)}
+      </fieldset>}
+      <label className="field billing-phone"><span>Mobile number</span>
+        <input type="tel" inputMode="tel" autoComplete="tel" required value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="98765 43210" aria-describedby="phone-hint" />
+        <small id="phone-hint" className="billing-hint">Cashfree asks for it to confirm the payment</small>
+      </label>
+      {error && <div className="error-box" role="alert">{error}</div>}
+      <div className="billing-dialog-actions">
+        <button type="button" className="button secondary" onClick={() => dialog.current?.close()} disabled={busy}>Cancel</button>
+        <button className="button" disabled={busy}><CreditCard size={16} strokeWidth={1.5} /> {busy ? "Opening Cashfree…" : `Pay ${inr(sum("totalPaise"))}`}</button>
+      </div>
+      {store.paymentMode === "sandbox" && <p className="billing-hint">Test mode: no real money is taken</p>}
+    </form>
+  </dialog>;
+}
+
+type CashfreeFactory = (options: { mode: "sandbox" | "production" }) => { checkout: (options: { paymentSessionId: string; redirectTarget: "_self" }) => Promise<unknown> };
+/** Cashfree's checkout script, loaded only when someone pays. */
+function loadCashfree(): Promise<CashfreeFactory> {
+  const w = window as unknown as { Cashfree?: CashfreeFactory };
+  if (w.Cashfree) return Promise.resolve(w.Cashfree);
+  return new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = "https://sdk.cashfree.com/js/v3/cashfree.js";
+    script.async = true;
+    script.onload = () => w.Cashfree ? resolve(w.Cashfree) : reject(new Error("Cashfree could not be loaded"));
+    script.onerror = () => reject(new Error("Cashfree could not be loaded. Check your connection and try again."));
+    document.head.appendChild(script);
+  });
+}
+
+/** Back from Cashfree (?order=…): asks the server until the payment is settled, then says how it went. */
+function Returned({ orgId, onSettled }: { orgId: string; onSettled: () => void }) {
+  const [order, setOrder] = useState<OrderStatus | null>(null);
+  const [waiting, setWaiting] = useState(false);
+  const [gaveUp, setGaveUp] = useState(false);
+  useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get("order");
+    if (!id || !/^[A-Za-z0-9_-]{3,45}$/.test(id)) return;
+    let stopped = false;
+    let tries = 0;
+    setWaiting(true);
+    const check = async () => {
+      if (stopped) return;
+      try {
+        const o = await api<OrderStatus>(`/organisations/${orgId}/billing/orders/${id}`);
+        setOrder(o);
+        if (o.status !== "CREATED") { setWaiting(false); if (o.status === "PAID") onSettled(); return; }
+      } catch { /* try again */ }
+      if (++tries >= 10) { setWaiting(false); setGaveUp(true); return; }
+      setTimeout(check, 3000);
+    };
+    void check();
+    return () => { stopped = true; };
+  }, [orgId, onSettled]);
+
+  const dismiss = () => { window.history.replaceState(null, "", window.location.pathname); setOrder(null); setGaveUp(false); };
+  if (!order && !waiting && !gaveUp) return null;
+  const [tone, text] =
+    waiting ? ["", "Checking your payment with Cashfree…"]
+    : order?.status === "PAID" ? (order.needsAttention || !order.applied
+      ? ["amber", `Payment of ${inr(order.totalPaise)} received. Our team will finish setting up your plan shortly.`]
+      : ["green", `Payment of ${inr(order.totalPaise)} received. ${order.purpose === "RENEWAL" ? "Your plan is renewed." : "Your plan is active."}`])
+    : order?.status === "FAILED" ? ["red", "The payment didn't go through. Nothing was charged. You can try again."]
+    : order?.status === "EXPIRED" || order?.status === "CANCELLED" ? ["red", "This payment was not completed. You can start again."]
+    : ["amber", "We haven't had confirmation from Cashfree yet. If you paid, this page will update within a few minutes."];
+  return <div className={`billing-notice ${tone}`} role="status" aria-live="polite">
+    <span>{text}</span>
+    {!waiting && <button className="button secondary" onClick={dismiss}>Dismiss</button>}
   </div>;
 }

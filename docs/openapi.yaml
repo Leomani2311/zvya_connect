@@ -19,6 +19,7 @@ components:
     adminSession: { type: apiKey, in: cookie, name: zyva_admin_session, description: "Admin console only; sent to /api/v1/platform" }
     apiKey: { type: http, scheme: bearer, bearerFormat: "zk_<prefix>_<secret>" }
     metaSignature: { type: apiKey, in: header, name: X-Hub-Signature-256, description: "sha256=HMAC-SHA256(META_APP_SECRET, raw body)" }
+    cashfreeSignature: { type: apiKey, in: header, name: x-webhook-signature, description: "base64(HMAC-SHA256(Cashfree secret key, x-webhook-timestamp + raw body))" }
   responses:
     Error:
       description: Error (400 validation, 401 not signed in, 403 not allowed, 404 not found, 409 conflict, 413 too large, 429 rate limited or locked)
@@ -1229,6 +1230,43 @@ paths:
       description: "Requires an active membership. Permission: `billing.manage`."
       parameters:
         - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/billing/checkout:
+    post:
+      summary: "Start paying online (Cashfree): plan, period, extras and a mobile number; the server works out the amount from the catalogue and returns a Cashfree payment session (10/min)"
+      tags: ["billing"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `billing.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/billing/orders:
+    get:
+      summary: "The organisation's payments, newest first"
+      tags: ["billing"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `billing.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/billing/orders/{orderId}:
+    get:
+      summary: "A payment's status; while open, asks Cashfree first and applies it once paid"
+      tags: ["billing"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `billing.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: orderId, in: path, required: true, schema: { type: string } }
       responses:
         "2XX": { description: OK }
         "4XX": { $ref: "#/components/responses/Error" }
@@ -2482,6 +2520,15 @@ paths:
       tags: ["webhooks"]
       security: 
         - metaSignature: []
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /webhooks/cashfree:
+    post:
+      summary: "Cashfree payment webhooks; x-webhook-signature and x-webhook-timestamp required; recorded once; a success is applied only after the order is read back from Cashfree's API"
+      tags: ["webhooks"]
+      security: 
+        - cashfreeSignature: []
       responses:
         "2XX": { description: OK }
         "4XX": { $ref: "#/components/responses/Error" }

@@ -106,6 +106,7 @@ export async function populateEveryTable(tenant: Tenant) {
     const subscription = await tx.subscription.create({ data: { organisationId: o, status: "ACTIVE", source: "COMPLIMENTARY", currentPeriodStart: new Date() } });
     await tx.subscriptionItem.create({ data: { subscriptionId: subscription.id, organisationId: o, itemId: catalogueItem.id, versionId: catalogueItem.versions[0]!.id, kind: "PLAN", code: catalogueItem.code, name: catalogueItem.name } });
     await tx.subscriptionChange.create({ data: { subscriptionId: subscription.id, organisationId: o, action: "created", toStatus: "ACTIVE", reason: "Fixture subscription" } });
+    await tx.paymentOrder.create({ data: { organisationId: o, orderId: `zc_fx_${tag}`, purpose: "NEW", mode: "TEST", interval: "MONTHLY", lines: [], netPaise: 10_000, gstPaise: 1_800, totalPaise: 11_800, gstRateBasisPoints: 1800, customerPhone: "9876543210", status: "CANCELLED" } });
     await tx.tenantAccessGrant.create({ data: { organisationId: o, userId: tenant.userId, reason: "Test access (fixture)", expiresAt: new Date(Date.now() + 60_000), endedAt: new Date() } });
     return customer;
   }));
@@ -113,7 +114,7 @@ export async function populateEveryTable(tenant: Tenant) {
 
 // Children before parents (foreign keys are ON DELETE RESTRICT).
 const TENANT_TABLES = [
-  "SubscriptionChange", "SubscriptionItem", "Subscription", "OrganisationStatusChange", "OrganisationNote", "OrganisationLimitOverride", "TenantAccessGrant", "OutboxJob", "AuditLog", "LeadEvent", "Message", "Campaign", "MessageTemplate", "Appointment", "FollowUpTask",
+  "PaymentOrder", "SubscriptionChange", "SubscriptionItem", "Subscription", "OrganisationStatusChange", "OrganisationNote", "OrganisationLimitOverride", "TenantAccessGrant", "OutboxJob", "AuditLog", "LeadEvent", "Message", "Campaign", "MessageTemplate", "Appointment", "FollowUpTask",
   "ConsentRecord", "CustomerTag", "Tag", "Lead", "Customer", "LeadStage", "Pipeline", "LeadSource",
   "OrganisationWorkflow", "OrganisationModule", "OrganisationProfile",
   "CustomFieldDefinition", "AutomationRule", "SourceSpend", "ChannelConfig", "WebhookEndpoint", "ApiKey",
@@ -133,7 +134,11 @@ export async function cleanupTenants() {
     // role owns the tables, so it lifts those triggers here, inside this one transaction.
     await tx.$executeRawUnsafe(`ALTER TABLE "Subscription" DISABLE TRIGGER zyva_subscription_rules`);
     await tx.$executeRawUnsafe(`ALTER TABLE "SubscriptionItem" DISABLE TRIGGER zyva_subscription_item_rules`);
+    // Payment orders are records of payments: never deleted either (trigger), lifted the same way.
+    await tx.$executeRawUnsafe(`ALTER TABLE "PaymentOrder" DISABLE TRIGGER zyva_payment_order_rules`);
     await withAppendOnlyLifted(tx, async () => {
+      // Cashfree webhook events name an order, not an organisation.
+      await tx.$executeRawUnsafe(`DELETE FROM "PaymentEvent" WHERE "orderId" IN (SELECT "orderId" FROM "PaymentOrder" WHERE "organisationId" = ANY($1::uuid[]))`, organisationIds);
       for (const table of TENANT_TABLES) {
         await tx.$executeRawUnsafe(`DELETE FROM "${table}" WHERE "organisationId" = ANY($1::uuid[])`, organisationIds);
       }
@@ -151,6 +156,7 @@ export async function cleanupTenants() {
     await tx.$executeRawUnsafe(`DELETE FROM "Plan" WHERE "id" = ANY($1::uuid[])`, [...created.planIds]);
     await tx.$executeRawUnsafe(`ALTER TABLE "Subscription" ENABLE TRIGGER zyva_subscription_rules`);
     await tx.$executeRawUnsafe(`ALTER TABLE "SubscriptionItem" ENABLE TRIGGER zyva_subscription_item_rules`);
+    await tx.$executeRawUnsafe(`ALTER TABLE "PaymentOrder" ENABLE TRIGGER zyva_payment_order_rules`);
     // Catalogue items the tests made (drafts only, so their versions can go).
     await tx.$executeRawUnsafe(`DELETE FROM "CataloguePrice" WHERE "itemId" = ANY($1::uuid[]) AND "effectiveFrom" > now()`, [...created.catalogueItemIds]);
     await tx.$executeRawUnsafe(`DELETE FROM "CatalogueVersion" WHERE "itemId" = ANY($1::uuid[]) AND "status" = 'DRAFT'`, [...created.catalogueItemIds]);

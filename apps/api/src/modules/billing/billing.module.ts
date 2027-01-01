@@ -1,4 +1,5 @@
-import { Controller, Get, Injectable, Module, UseGuards } from "@nestjs/common";
+import { Body, Controller, Get, Headers, HttpCode, Injectable, Module, Param, Post, Req, UseGuards } from "@nestjs/common";
+import type { Request } from "express";
 import { Throttle } from "@nestjs/throttler";
 import { DatabaseService } from "../core/database.service.js";
 import { entitlementsFor } from "../core/entitlements.js";
@@ -6,7 +7,8 @@ import { countCustomers, countUsers } from "../core/limits.js";
 import { RequirePermission } from "../core/roles.decorator.js";
 import { RequestCtx, type Ctx } from "../core/request-context.js";
 import { SessionGuard } from "../core/session.guard.js";
-import { readStorefront, storefrontEntries } from "../core/storefront.js";
+import { cashfreeConfigured, readStorefront, storefrontEntries } from "../core/storefront.js";
+import { PaymentsService, RENEW_WINDOW_DAYS } from "./payments.service.js";
 import { TenantGuard } from "../core/tenant.guard.js";
 
 /**
@@ -27,7 +29,7 @@ export class BillingService {
       this.db.client.subscription.findFirst({
         where: { organisationId }, orderBy: [{ endedAt: { sort: "desc", nulls: "first" } }, { createdAt: "desc" }],
         select: { status: true, source: true, interval: true, currentPeriodStart: true, currentPeriodEnd: true, trialEndsAt: true, cancelAtPeriodEnd: true, endedAt: true,
-          items: { where: { removedAt: null }, orderBy: { addedAt: "asc" }, select: { kind: true, code: true, name: true, quantity: true } } },
+          items: { where: { removedAt: null }, orderBy: { addedAt: "asc" }, select: { itemId: true, kind: true, code: true, name: true, quantity: true } } },
       }),
       readStorefront(),
     ]);
@@ -45,8 +47,10 @@ export class BillingService {
         headline: config.headline, description: config.description, termsNote: config.termsNote,
         intervals: config.intervals, annualSavingsLabel: config.annualSavingsLabel,
         checkout: config.checkout, contactEmail: config.contactEmail,
-        // Checkout itself arrives with Cashfree (5e): until then nobody can pay online.
-        paymentsAvailable: false,
+        // Pay online: the page allows it, payments are on, and the server has keys for the mode.
+        paymentsAvailable: config.checkout === "SELF_SERVE" && config.payments.enabled && cashfreeConfigured(config.payments.mode),
+        paymentMode: config.payments.mode === "LIVE" ? "production" : "sandbox",
+        renewWindowDays: RENEW_WINDOW_DAYS,
         items: offer.entries,
       } : null,
     };
@@ -57,9 +61,20 @@ export class BillingService {
 @Throttle({ default: { limit: 120, ttl: 60_000 } })
 @Controller("organisations/:organisationId/billing")
 export class BillingController {
-  constructor(private readonly billing: BillingService) {}
+  constructor(private readonly billing: BillingService, private readonly payments: PaymentsService) {}
   @Get() @RequirePermission("billing.manage") overview(@RequestCtx() ctx: Ctx) { return this.billing.overview(ctx); }
+  @Post("checkout") @HttpCode(200) @RequirePermission("billing.manage") @Throttle({ default: { limit: 10, ttl: 60_000 } }) checkout(@RequestCtx() ctx: Ctx, @Body() body: unknown) { return this.payments.checkout(ctx, body); }
+  @Get("orders") @RequirePermission("billing.manage") orders(@RequestCtx() ctx: Ctx) { return this.payments.orders(ctx); }
+  @Get("orders/:orderId") @RequirePermission("billing.manage") @Throttle({ default: { limit: 30, ttl: 60_000 } }) order(@RequestCtx() ctx: Ctx, @Param("orderId") orderId: string) { return this.payments.status(ctx, orderId); }
 }
 
-@Module({ controllers: [BillingController], providers: [BillingService] })
+/** Cashfree's payment webhooks (public; signed with the Cashfree secret key, checked in PaymentsService). */
+@Throttle({ default: { limit: 600, ttl: 60_000 } })
+@Controller("webhooks/cashfree")
+export class CashfreeWebhookController {
+  constructor(private readonly payments: PaymentsService) {}
+  @Post() @HttpCode(200) receive(@Req() req: Request & { rawBody?: Buffer }, @Headers() headers: Record<string, string | string[] | undefined>) { return this.payments.webhook(req.rawBody, headers); }
+}
+
+@Module({ controllers: [BillingController, CashfreeWebhookController], providers: [BillingService, PaymentsService] })
 export class BillingModule {}

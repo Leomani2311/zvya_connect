@@ -608,3 +608,46 @@ marked placeholder plans and prices. Each phase needs its own go-ahead.
     price under another period's heading. "Contact us" opens an email to sales; the online
     payment button stays off until 5e (`paymentsAvailable: false`).
   - **No schema change.** To roll back, deploy the 5c build. The setting row is then unused.
+
+### Sprint 5e-1: paying online with Cashfree (in progress)
+
+- **Model:** pay per period through Cashfree's payment page. Nothing is debited automatically:
+  each month or year is a new payment. Plan changes, proration, reminders and recording offline
+  payments come in 5e-2.
+- **Data (migration `20270101115717_payments`):**
+  - `PaymentOrder`: one attempt to pay. The lines, net, GST and total are fixed when it is created
+    (from the catalogue and the subscription page, never from the browser). A trigger makes the
+    purchase fields unchangeable and allows only CREATED → FAILED / PAID / EXPIRED / CANCELLED and
+    FAILED → PAID / EXPIRED / CANCELLED. Rows are never deleted. Organisations can read their own;
+    only the platform writes.
+  - `PaymentEvent`: every signed Cashfree webhook, once (append-only, platform only).
+  - `SubscriptionSource` gains `ONLINE`.
+  - Rollback: `sql/rollback/20270101115717_payments.sql`; it refuses while ONLINE subscriptions exist.
+- **Checkout:** `POST /organisations/:id/billing/checkout` (`billing.manage`, 10 a minute,
+  10 orders an hour per organisation). It takes the plan, period, extras and a mobile number. The
+  server checks everything is on the page for that period and refuses extras the plan already
+  includes. The same checkout twice returns the same open order. The order row is written first,
+  then Cashfree's order is created with the row id as its idempotency key; if that fails, the row is
+  cancelled and the customer gets a 502. A complimentary subscription, or a different plan while
+  one is paid, gets 409 `PLAN_CHANGE_UNAVAILABLE`. Renewing opens 15 days before the period ends.
+- **Confirmation:** a payment is applied only after Cashfree's order API says PAID for exactly the
+  order's amount in INR. That check runs on the signed webhook (`POST /webhooks/cashfree`) and when
+  the customer comes back (`GET …/billing/orders/:orderId`). Webhooks need a valid
+  `x-webhook-signature` for the test or live secret and a timestamp within 3 days. A different
+  amount sets `problem` and is never applied.
+- **Applying (one transaction, rows locked):** a new payment cancels a trial and starts an ONLINE
+  subscription for one period. A renewal extends the same subscription from the end of the paid
+  period (or from now, once past due). If another subscription became live in the meantime, the
+  payment is recorded as PAID with a `problem` and left for a person to settle.
+- **Grace:** a paid subscription whose period ends goes PAST_DUE and keeps working for 7 days, then
+  expires. The sweep no longer lets subscriptions in grace fill its batch.
+- **Web:** Choose opens a confirmation with the lines, GST and total, optional extras and the mobile
+  number, then hands over to Cashfree's checkout script. On return the page checks the order until
+  it settles. A Renew button appears in the renewal window.
+- **Configuration:** `CASHFREE_TEST_APP_ID`, `CASHFREE_TEST_SECRET_KEY`, `CASHFREE_LIVE_APP_ID`,
+  `CASHFREE_LIVE_SECRET_KEY`, optional `CASHFREE_API_VERSION` (default `2025-01-01`) and
+  `CASHFREE_NOTIFY_URL` (https only). Keys stay on the server.
+- **Not yet verified against Cashfree itself:** all tests use a simulated Cashfree. Before turning
+  payments on: run one sandbox payment end to end, confirm the API version, register the webhook
+  URL, whitelist the domain and check the content security policy (docs/DEPLOY_WEB.md).
+
