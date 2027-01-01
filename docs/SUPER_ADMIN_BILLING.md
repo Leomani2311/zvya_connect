@@ -400,3 +400,17 @@ marked placeholder plans and prices. Each phase needs its own go-ahead.
   module. A test runs it on the catalogue file and on the database, and the API logs any
   problems at start-up without refusing to start. No migration, no API change, and no change
   in behaviour.
+- **4b. One entitlement check (done).** Each kind of entitlement now has one rule:
+  - **Features:** `composeFeatures()` in `core/features.ts` applies the platform default, then
+    the organisation's switch, then (for templated organisations) its modules. It names the
+    layer that decided each feature: `platform_default`, `organisation_override` or `module`.
+    A module is named only when it switched off something the earlier layers allowed.
+    `organisationFeatures()`, which the guards use, now just reads that result.
+  - **Limits:** `limitFromPlan()` in `core/limits.ts` is the only place that maps registry keys
+    to plan columns. The source is `plan`, `no_plan` (legacy unlimited) or `not_enforced`.
+    `assertWithinLimit()` uses it, with the same 402 message as before.
+  - **Combined:** `entitlementsFor(organisationId)` in `core/entitlements.ts` returns every
+    feature and limit with its source, for the admin views in 4c. It covers organisation
+    entitlements only: user permissions and tenant scope stay separate checks.
+  - The duplicate rule `effectiveFeatures()` is removed. No migration, no API change, and no
+    change in behaviour; tests check that the guard's answers equal the resolver's.
