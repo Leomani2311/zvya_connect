@@ -15,6 +15,8 @@ const FORBIDDEN_LABELS: Record<string, string> = {
   clinical_advice: "give clinical advice", diagnosis: "diagnose", prescribing: "prescribe",
   send_without_approval: "send anything without approval", delete_records: "delete records", change_consent: "change consent",
 };
+/** Display order of module categories; unknown categories follow in catalogue order. */
+const CATEGORY_ORDER = ["Engagement", "Operations", "Insights", "Automation", "Platform"];
 
 export default function ModulesPage() {
   const orgId = useOrganisationId();
@@ -42,70 +44,97 @@ export default function ModulesPage() {
   const toggle = (m: WorkspaceModule) => {
     const enable = m.status !== "ENABLED" && m.status !== "REQUESTED";
     void run(m.key, `/modules/${m.key}`, { method: "PATCH", body: JSON.stringify({ enabled: enable }) },
-      !enable ? `${m.name} switched off.` : m.availability === "AVAILABLE" ? `${m.name} switched on.` : `We've noted your interest in ${m.name}.`);
+      !enable ? `${m.name} switched off` : m.availability === "AVAILABLE" ? `${m.name} switched on` : `We've noted your interest in ${m.name}`);
   };
   const decide = (w: WorkspaceWorkflow, action: "approve" | "dismiss") =>
-    void run(w.id, `/workflows/${w.id}/${action}`, { method: "POST" }, action === "approve" ? `${w.name} is now running.` : `${w.name} set aside.`);
+    void run(w.id, `/workflows/${w.id}/${action}`, { method: "POST" }, action === "approve" ? `${w.name} is now running` : `${w.name} set aside`);
 
-  const groups = workspace ? [
-    { title: "Included in every workspace", list: workspace.modules.filter((m) => m.core) },
-    { title: "Modules", list: workspace.modules.filter((m) => !m.core && m.availability === "AVAILABLE") },
-    { title: "Coming soon", list: workspace.modules.filter((m) => !m.core && m.availability === "COMING_SOON") },
-  ] : [];
-  const nameOf = (key: string) => workspace?.modules.find((m) => m.key === key)?.name ?? key;
+  const modules = workspace?.modules ?? [];
+  const byKey = new Map(modules.map((m) => [m.key, m]));
+  const nameOf = (key: string) => byKey.get(key)?.name ?? key;
+  const core = modules.filter((m) => m.core);
+  const optional = modules.filter((m) => !m.core && m.availability !== "RETIRED");
+  const categories = [...new Set(optional.map((m) => m.category))].sort((a, b) => (CATEGORY_ORDER.indexOf(a) + 1 || 99) - (CATEGORY_ORDER.indexOf(b) + 1 || 99));
+  const isOn = (m: WorkspaceModule) => !workspace?.templated || m.status === "ENABLED";
+  const available = optional.filter((m) => m.availability === "AVAILABLE");
+  const onCount = available.filter(isOn).length;
   const automations = workspace?.workflows.filter((w) => w.kind === "AUTOMATION") ?? [];
   const agents = workspace?.workflows.filter((w) => w.kind === "AI_AGENT") ?? [];
+  const pending = automations.filter((w) => w.status === "PENDING_APPROVAL");
 
   return <AppShell section="Modules">
-    <div className="page-head"><div><div className="eyebrow">Manage</div><h1>Modules</h1>
-      <p className="subhead">{workspace?.profile ? <>Set up from the <strong>{workspace.profile.template.name}</strong> template (version {workspace.profile.templateVersion.version}). Switch modules on or off as your business changes.</> : "The parts of Zyva Connect your workspace uses."}</p></div>
+    <div className="page-head"><div><h1>Modules</h1>
+      <p>{workspace?.profile ? <>Set up from the <strong>{workspace.profile.template.name}</strong> template, version {workspace.profile.templateVersion.version}. Switch modules on or off as your business changes.</> : "The parts of Zyva Connect your workspace uses."}</p></div>
     </div>
-    {error && <div className="error-box" role="alert" style={{ marginBottom: 14 }}>{error}</div>}
-    {notice && <div className="form-message success" role="status">{notice}</div>}
-    {workspace && !workspace.templated && <div className="panel" style={{ marginBottom: 16 }}><div className="panel-title">Every module is on</div><p className="panel-description">This workspace was set up before business templates, so it keeps every feature it had. Contact Zyva Connect support to change what's available.</p></div>}
-    {!workspace && <div className="panel" role="status">Loading modules…</div>}
+    {error && <div className="error-box" role="alert" style={{ marginBottom: 16 }}>{error}</div>}
+    {notice && <div className="form-message success" role="status" style={{ marginBottom: 16 }}>{notice}</div>}
+    {!workspace ? <div className="panel" role="status"><span className="skeleton" style={{ width: "40%", height: 14 }} /></div> : <>
 
-    {workspace?.templated && automations.length + agents.length > 0 && <section className="panel" style={{ marginBottom: 16 }}>
-      <div className="panel-heading"><div><div className="panel-title">Workflows from your template</div><div className="panel-description">Nothing runs until you approve it. Approved workflows appear under <Link className="text-link" href="/settings/automation">Automation</Link>, where you can edit or pause them.</div></div></div>
-      <div className="mod-list">
-        {automations.map((w) => <div key={w.id} className="mod-row">
-          <span className="onb-option-icon"><Zap size={16} /></span>
-          <span className="onb-option-text"><strong>{w.name}<StatusBadge status={w.status} /></strong><small>{w.description}</small></span>
-          {canManage && w.status === "PENDING_APPROVAL" && <span className="mod-actions">
-            <button className="button secondary" disabled={busy === w.id} onClick={() => decide(w, "dismiss")}><X size={14} /> Not now</button>
-            <button className="button" disabled={busy === w.id || workspace.modules.find((m) => m.key === w.moduleKey)?.status !== "ENABLED"} title={workspace.modules.find((m) => m.key === w.moduleKey)?.status !== "ENABLED" ? `Switch on ${nameOf(w.moduleKey)} first` : undefined} onClick={() => decide(w, "approve")}><Check size={14} /> Approve</button>
-          </span>}
-        </div>)}
-        {agents.map((w) => {
-          const never = (w.definition?.forbidden ?? []).map((f) => FORBIDDEN_LABELS[f]).filter(Boolean);
-          return <div key={w.id} className="mod-row">
-            <span className="onb-option-icon"><Bot size={16} /></span>
-            <span className="onb-option-text"><strong>{w.name}<span className="badge amber">Coming soon</span></strong><small>{w.description}</small>{never.length > 0 && <small className="onb-never">Never will: {never.join(", ")}.</small>}</span>
-          </div>;
-        })}
+      <div className="metric-grid">
+        <div className="metric-card"><span className="metric-label">Modules on</span><strong className="metric-value">{onCount} <span className="metric-of">of {available.length}</span></strong><span className="metric-note">{core.length} more always included</span></div>
+        <div className="metric-card"><span className="metric-label">Waiting for approval</span><strong className="metric-value">{pending.length}</strong><span className="metric-note">{pending.length ? "Workflows from your template" : "Nothing to review"}</span></div>
+        <div className="metric-card"><span className="metric-label">Coming soon</span><strong className="metric-value">{optional.filter((m) => m.availability === "COMING_SOON").length}</strong><span className="metric-note">{optional.filter((m) => m.status === "REQUESTED").length} requested by you</span></div>
       </div>
-    </section>}
 
-    {groups.map((g) => g.list.length > 0 && <section key={g.title} className="panel" style={{ marginBottom: 16 }}>
-      <div className="panel-heading"><div className="panel-title">{g.title}</div></div>
-      <div className="mod-list">{g.list.map((m) => {
-        const on = m.status === "ENABLED";
-        const requested = m.status === "REQUESTED";
-        return <div key={m.key} className="mod-row">
-          <span className="onb-option-icon"><CatalogIcon name={m.icon} size={16} /></span>
-          <span className="onb-option-text"><strong>{m.name}{requested && <span className="badge amber"><Sparkles size={11} /> Requested</span>}</strong><small>{m.description}{m.dependencies.length > 0 && ` Needs ${m.dependencies.map(nameOf).join(", ")}.`}</small></span>
-          {m.core ? <Lock size={14} className="onb-lock" aria-label="Always on" />
-            : workspace?.templated && canManage
-              ? m.availability === "AVAILABLE" && !m.inPlan && !on
-                ? <span className="badge amber" title="Ask Zyva support to add it to your subscription">Not in your plan</span>
-              : m.availability === "AVAILABLE"
-                ? <input type="checkbox" className="onb-switch" checked={on} disabled={busy === m.key} onChange={() => toggle(m)} aria-label={`${m.name} ${on ? "on" : "off"}`} />
-                : <button className="button secondary" disabled={busy === m.key} onClick={() => toggle(m)}>{requested ? "Withdraw" : "Request"}</button>
-              : <span className={`badge ${on && m.inPlan ? "green" : !m.inPlan ? "amber" : ""}`}>{!m.inPlan ? "Not in your plan" : on ? "On" : requested ? "Requested" : "Off"}</span>}
-        </div>;
-      })}</div>
-    </section>)}
+      {!workspace.templated && <div className="form-message info" style={{ marginBottom: 16 }}>This workspace was set up before business templates, so it keeps every feature it had. Contact Zyva Connect support to change what&apos;s available.</div>}
+
+      {workspace.templated && automations.length + agents.length > 0 && <section className="panel flush" style={{ marginBottom: 16 }}>
+        <div className="panel-heading padded"><div><div className="panel-title">Workflows from your template</div><div className="panel-description">Nothing runs until you approve it. Approved workflows appear under <Link className="customer-link" href="/settings/automation">Automation</Link>, where you can edit or pause them.</div></div></div>
+        <ul className="workflow-list">
+          {automations.map((w) => { const mod = byKey.get(w.moduleKey); const blocked = mod?.status !== "ENABLED"; return <li key={w.id} className={w.status === "PENDING_APPROVAL" ? "pending" : ""}>
+            <span className="field-icon"><Zap size={15} /></span>
+            <span className="plain-main"><span className="plain-title">{w.name} <StatusBadge status={w.status} /></span><span className="plain-meta">{w.description}</span>{w.status === "PENDING_APPROVAL" && blocked && <span className="workflow-needs">Needs {nameOf(w.moduleKey)} switched on</span>}</span>
+            {canManage && w.status === "PENDING_APPROVAL" && <span className="workflow-actions">
+              <button className="button secondary compact" disabled={busy === w.id} onClick={() => decide(w, "dismiss")}><X size={14} /> Not now</button>
+              <button className="button compact" disabled={busy === w.id || blocked} onClick={() => decide(w, "approve")}><Check size={14} /> Approve</button>
+            </span>}
+          </li>; })}
+          {agents.map((w) => { const never = (w.definition?.forbidden ?? []).map((f) => FORBIDDEN_LABELS[f]).filter(Boolean); return <li key={w.id}>
+            <span className="field-icon"><Bot size={15} /></span>
+            <span className="plain-main"><span className="plain-title">{w.name} <span className="badge amber">Coming soon</span></span><span className="plain-meta">{w.description}</span>{never.length > 0 && <span className="workflow-never">Never will: {never.join(", ")}</span>}</span>
+          </li>; })}
+        </ul>
+      </section>}
+
+      <section className="module-section">
+        <h2 className="module-section-title">Modules you can switch</h2>
+        <div className="module-grid">{categories.flatMap((cat) => optional.filter((m) => m.category === cat)).map((m) => {
+          const on = isOn(m), requested = m.status === "REQUESTED", soon = m.availability === "COMING_SOON";
+          const usedBy = optional.filter((x) => x.dependencies.includes(m.key) && isOn(x) && x.availability === "AVAILABLE");
+          const missing = m.dependencies.filter((d) => { const dep = byKey.get(d); return dep && !dep.core && !isOn(dep); });
+          return <article key={m.key} className={`module-card ${on && !soon ? "on" : ""} ${soon ? "soon" : ""}`}>
+            <div className="module-card-head">
+              <span className="module-icon"><CatalogIcon name={m.icon} size={18} /></span>
+              <Control m={m} on={on} soon={soon} requested={requested} canManage={canManage && workspace.templated} busy={busy === m.key} blockedOff={usedBy.length > 0} blockedOn={missing.length > 0} onToggle={() => toggle(m)} />
+            </div>
+            <h3>{m.name}<span className="module-cat">{m.category}</span></h3>
+            <p>{m.description}</p>
+            <div className="module-foot">
+              {soon ? <span className="badge amber">{requested ? <><Sparkles size={11} /> Requested</> : "Coming soon"}</span>
+                : !m.inPlan ? <span className="badge amber" title="Ask Zyva support to add it to your subscription">Not in your plan</span>
+                : <span className={`module-state ${on ? "on" : ""}`}><span className="dot" />{on ? "On" : "Off"}</span>}
+              {m.dependencies.length > 0 && <span className={`module-deps ${missing.length ? "warn" : ""}`}>Needs {m.dependencies.map(nameOf).join(", ")}</span>}
+              {usedBy.length > 0 && on && <span className="module-deps">Used by {usedBy.map((x) => x.name).join(", ")}</span>}
+            </div>
+          </article>;
+        })}</div>
+      </section>
+
+      {core.length > 0 && <section className="module-section">
+        <h2 className="module-section-title">Always included</h2>
+        <ul className="core-list">{core.map((m) => <li key={m.key} title={m.description}><CatalogIcon name={m.icon} size={15} /><span>{m.name}</span><Lock size={12} aria-label="Always on" /></li>)}</ul>
+      </section>}
+    </>}
   </AppShell>;
+}
+
+function Control({ m, on, soon, requested, canManage, busy, blockedOff, blockedOn, onToggle }: { m: WorkspaceModule; on: boolean; soon: boolean; requested: boolean; canManage: boolean; busy: boolean; blockedOff: boolean; blockedOn: boolean; onToggle: () => void }) {
+  if (!canManage) return null;
+  if (soon) return <button className="button secondary compact" disabled={busy} onClick={onToggle}>{requested ? "Withdraw" : "Request"}</button>;
+  if (!m.inPlan && !on) return null;
+  return <span className="switch" title={on && blockedOff ? "Other modules use this one: switch them off first" : !on && blockedOn ? "Switch on the modules it needs first" : undefined}>
+    <input type="checkbox" checked={on} disabled={busy || (on && blockedOff) || (!on && blockedOn)} onChange={onToggle} aria-label={`${m.name}: ${on ? "on" : "off"}`} /><span aria-hidden="true" />
+  </span>;
 }
 
 function StatusBadge({ status }: { status: WorkspaceWorkflow["status"] }) {
