@@ -12,6 +12,7 @@ export class SetupController {
   constructor(private readonly setup: SetupService) {}
 
   @Get("pipelines") pipelines(@RequestCtx() ctx: Ctx, @Query("includeArchived") archived?: string) { return this.setup.listPipelines(ctx.organisationId, archived === "true"); }
+  @Get("pipeline-templates") pipelineTemplates(@RequestCtx() ctx: Ctx) { return this.setup.pipelineTemplates(ctx.organisationId); }
   @Post("pipelines") @RequirePermission("settings.manage") createPipeline(@RequestCtx() ctx: Ctx, @Body() body: unknown) { return this.setup.createPipeline(ctx, body); }
   @Patch("pipelines/:pipelineId") @RequirePermission("settings.manage") updatePipeline(@RequestCtx() ctx: Ctx, @Param("pipelineId") id: string, @Body() body: unknown) { return this.setup.updatePipeline(ctx, id, body); }
   @Post("pipelines/:pipelineId/stages") @RequirePermission("settings.manage") addStage(@RequestCtx() ctx: Ctx, @Param("pipelineId") id: string, @Body() body: unknown) { return this.setup.addStage(ctx, id, body); }

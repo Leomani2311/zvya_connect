@@ -6,6 +6,7 @@ import { DatabaseService } from "../core/database.service.js";
 import type { Ctx } from "../core/request-context.js";
 import { parse } from "../core/validation.js";
 import { statusForStage } from "../crm/crm.service.js";
+import { INDUSTRY_LABELS, PIPELINE_TEMPLATES, templateFit } from "./pipeline-templates.js";
 
 const Outcome = z.enum(["OPEN", "WON", "LOST"]);
 const slug = (text: string) => text.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 40) || "field";
@@ -36,6 +37,25 @@ export class SetupService {
     ]);
     const countByStage = new Map(counts.map((c) => [c.stageId, c._count._all]));
     return pipelines.map((p) => ({ ...p, stages: p.stages.map((s) => ({ ...s, leadCount: countByStage.get(s.id) ?? 0 })) }));
+  }
+
+  /**
+   * Ready-made pipelines, best fit for this workspace's business first (from its onboarding profile).
+   * Read-only and global; choosing one posts its stages to createPipeline.
+   */
+  async pipelineTemplates(organisationId: string) {
+    const profile = await this.db.client.organisationProfile.findUnique({ where: { organisationId }, select: { industryKey: true, categoryKey: true } });
+    const industryKey = profile?.industryKey ?? null, categoryKey = profile?.categoryKey ?? null;
+    const category = categoryKey ? await this.db.client.businessCategory.findUnique({ where: { key: categoryKey }, select: { name: true } }) : null;
+    const data = PIPELINE_TEMPLATES
+      .map((t, i) => ({ t, i, fit: templateFit(t, industryKey, categoryKey) }))
+      .sort((a, b) => b.fit - a.fit || a.i - b.i)
+      .map(({ t, fit }) => ({ key: t.key, name: t.name, description: t.description, industry: t.industry, industryName: INDUSTRY_LABELS[t.industry] ?? t.industry, suggested: fit > 0, stages: t.stages }));
+    return {
+      business: industryKey ? { industry: industryKey, industryName: INDUSTRY_LABELS[industryKey] ?? industryKey, category: categoryKey, categoryName: category?.name ?? null } : null,
+      industries: Object.entries(INDUSTRY_LABELS).filter(([k]) => PIPELINE_TEMPLATES.some((t) => t.industry === k)).map(([key, name]) => ({ key, name })),
+      data,
+    };
   }
 
   async createPipeline(ctx: Ctx, input: unknown) {

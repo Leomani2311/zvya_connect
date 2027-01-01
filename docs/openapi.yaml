@@ -849,6 +849,18 @@ paths:
       responses:
         "2XX": { description: OK }
         "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/pipeline-templates:
+    get:
+      summary: "Ready-made pipelines by industry, best fit for this workspace's business (its onboarding profile) first: { business, industries, data[{ key, name, description, industry, industryName, suggested, stages }] }. Create one by posting its stages to /pipelines"
+      tags: ["pipelines"]
+      security:
+        - session: []
+      description: "Requires an active membership."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
   /organisations/{organisationId}/pipelines:
     get:
       summary: "Pipelines with stages"

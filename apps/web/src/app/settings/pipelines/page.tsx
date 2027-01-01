@@ -12,12 +12,8 @@ type Stage = { id: string; name: string; position: number; outcome: Outcome; lea
 type Pipeline = { id: string; name: string; isDefault: boolean; archivedAt: string | null; stages: Stage[] };
 const OUTCOMES: Array<[Outcome, string]> = [["OPEN", "Open"], ["WON", "Won"], ["LOST", "Lost"]];
 
-/** Starting points for a new pipeline; every stage can be renamed afterwards. */
-const PRESETS: Array<{ key: string; label: string; hint: string; stages: Array<{ name: string; outcome: Outcome }> }> = [
-  { key: "basic", label: "Simple", hint: "Enquiries that are answered, then won or lost", stages: [{ name: "New lead", outcome: "OPEN" }, { name: "Contacted", outcome: "OPEN" }, { name: "Won", outcome: "WON" }, { name: "Lost", outcome: "LOST" }] },
-  { key: "sales", label: "Sales", hint: "Quotes and proposals", stages: [{ name: "New lead", outcome: "OPEN" }, { name: "Contacted", outcome: "OPEN" }, { name: "Qualified", outcome: "OPEN" }, { name: "Proposal sent", outcome: "OPEN" }, { name: "Negotiation", outcome: "OPEN" }, { name: "Won", outcome: "WON" }, { name: "Lost", outcome: "LOST" }] },
-  { key: "bookings", label: "Bookings", hint: "Visits, demos or appointments", stages: [{ name: "Enquiry", outcome: "OPEN" }, { name: "Booked", outcome: "OPEN" }, { name: "Attended", outcome: "OPEN" }, { name: "Became a customer", outcome: "WON" }, { name: "Didn't go ahead", outcome: "LOST" }] },
-];
+type Template = { key: string; name: string; description: string; industry: string; industryName: string; suggested: boolean; stages: Array<{ name: string; outcome: Outcome }> };
+type Library = { business: { industry: string; industryName: string; category: string | null; categoryName: string | null } | null; industries: Array<{ key: string; name: string }>; data: Template[] };
 
 export default function PipelinesPage() {
   const orgId = useOrganisationId();
@@ -136,28 +132,50 @@ export default function PipelinesPage() {
 }
 
 function NewPipeline({ base, onClose, onCreated }: { base: string; onClose: () => void; onCreated: (id: string) => Promise<void> }) {
+  const [library, setLibrary] = useState<Library | null>(null);
+  const [industry, setIndustry] = useState("");
+  const [chosen, setChosen] = useState<Template | null>(null);
   const [name, setName] = useState("");
-  const [preset, setPreset] = useState(PRESETS[0]!.key);
+  const [named, setNamed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const chosen = PRESETS.find((p) => p.key === preset)!;
+  useEffect(() => {
+    api<Library>(`${base}/pipeline-templates`).then((l) => {
+      setLibrary(l);
+      const first = l.data[0] ?? null;
+      setIndustry(l.data.some((t) => t.suggested) ? "suggested" : "general");
+      setChosen(first); if (first) setName(first.name);
+    }).catch((e) => setError(e instanceof Error ? e.message : "Unable to load templates"));
+  }, [base]);
+  const shown = library ? library.data.filter((t) => industry === "suggested" ? t.suggested : t.industry === industry) : [];
+  function pick(t: Template) { setChosen(t); if (!named) setName(t.name); }
   async function create(e: FormEvent) {
-    e.preventDefault(); setBusy(true); setError("");
+    e.preventDefault(); if (!chosen) return;
+    setBusy(true); setError("");
     try { const p = await api<{ id: string }>(`${base}/pipelines`, { method: "POST", body: JSON.stringify({ name, stages: chosen.stages }) }); await onCreated(p.id); }
     catch (err) { setError(err instanceof Error ? err.message : "Unable to create the pipeline"); setBusy(false); }
   }
+  const hasSuggested = !!library?.data.some((t) => t.suggested);
+  const forWhom = library?.business ? library.business.categoryName ?? library.business.industryName : null;
   return <SidePanel title="New pipeline" onClose={onClose}>
     <form className="side-panel-body" onSubmit={(e) => void create(e)}>
-      <div className="field"><label htmlFor="p-name">Name</label><input id="p-name" required maxLength={80} value={name} onChange={(e) => setName(e.target.value)} placeholder="What it's for, e.g. Website projects" /></div>
-      <div className="field"><span>Start from</span>
-        <div className="template-pick" role="radiogroup" aria-label="Start from">{PRESETS.map((p) => <button type="button" key={p.key} role="radio" aria-checked={preset === p.key} className="template-option" onClick={() => setPreset(p.key)}>
-          <span className="plain-main"><span className="plain-title">{p.label}</span><span className="plain-meta">{p.hint}</span>
-            <span className="preset-stages">{p.stages.map((s) => <span key={s.name} className={`preset-stage o-${s.outcome.toLowerCase()}`}>{s.name}</span>)}</span></span>
-        </button>)}</div>
-        <span className="form-hint">You can rename, add, remove and reorder stages afterwards.</span>
+      <div className="field"><span>Start from a template</span>
+        {!library ? <span className="skeleton" style={{ height: 14, width: "50%" }} /> : <>
+          <div className="chip-row" role="group" aria-label="Business type">
+            {hasSuggested && <button type="button" className={`reason-chip ${industry === "suggested" ? "on" : ""}`} aria-pressed={industry === "suggested"} onClick={() => setIndustry("suggested")}>For {forWhom ?? "your business"}</button>}
+            {library.industries.map((i) => <button type="button" key={i.key} className={`reason-chip ${industry === i.key ? "on" : ""}`} aria-pressed={industry === i.key} onClick={() => setIndustry(i.key)}>{i.name}</button>)}
+          </div>
+          <div className="template-pick" role="radiogroup" aria-label="Templates">{shown.map((t) => <button type="button" key={t.key} role="radio" aria-checked={chosen?.key === t.key} className="template-option" onClick={() => pick(t)}>
+            <span className="plain-main"><span className="plain-title">{t.name}</span><span className="plain-meta">{t.description}</span>
+              <span className="preset-stages">{t.stages.map((s) => <span key={s.name} className={`preset-stage o-${s.outcome.toLowerCase()}`}>{s.name}</span>)}</span></span>
+          </button>)}</div>
+          {!library.business && <span className="form-hint">Templates for your industry appear first once your business type is set during onboarding.</span>}
+        </>}
       </div>
+      <div className="field"><label htmlFor="p-name">Name</label><input id="p-name" required maxLength={80} value={name} onChange={(e) => { setName(e.target.value); setNamed(true); }} placeholder="What it's for, e.g. Website projects" />
+        <span className="form-hint">You can rename, add, remove and reorder stages afterwards.</span></div>
       {error && <div className="error-box" role="alert">{error}</div>}
-      <div className="form-actions"><button className="button" disabled={busy}>{busy ? "Creating…" : "Create pipeline"}</button><button type="button" className="button secondary" onClick={onClose}>Cancel</button></div>
+      <div className="form-actions"><button className="button" disabled={busy || !chosen}>{busy ? "Creating…" : "Create pipeline"}</button><button type="button" className="button secondary" onClick={onClose}>Cancel</button></div>
     </form>
   </SidePanel>;
 }
