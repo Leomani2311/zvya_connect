@@ -1220,6 +1220,18 @@ paths:
       responses:
         "2XX": { description: OK }
         "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/billing:
+    get:
+      summary: "Plan & billing: the subscription, usage against limits, and the plans on offer as Zyva set them up, with server-worked totals including GST"
+      tags: ["billing"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `billing.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
   /organisations/{organisationId}/reports/summary:
     get:
       summary: "Report figures for a date range (≤ 400 days): sources, funnel (SQL), team, response time, appointments, follow-ups"
@@ -1773,6 +1785,25 @@ paths:
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
         - { name: subscriptionItemId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/storefront:
+    get:
+      summary: "The customer subscription page as set up (items, texts, billing options, payment switch), what customers would see, items hidden and why, and whether Cashfree keys are set up for each mode"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `plans.manage`."
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    put:
+      summary: "Save the customer subscription page; needs the updatedAt it was based on (409 if someone else saved meanwhile)"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `plans.manage`."
       responses:
         "2XX": { description: OK }
         "4XX": { $ref: "#/components/responses/Error" }

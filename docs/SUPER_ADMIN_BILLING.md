@@ -575,3 +575,36 @@ marked placeholder plans and prices. Each phase needs its own go-ahead.
       counts as lapsed.
   - **No schema change.** To roll back, deploy the 5b build; clearing the trial plan stops new
     trials.
+- **5d. Subscription page set up by admins, and Plan & billing for customers (done).**
+  - **Admin console:** a new page, Subscription page (`plans.manage`), saved in the
+    `billing.storefront` platform setting. Its configuration (`core/storefront.ts`, a strict
+    schema) covers:
+    - whether plans are shown at all, plus the headline, description and a note under the plans;
+    - which billing periods are offered (monthly, yearly or both) and a yearly savings label;
+    - the GST rate, in basis points (default 18%);
+    - whether customers change plan by contacting sales (with a contact email) or by paying
+      online themselves;
+    - online payment on or off, in test or live mode;
+    - the ordered items, each with an optional badge and up to 8 highlights. At most one plan is
+      recommended.
+  - **Saving:**
+    - Each save is audited.
+    - A save must name the version it was based on; an older version gets a 409.
+    - The page never holds prices: the strict schema refuses any extra field.
+    - Placeholder and inactive items are refused. Payments can't be switched on unless the server
+      has Cashfree keys for that mode (`CASHFREE_TEST_APP_ID` and `CASHFREE_TEST_SECRET_KEY`, or
+      `CASHFREE_LIVE_…`). The console shows only whether keys are set.
+  - **Shown to customers:** an item appears only while it is active, not a placeholder,
+    published, and has a current price for an offered period. Otherwise it is left out, and the
+    console lists it with the reason.
+  - **Totals:** `quote()` works them out on the server in whole paise. GST is added to prices that
+    exclude it and taken out of prices that include it. The yearly saving is 12 monthly totals
+    minus the yearly total.
+  - **Customers:** `GET /organisations/:id/billing` needs a new tenant permission,
+    `billing.manage` (owners and admins have it; custom roles can be given it). It returns the
+    organisation's own subscription (no admin reasons), its usage against its limits, and the
+    offer. The Plan & billing page under Manage shows the current plan, or a trial or lapsed
+    notice, the usage, and cards with the total and its GST breakdown. It never shows one period's
+    price under another period's heading. "Contact us" opens an email to sales; the online
+    payment button stays off until 5e (`paymentsAvailable: false`).
+  - **No schema change.** To roll back, deploy the 5c build. The setting row is then unused.

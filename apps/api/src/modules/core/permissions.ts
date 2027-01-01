@@ -18,6 +18,7 @@ export const PERMISSIONS = {
   "integrations.manage": { group: "Administration", label: "Manage integrations", description: "Messaging channels, API keys and webhooks" },
   "audit.view": { group: "Administration", label: "View audit log", description: "See who changed what and when" },
   "team.manage": { group: "Administration", label: "Manage team", description: "Invite, edit and remove members; manage categories and shifts" },
+  "billing.manage": { group: "Administration", label: "Manage subscription and billing", description: "See the plan, usage and renewal; change plan and pay" },
 } as const;
 
 export type Permission = keyof typeof PERMISSIONS;

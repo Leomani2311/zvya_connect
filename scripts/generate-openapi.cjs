@@ -108,6 +108,7 @@ const R = [
   ["delete", "/organisations/{organisationId}/team/shifts/{shiftId}", "tenant", "team.manage", "Delete a shift"],
   ["get", "/organisations/{organisationId}/audit-logs", "tenant", "audit.view", "Audit log (append-only), newest first"],
 
+  ["get", "/organisations/{organisationId}/billing", "tenant", "billing.manage", "Plan & billing: the subscription, usage against limits, and the plans on offer as Zyva set them up, with server-worked totals including GST"],
   ["get", "/organisations/{organisationId}/reports/summary", "tenant", "", "Report figures for a date range (≤ 400 days): sources, funnel (SQL), team, response time, appointments, follow-ups"],
   ["get", "/organisations/{organisationId}/reports/lead-scores", "tenant", "", "Scores for up to 500 open leads"],
   ["get", "/organisations/{organisationId}/reports/spend", "tenant", "", "Marketing spend per source and month"],
@@ -156,6 +157,8 @@ const R = [
   ["post", "/platform/tenants/{id}/subscription/cancel", "admin", "tenants.manage", "Cancel the live subscription now, or at the end of its period, with a reason"],
   ["post", "/platform/tenants/{id}/subscription/items", "admin", "tenants.manage", "Add a module, bundle or add-on to the live subscription"],
   ["post", "/platform/tenants/{id}/subscription/items/{subscriptionItemId}/remove", "admin", "tenants.manage", "Remove an extra from the live subscription"],
+  ["get", "/platform/storefront", "admin", "plans.manage", "The customer subscription page as set up (items, texts, billing options, payment switch), what customers would see, items hidden and why, and whether Cashfree keys are set up for each mode"],
+  ["put", "/platform/storefront", "admin", "plans.manage", "Save the customer subscription page; needs the updatedAt it was based on (409 if someone else saved meanwhile)"],
   ["get", "/platform/entitlements/registry", "admin", "tenants.view", "The entitlement registry: every feature, capacity and allowance key, its type and whether it is enforced"],
   ["post", "/platform/tenants/{id}/limit-overrides", "admin", "tenants.manage", "Grant extra capacity on an enforced limit, with a reason and an optional end date (20/min)"],
   ["post", "/platform/tenants/{id}/limit-overrides/{overrideId}/revoke", "admin", "tenants.manage", "Revoke a limit override now, with a reason (the row is kept)"],

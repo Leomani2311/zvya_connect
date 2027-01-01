@@ -762,3 +762,24 @@ tr[aria-selected="true"] td { background: var(--blue-50); }
 .limit-summary .limit-label { padding: 5px 0; border-bottom: 1px solid var(--line-soft); margin: 0; }
 tr.muted td { color: var(--text-3); }
 .catalogue-summary p { font-size: 13px; line-height: 1.55; margin: 0 0 8px; }
+/* Plan & billing (customer) */
+.billing-plan-name { font-size: 20px; font-weight: 700; margin: 4px 0 6px; }
+.billing-list { list-style: none; padding: 0; margin: 10px 0 0; display: grid; gap: 6px; font-size: 13px; color: var(--text-2); }
+.billing-list li { display: flex; gap: 8px; align-items: flex-start; }
+.billing-list svg { color: var(--primary-strong); flex: 0 0 auto; margin-top: 2px; }
+.billing-offer-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; flex-wrap: wrap; margin-bottom: 14px; }
+.billing-offer-head h2 { margin: 0 0 4px; font-size: 20px; }
+.billing-subhead { font-size: 15px; margin: 22px 0 10px; }
+.billing-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 14px; }
+.billing-grid.small { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
+.billing-card { display: flex; flex-direction: column; gap: 8px; }
+.billing-card.recommended { outline: 2px solid var(--primary-strong); }
+.billing-card-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 15px; }
+.billing-card-top .badge { text-transform: none; }
+.billing-amount { font-size: 26px; font-weight: 750; }
+.billing-tax { font-size: 11.5px; color: var(--text-3, var(--text-2)); margin-top: 2px; }
+.billing-action { margin-top: auto; padding-top: 8px; }
+.billing-action .button { width: 100%; justify-content: center; }
+.chip-button.active { background: var(--pastel-blue); color: var(--primary-strong); border-color: transparent; }
+.tab-row { display: flex; gap: 6px; flex-wrap: wrap; }
+.storefront-item { align-items: flex-start; gap: 12px; }
