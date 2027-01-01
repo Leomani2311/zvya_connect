@@ -163,6 +163,6 @@ function Sources({ base, sources, run }: { base: string; sources: Source[] | nul
       <input aria-label="New source" required maxLength={80} placeholder="Add a source, e.g. Trade fair, Newspaper ad" value={name} onChange={(e) => setName(e.target.value)} />
       <button className="button compact" disabled={!name.trim()}>Add</button>
     </form>
-    <p className="form-hint" style={{ margin: 0, padding: "0 20px 16px" }}>Turned-off sources aren&apos;t offered when adding a lead; leads that already have them keep them. Renaming a source doesn&apos;t change leads already recorded under the old name.</p>
+    <p className="form-hint" style={{ margin: 0, padding: "0 20px 16px" }}>Turned-off sources aren&apos;t offered when adding a lead; leads that already have them keep them. Renaming a source also updates its past leads, customers, ad spend, ad connections and automation rules.</p>
   </section>;
 }

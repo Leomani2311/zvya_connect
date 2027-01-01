@@ -205,12 +205,45 @@ export class SetupService {
     } catch (e) { if (isUniqueViolation(e)) throw new ConflictException("That source already exists"); throw e; }
   }
 
+  /**
+   * Rename or switch a source. Records store the source by name, so a rename also moves, in the same
+   * transaction: leads, customers, ad spend, ad-lead connections and automation rule conditions. Sent
+   * campaigns and consent records are history and keep the name they had.
+   */
   async updateSource(ctx: Ctx, id: string, input: unknown) {
     const data = parse(z.object({ name: z.string().trim().min(1).max(80).optional(), active: z.boolean().optional() }), input);
-    const result = await this.db.client.leadSource.updateMany({ where: { id, organisationId: ctx.organisationId }, data });
-    if (!result.count) throw new NotFoundException();
-    await this.audit.record(ctx, { action: "lead_source.updated", objectType: "LeadSource", objectId: id, metadata: { fields: changedFields(data) } });
-    return this.db.client.leadSource.findUniqueOrThrow({ where: { id } });
+    if (!z.uuid().safeParse(id).success) throw new NotFoundException();
+    const o = ctx.organisationId;
+    try {
+      return await this.db.client.$transaction(async (tx) => {
+        const current = await tx.leadSource.findFirst({ where: { id, organisationId: o } });
+        if (!current) throw new NotFoundException();
+        const from = current.name, to = data.name;
+        const renaming = to !== undefined && to !== from;
+        const source = await tx.leadSource.update({ where: { id }, data });
+        if (!renaming) {
+          await this.audit.record(ctx, { action: "lead_source.updated", objectType: "LeadSource", objectId: id, metadata: { fields: changedFields(data) } }, tx);
+          return source;
+        }
+        const [leads, customers, adConnections, spendRows] = [
+          (await tx.lead.updateMany({ where: { organisationId: o, source: from }, data: { source: to } })).count,
+          (await tx.customer.updateMany({ where: { organisationId: o, source: from }, data: { source: to } })).count,
+          (await tx.adLeadConnection.updateMany({ where: { organisationId: o, sourceName: from }, data: { sourceName: to } })).count,
+          (await tx.sourceSpend.updateMany({ where: { organisationId: o, source: from }, data: { source: to } })).count,
+        ];
+        const rules = await tx.automationRule.findMany({ where: { organisationId: o, conditions: { path: ["sources"], array_contains: [from] } }, select: { id: true, conditions: true } });
+        for (const r of rules) {
+          const c = r.conditions as { sources?: string[] };
+          await tx.automationRule.update({ where: { id: r.id }, data: { conditions: { ...c, sources: [...new Set((c.sources ?? []).map((x) => x === from ? to : x))] } } });
+        }
+        const renamed = { leads, customers, adConnections, spendRows, automationRules: rules.length };
+        await this.audit.record(ctx, { action: "lead_source.renamed", objectType: "LeadSource", objectId: id, metadata: { fields: changedFields(data), ...renamed } }, tx);
+        return { ...source, renamed };
+      });
+    } catch (e) {
+      if (isUniqueViolation(e)) throw new ConflictException({ code: "LEAD_SOURCE_NAME_TAKEN", message: "That source already exists, or spend is already recorded under that name for the same month" });
+      throw e;
+    }
   }
 
   // ---------- Custom fields ----------

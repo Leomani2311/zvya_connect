@@ -973,7 +973,7 @@ paths:
         "4XX": { $ref: "#/components/responses/Error" }
   /organisations/{organisationId}/lead-sources/{sourceId}:
     patch:
-      summary: "Rename or archive a lead source"
+      summary: "Rename or switch a lead source. A rename also moves the name on leads, customers, ad spend, ad-lead connections and automation rule conditions, and returns renamed counts (LEAD_SOURCE_NAME_TAKEN)"
       tags: ["lead-sources"]
       security: 
         - session: []
