@@ -1233,6 +1233,54 @@ paths:
       responses:
         "2XX": { description: OK }
         "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/billing/profile:
+    get:
+      summary: "The organisation's details for GST invoices (legal name, optional GSTIN, address, state), or a suggestion from the organisation"
+      tags: ["billing"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `billing.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    put:
+      summary: "Save them; the GSTIN's check character and state code are checked. Used for invoices issued from now on (20/min)"
+      tags: ["billing"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `billing.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/billing/invoices:
+    get:
+      summary: "The organisation's GST invoices, newest first"
+      tags: ["billing"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `billing.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/billing/invoices/{invoiceId}:
+    get:
+      summary: "One invoice as printed: seller, buyer, place of supply, lines with SAC, CGST + SGST or IGST, total, payment"
+      tags: ["billing"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `billing.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: invoiceId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
   /organisations/{organisationId}/billing/quote:
     post:
       summary: "What paying for a plan, period and extras would cost now: NEW, RENEWAL (from the end of the paid period) or CHANGE (an upgrade, charged the difference for the share of the period left); 409 CHANGE_AT_RENEWAL for anything smaller mid-period (60/min)"
@@ -1808,6 +1856,50 @@ paths:
       security: 
         - adminSession: []
       description: "Admin console session (two-step verification, IP allow-list). Platform permission: `tenants.manage`."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/billing/seller:
+    get:
+      summary: "Zyva's details as supplier on GST invoices, whether they are complete, and the GST state codes"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `settings.manage`."
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    put:
+      summary: "Save them (GSTIN, address, state, SAC, invoice number prefix), based on the version read; 409 if changed meanwhile. No payment is taken while they are incomplete"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `settings.manage`."
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/tenants/{id}/invoices/{invoiceId}:
+    get:
+      summary: "One of the organisation's invoices, as printed"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `tenants.view`."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: invoiceId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/tenants/{id}/invoices/issue:
+    post:
+      summary: "Issue invoices, dated today, for applied payments that have none (made before the seller's details were set)"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `payments.record`."
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
       responses:

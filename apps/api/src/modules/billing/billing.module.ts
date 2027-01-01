@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Headers, HttpCode, Injectable, Module, Param, Post, Req, UseGuards } from "@nestjs/common";
+import { Body, Controller, Get, Headers, HttpCode, Injectable, Module, NotFoundException, Param, Post, Put, Req, UseGuards } from "@nestjs/common";
 import type { Request } from "express";
 import { Throttle } from "@nestjs/throttler";
 import { DatabaseService } from "../core/database.service.js";
@@ -9,6 +9,10 @@ import { RequestCtx, type Ctx } from "../core/request-context.js";
 import { SessionGuard } from "../core/session.guard.js";
 import { cashfreeConfigured, readStorefront, storefrontEntries } from "../core/storefront.js";
 import { PaymentsService, RENEW_WINDOW_DAYS, type OrderLine } from "./payments.service.js";
+import { BillingProfileInput, GST_STATES, gstinValid, invoiceView, readSeller } from "./invoices.js";
+import { parse } from "../core/validation.js";
+import { prisma, runAsSystem } from "@zyva/database";
+import { z } from "zod";
 import { TenantGuard } from "../core/tenant.guard.js";
 
 /**
@@ -18,6 +22,39 @@ import { TenantGuard } from "../core/tenant.guard.js";
 @Injectable()
 export class BillingService {
   constructor(private readonly db: DatabaseService) {}
+
+  /** The organisation's details for its invoices (row-level security: its own only). */
+  async profile(ctx: Ctx) {
+    const [profile, organisation] = await Promise.all([
+      this.db.client.billingProfile.findUnique({ where: { organisationId: ctx.organisationId } }),
+      this.db.client.organisation.findUniqueOrThrow({ where: { id: ctx.organisationId }, select: { name: true, gstin: true } }),
+    ]);
+    // Until details are saved, the form starts from what the organisation already has.
+    const gstin = organisation.gstin?.trim().toUpperCase() ?? "";
+    const suggested = { legalName: organisation.name, gstin: gstinValid(gstin) ? gstin : null, stateCode: gstinValid(gstin) ? gstin.slice(0, 2) : null };
+    return { suggested, profile: profile ? { legalName: profile.legalName, gstin: profile.gstin, addressLine1: profile.addressLine1, addressLine2: profile.addressLine2, city: profile.city, stateCode: profile.stateCode, postalCode: profile.postalCode, updatedAt: profile.updatedAt } : null, states: GST_STATES };
+  }
+
+  /** Saves them; used for invoices issued from now on (issued ones never change). */
+  async saveProfile(ctx: Ctx, input: unknown) {
+    const data = parse(BillingProfileInput, input);
+    const values = { legalName: data.legalName, gstin: data.gstin ?? null, addressLine1: data.addressLine1, addressLine2: data.addressLine2 ?? null, city: data.city, stateCode: data.stateCode, postalCode: data.postalCode, updatedByUserId: ctx.userId };
+    await this.db.client.billingProfile.upsert({ where: { organisationId: ctx.organisationId }, create: { organisationId: ctx.organisationId, ...values }, update: values });
+    await runAsSystem(() => prisma.auditLog.create({ data: { organisationId: ctx.organisationId, actorUserId: ctx.userId, action: "billing.profile_updated", objectType: "BillingProfile", objectId: ctx.organisationId, metadata: { gstin: values.gstin, stateCode: values.stateCode } } }));
+    return this.profile(ctx);
+  }
+
+  async invoices(ctx: Ctx) {
+    const rows = await this.db.client.invoice.findMany({ where: { organisationId: ctx.organisationId }, orderBy: { issuedAt: "desc" }, take: 100, select: { id: true, number: true, issuedAt: true, totalPaise: true } });
+    return { data: rows };
+  }
+
+  async invoice(ctx: Ctx, id: string) {
+    if (!z.uuid().safeParse(id).success) throw new NotFoundException();
+    const invoice = await this.db.client.invoice.findFirst({ where: { id, organisationId: ctx.organisationId }, include: { paymentOrder: { select: { orderId: true, method: true, reference: true, paidAt: true, interval: true } } } });
+    if (!invoice) throw new NotFoundException();
+    return invoiceView(invoice);
+  }
 
   async overview(ctx: Ctx) {
     const organisationId = ctx.organisationId;
@@ -58,7 +95,7 @@ export class BillingService {
         intervals: config.intervals, annualSavingsLabel: config.annualSavingsLabel,
         checkout: config.checkout, contactEmail: config.contactEmail,
         // Pay online: the page allows it, payments are on, and the server has keys for the mode.
-        paymentsAvailable: config.checkout === "SELF_SERVE" && config.payments.enabled && cashfreeConfigured(config.payments.mode),
+        paymentsAvailable: config.checkout === "SELF_SERVE" && config.payments.enabled && cashfreeConfigured(config.payments.mode) && Boolean(await readSeller(this.db.client)),
         paymentMode: config.payments.mode === "LIVE" ? "production" : "sandbox",
         renewWindowDays: RENEW_WINDOW_DAYS,
         items: offer.entries,
@@ -73,6 +110,10 @@ export class BillingService {
 export class BillingController {
   constructor(private readonly billing: BillingService, private readonly payments: PaymentsService) {}
   @Get() @RequirePermission("billing.manage") overview(@RequestCtx() ctx: Ctx) { return this.billing.overview(ctx); }
+  @Get("profile") @RequirePermission("billing.manage") profile(@RequestCtx() ctx: Ctx) { return this.billing.profile(ctx); }
+  @Put("profile") @RequirePermission("billing.manage") @Throttle({ default: { limit: 20, ttl: 60_000 } }) saveProfile(@RequestCtx() ctx: Ctx, @Body() body: unknown) { return this.billing.saveProfile(ctx, body); }
+  @Get("invoices") @RequirePermission("billing.manage") invoices(@RequestCtx() ctx: Ctx) { return this.billing.invoices(ctx); }
+  @Get("invoices/:invoiceId") @RequirePermission("billing.manage") invoice(@RequestCtx() ctx: Ctx, @Param("invoiceId") id: string) { return this.billing.invoice(ctx, id); }
   @Post("quote") @HttpCode(200) @RequirePermission("billing.manage") @Throttle({ default: { limit: 60, ttl: 60_000 } }) quote(@RequestCtx() ctx: Ctx, @Body() body: unknown) { return this.payments.quote(ctx, body); }
   @Post("checkout") @HttpCode(200) @RequirePermission("billing.manage") @Throttle({ default: { limit: 10, ttl: 60_000 } }) checkout(@RequestCtx() ctx: Ctx, @Body() body: unknown) { return this.payments.checkout(ctx, body); }
   @Get("orders") @RequirePermission("billing.manage") orders(@RequestCtx() ctx: Ctx) { return this.payments.orders(ctx); }

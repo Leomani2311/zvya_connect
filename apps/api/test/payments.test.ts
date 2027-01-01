@@ -9,6 +9,7 @@ import type { INestApplication } from "@nestjs/common";
 import { prisma, runAsSystem } from "@zyva/database";
 import { createApp } from "../src/app.js";
 import { queueRenewalReminders, switchDueRenewals } from "../src/modules/billing/orders.js";
+import { financialYear, gstinValid, SELLER_KEY } from "../src/modules/billing/invoices.js";
 import { encryptSecret } from "../src/modules/core/crypto.js";
 import { hashPassword } from "../src/modules/core/password.js";
 import { base32Decode, currentStep, hotp, newTotpSecret } from "../src/modules/core/totp.js";
@@ -90,6 +91,13 @@ let module: { id: string };
 let addon: { id: string };
 let hidden: { id: string };
 let saved: { value: unknown } | null;
+let savedSeller: { value: unknown } | null;
+let savedSequence: { financialYear: string; prefix: string; lastNumber: number } | null;
+const SELLER = { legalName: "Zyva Test Technologies Pvt Ltd", gstin: "29AAACZ1234C1ZN", addressLine1: "2 MG Road", city: "Bengaluru", stateCode: "29", postalCode: "560001", sac: "998314", invoicePrefix: "ZT" };
+const setSeller = (value: unknown | null) => runAsSystem(async () => {
+  await prisma.platformSetting.deleteMany({ where: { key: SELLER_KEY } });
+  if (value) await prisma.platformSetting.create({ data: { key: SELLER_KEY, value: value as object } });
+});
 const page = (over: Record<string, unknown> = {}) => ({
   enabled: true, headline: "Plans", description: "", termsNote: "", intervals: "BOTH", annualSavingsLabel: "", checkout: "SELF_SERVE", contactEmail: "sales@zyva.test",
   gstRateBasisPoints: 1800, payments: { enabled: true, mode: "TEST" },
@@ -113,13 +121,17 @@ before(async () => {
   await app.listen(0, "127.0.0.1");
   baseUrl = `http://127.0.0.1:${(app.getHttpServer().address() as AddressInfo).port}/api/v1`;
   saved = await runAsSystem(() => prisma.platformSetting.findUnique({ where: { key: STOREFRONT_KEY }, select: { value: true } }));
+  // Platform-wide: the seller's details and this year's invoice counter are put back afterwards.
+  savedSeller = await runAsSystem(() => prisma.platformSetting.findUnique({ where: { key: SELLER_KEY }, select: { value: true } }));
+  savedSequence = await runAsSystem(() => prisma.invoiceSequence.findUnique({ where: { financialYear: financialYear(new Date()) } }));
+  await setSeller(SELLER);
   plan = await sellable("PLAN", 99_900, ["campaigns"]);
   other = await sellable("PLAN", 299_900);
   module = await sellable("MODULE", 49_900, ["campaigns"]);
   addon = await sellable("ADDON", 10_000);
   hidden = await sellable("PLAN", 100);
 });
-beforeEach(async () => { failCreate = false; await setPage(page()); });
+beforeEach(async () => { failCreate = false; await setPage(page()); await setSeller(SELLER); });
 
 after(async () => {
   await app?.close();
@@ -129,6 +141,12 @@ after(async () => {
     if (saved) await prisma.platformSetting.create({ data: { key: STOREFRONT_KEY, value: saved.value as object } });
   });
   await cleanupTenants();
+  await setSeller(savedSeller?.value ?? null);
+  await runAsSystem(async () => {
+    const year = financialYear(new Date());
+    await prisma.invoiceSequence.deleteMany({ where: { financialYear: year } });
+    if (savedSequence) await prisma.invoiceSequence.create({ data: { financialYear: year, prefix: savedSequence.prefix, lastNumber: savedSequence.lastNumber } });
+  });
   await runAsSystem(() => prisma.$transaction(async (tx) => {
     await tx.$executeRawUnsafe(`ALTER TABLE "CatalogueVersion" DISABLE TRIGGER zyva_catalogue_version_frozen`);
     await tx.$executeRawUnsafe(`ALTER TABLE "CataloguePrice" DISABLE TRIGGER zyva_price_immutable`);
@@ -596,5 +614,138 @@ describe("payments recorded by admins", () => {
     await runAsSystem(() => prisma.subscription.create({ data: { organisationId: t.organisationId, status: "ACTIVE", source: "COMPLIMENTARY", currentPeriodStart: new Date() } }));
     assert.equal((await record(admin, t)).body.code, "PLAN_CHANGE_UNAVAILABLE");
     assert.equal((await record(admin, t, { receivedOn: new Date(Date.now() - 100 * 86_400_000).toISOString() })).status, 400, "too long ago");
+  });
+});
+
+// ---------- Sprint 6: GST invoices ----------
+
+const invoicesOf = (t: Tenant) => runAsSystem(() => prisma.invoice.findMany({ where: { organisationId: t.organisationId }, orderBy: { sequence: "asc" } }));
+async function paidOnline(label: string, body: Record<string, unknown> = {}) {
+  const t = await createTenant(label);
+  const { orderId } = ok(await checkout(t, body), "checkout");
+  pay(orderId);
+  await webhook(success(orderId));
+  return t;
+}
+
+describe("GST invoices", () => {
+  test("GSTINs are checked, and the financial year turns on 1 April in India", () => {
+    assert.equal(gstinValid("27AAPFU0939F1ZV"), true, "a published example");
+    assert.equal(gstinValid("27AAPFU0939F1ZW"), false, "wrong check character");
+    assert.equal(gstinValid("27aapfu0939f1zv"), false);
+    assert.equal(financialYear(new Date("2027-03-31T18:29:00Z")), "2026-27");
+    assert.equal(financialYear(new Date("2027-03-31T18:31:00Z")), "2027-28");
+  });
+
+  test("a payment gets its invoice at once, numbered in sequence, with GST split by state", async () => {
+    const a = await paidOnline("InvA", { extras: [{ itemId: addon.id, quantity: 2 }] });
+    const b = await paidOnline("InvB");
+    const [ia] = await invoicesOf(a);
+    const [ib] = await invoicesOf(b);
+    assert.ok(ia && ib);
+    const year = financialYear(new Date()).slice(2);
+    assert.match(ia!.number, new RegExp(`^ZT/${year}/\\d{5}$`));
+    assert.equal(ib!.sequence, ia!.sequence + 1, "consecutive");
+    assert.ok(ia!.number.length <= 16);
+    // No billing details: place of supply is the seller's state, so CGST + SGST.
+    assert.equal(ia!.taxSplit, "CGST_SGST");
+    assert.equal(ia!.placeOfSupply, "29");
+    assert.deepEqual([ia!.taxablePaise, ia!.cgstPaise + ia!.sgstPaise, ia!.igstPaise, ia!.totalPaise], [99_900 + 20_000, 17_982 + 3_600, 0, 141_482]);
+    assert.ok(Math.abs(ia!.cgstPaise - ia!.sgstPaise) <= 1);
+    assert.deepEqual((ia!.lines as any[]).map((l) => [l.description, l.quantity, l.taxablePaise, l.sac]), [["Pay plan, monthly subscription", 1, 99_900, "998314"], ["Pay addon, monthly subscription", 2, 20_000, "998314"]]);
+    assert.equal((ia!.buyer as any).gstin, null);
+  });
+
+  test("with the customer's GSTIN in another state: IGST, and their details are on the invoice", async () => {
+    const t = await createTenant("InvIgst");
+    const profile = { legalName: "Customer Traders LLP", gstin: "27AAACZ1234C1ZR", addressLine1: "5 Linking Road", city: "Mumbai", stateCode: "27", postalCode: "400050" };
+    assert.equal((await call(t, "PUT", `/organisations/${t.organisationId}/billing/profile`, { ...profile, gstin: "27AAACZ1234C1ZS" })).status, 400, "bad check character");
+    assert.equal((await call(t, "PUT", `/organisations/${t.organisationId}/billing/profile`, { ...profile, stateCode: "29" })).status, 400, "GSTIN of another state");
+    ok(await call(t, "PUT", `/organisations/${t.organisationId}/billing/profile`, { ...profile, gstin: "27aaacz1234c1zr" }), "save (lower case is accepted)");
+    const { orderId } = ok(await checkout(t), "checkout");
+    pay(orderId);
+    await webhook(success(orderId));
+    const [invoice] = await invoicesOf(t);
+    assert.equal(invoice!.taxSplit, "IGST");
+    assert.equal(invoice!.placeOfSupply, "27");
+    assert.deepEqual([invoice!.cgstPaise, invoice!.sgstPaise, invoice!.igstPaise], [0, 0, 17_982]);
+    assert.equal((invoice!.buyer as any).gstin, "27AAACZ1234C1ZR");
+
+    // Changing the details later does not touch an issued invoice.
+    ok(await call(t, "PUT", `/organisations/${t.organisationId}/billing/profile`, { ...profile, legalName: "Renamed LLP" }), "change");
+    assert.equal(((await invoicesOf(t))[0]!.buyer as any).legalName, "Customer Traders LLP");
+    await assert.rejects(runAsSystem(() => prisma.invoice.update({ where: { id: invoice!.id }, data: { totalPaise: 1 } })), /append-only|cannot/i, "invoices are final");
+  });
+
+  test("customers see their own invoices only; people without billing.manage see none", async () => {
+    const t = await paidOnline("InvMine");
+    const list = ok(await call(t, "GET", `/organisations/${t.organisationId}/billing/invoices`), "list");
+    assert.equal(list.data.length, 1);
+    const invoice = ok(await call(t, "GET", `/organisations/${t.organisationId}/billing/invoices/${list.data[0].id}`), "invoice");
+    assert.equal(invoice.seller.gstin, SELLER.gstin);
+    assert.equal(invoice.placeOfSupplyName, "Karnataka");
+    assert.equal(invoice.payment.method, "CASHFREE");
+    const stranger = await createTenant("InvNosy");
+    assert.equal((await call(stranger, "GET", `/organisations/${stranger.organisationId}/billing/invoices/${list.data[0].id}`)).status, 404);
+    const agent = await createMember(t, "SUPPORT_EXECUTIVE");
+    assert.equal((await call(agent, "GET", `/organisations/${t.organisationId}/billing/invoices`)).status, 403);
+    assert.equal((await call(agent, "PUT", `/organisations/${t.organisationId}/billing/profile`, {})).status, 403);
+  });
+
+  test("an upgrade's invoice says what the difference was for", async () => {
+    const { t } = await paidTenant("InvUpgrade", 20);
+    const { orderId } = ok(await checkout(t, { planItemId: other.id }), "checkout");
+    pay(orderId);
+    await webhook(success(orderId));
+    const invoices = await invoicesOf(t);
+    const upgrade = invoices.at(-1)!;
+    const order = await runAsSystem(() => prisma.paymentOrder.findUniqueOrThrow({ where: { orderId } }));
+    assert.equal(upgrade.totalPaise, order.totalPaise);
+    assert.match((upgrade.lines as any[])[0].description, /^Upgrade to Pay plan: difference for 67% of the period to /);
+  });
+
+  test("no seller details: no online payment and no recorded payment, because no invoice could be issued", async () => {
+    await setSeller(null);
+    const t = await createTenant("InvNoSeller");
+    assert.equal((await checkout(t)).body.code, "PAYMENTS_OFF");
+    const admin = await adminWith({ permissions: ["tenants.view", "payments.record"] });
+    const r = await call(admin, "POST", `/platform/tenants/${t.organisationId}/subscription/payments`, { planItemId: plan.id, interval: "MONTHLY", amountPaise: 117_882, reference: "UTR-NOSELLER", receivedOn: new Date().toISOString(), reason: "Bank transfer received" });
+    assert.equal(r.body.code, "SELLER_DETAILS_MISSING");
+  });
+
+  test("admins: a recorded payment gets an invoice; missing ones can be issued later, once", async () => {
+    const admin = await adminWith({ permissions: ["tenants.view", "payments.record"] });
+    const t = await createTenant("InvManual");
+    const view = ok(await call(admin, "POST", `/platform/tenants/${t.organisationId}/subscription/payments`, { planItemId: plan.id, interval: "MONTHLY", amountPaise: 117_882, reference: "UTR-INV-1", receivedOn: new Date().toISOString(), reason: "Bank transfer received" }), "record");
+    assert.match(view.payments[0].invoice.number, /^ZT\//);
+    const shown = ok(await call(admin, "GET", `/platform/tenants/${t.organisationId}/invoices/${view.payments[0].invoice.id}`), "admin view");
+    assert.equal(shown.payment.reference, "UTR-INV-1");
+
+    // A paid, applied order without an invoice (as when it was paid before the seller was set up).
+    const lonely = await runAsSystem(() => prisma.paymentOrder.create({ data: { organisationId: t.organisationId, orderId: `zm_${randomUUID().replace(/-/g, "").slice(0, 20)}`, purpose: "NEW", method: "MANUAL", status: "PAID", paidAt: new Date(), appliedAt: new Date(), interval: "MONTHLY", lines: [], netPaise: 10_000, gstPaise: 1_800, totalPaise: 11_800, gstRateBasisPoints: 1800, reference: "UTR-INV-OLD" } }));
+    const viewer = await adminWith({ permissions: ["tenants.view"] });
+    assert.equal((await call(viewer, "POST", `/platform/tenants/${t.organisationId}/invoices/issue`)).status, 403);
+    const issued = ok(await call(admin, "POST", `/platform/tenants/${t.organisationId}/invoices/issue`), "issue");
+    assert.equal(issued.issued.length, 1);
+    assert.deepEqual(ok(await call(admin, "POST", `/platform/tenants/${t.organisationId}/invoices/issue`), "again").issued, [], "once");
+    assert.ok(await runAsSystem(() => prisma.invoice.findUnique({ where: { paymentOrderId: lonely.id } })));
+  });
+
+  test("the seller's details: settings.manage only, validated, audited, and no overwriting each other", async () => {
+    const viewer = await adminWith({ permissions: ["tenants.view"] });
+    assert.equal((await call(viewer, "GET", "/platform/billing/seller")).status, 403);
+    const admin = await adminWith({ permissions: ["settings.manage"] });
+    const current = ok(await call(admin, "GET", "/platform/billing/seller"), "get");
+    assert.equal(current.complete, true);
+    assert.equal(current.states["29"], "Karnataka");
+    const put = (seller: unknown, basedOn = current.updatedAt) => call(admin, "PUT", "/platform/billing/seller", { seller, basedOn });
+    assert.equal((await put({ ...SELLER, gstin: "29AAACZ1234C1ZM" })).status, 400, "bad GSTIN");
+    assert.equal((await put({ ...SELLER, stateCode: "27" })).status, 400, "GSTIN from another state");
+    assert.equal((await put({ ...SELLER, sac: "12345" })).status, 400, "SAC");
+    assert.equal((await put({ ...SELLER, invoicePrefix: "TOOLONG" })).status, 400, "prefix");
+    const saved = ok(await put({ ...SELLER, legalName: "Zyva Test Renamed Pvt Ltd" }), "save");
+    assert.equal(saved.seller.legalName, "Zyva Test Renamed Pvt Ltd");
+    assert.equal((await put(SELLER)).status, 409, "based on an older version");
+    assert.equal(await runAsSystem(() => prisma.platformAuditLog.count({ where: { action: "platform.invoice_seller_updated", actorUserId: admin.userId } })), 1);
   });
 });

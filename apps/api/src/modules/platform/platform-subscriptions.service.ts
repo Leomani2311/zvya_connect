@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from "@nestjs/common";
 import { randomBytes } from "node:crypto";
 import { Prisma, prisma, runAsSystem } from "@zyva/database";
+import { invoiceView, issueInvoice, readSeller } from "../billing/invoices.js";
 import { applyOrder, decide, liveState, priceBasket } from "../billing/orders.js";
 import { readStorefront, storefrontEntries } from "../core/storefront.js";
 import { z } from "zod";
@@ -84,7 +85,7 @@ export class PlatformSubscriptionsService {
       this.sellable(),
       db.paymentOrder.findMany({
         where: { organisationId, OR: [{ status: { in: ["PAID", "FAILED", "CREATED"] } }, { NOT: { problem: null } }] }, orderBy: { createdAt: "desc" }, take: 30,
-        select: { orderId: true, method: true, purpose: true, status: true, interval: true, totalPaise: true, reference: true, paidAt: true, appliedAt: true, switchAt: true, problem: true, createdAt: true, lines: true },
+        select: { orderId: true, method: true, purpose: true, status: true, interval: true, totalPaise: true, reference: true, paidAt: true, appliedAt: true, switchAt: true, problem: true, createdAt: true, lines: true, invoice: { select: { id: true, number: true } } },
       }),
     ]);
     const ids = [...new Set(changes.map((c) => c.actorUserId).filter((id): id is string => Boolean(id)))];
@@ -143,6 +144,7 @@ export class PlatformSubscriptionsService {
     const data = parse(PaymentInput, input);
     const organisation = await this.db.client.organisation.findUniqueOrThrow({ where: { id: organisationId }, select: { status: true } });
     if (organisation.status === "DELETED") throw new BadRequestException("This organisation has been deleted");
+    if (!await readSeller(this.db.client)) throw new ConflictException({ code: "SELLER_DETAILS_MISSING", message: "Set up Zyva's invoice details (Settings) first: every payment gets a GST invoice" });
     // Priced like the subscription page, but from any sellable item (not only those on the page).
     const { config } = await readStorefront();
     const wanted = [data.planItemId, ...data.extras.map((e) => e.itemId)].map((itemId) => ({ itemId, recommended: false, badge: "", highlights: [] }));
@@ -163,6 +165,7 @@ export class PlatformSubscriptionsService {
           gstRateBasisPoints: config.gstRateBasisPoints, subscriptionId: decision.subscriptionId, reference: data.reference, createdByUserId: actor.userId,
         } });
         const result = await applyOrder(tx, order, "admin", now);
+        if (result === "applied") await issueInvoice(tx, order, now);
         await recordPlatformAudit(actor, { action: "platform.payment_recorded", targetType: "PaymentOrder", targetId: order.id, tenantId: organisationId, metadata: { orderId: order.orderId, purpose: decision.purpose, totalPaise: decision.totalPaise, reference: data.reference, receivedOn: paidAt.toISOString(), reason: data.reason, result } }, tx);
       }));
     } catch (error) {
@@ -170,6 +173,36 @@ export class PlatformSubscriptionsService {
       throw error;
     }
     return this.get(actor, organisationId);
+  }
+
+  /** One of the organisation's invoices, as printed. */
+  async invoice(actor: Admin, organisationId: string, invoiceId: string) {
+    await this.inScope(actor, organisationId);
+    assertId(invoiceId);
+    const invoice = await this.db.client.invoice.findFirst({ where: { id: invoiceId, organisationId }, include: { paymentOrder: { select: { orderId: true, method: true, reference: true, paidAt: true, interval: true } } } });
+    if (!invoice) throw new NotFoundException();
+    return invoiceView(invoice);
+  }
+
+  /**
+   * Issues invoices for applied payments that have none (paid before the seller's details were set).
+   * Each is dated today, in its own transaction.
+   */
+  async issueMissingInvoices(actor: Admin, organisationId: string) {
+    await this.inScope(actor, organisationId);
+    if (!await readSeller(this.db.client)) throw new ConflictException({ code: "SELLER_DETAILS_MISSING", message: "Set up Zyva's invoice details (Settings) first" });
+    const orders = await this.db.client.paymentOrder.findMany({ where: { organisationId, status: "PAID", NOT: { appliedAt: null }, invoice: null }, orderBy: { paidAt: "asc" }, take: 100 });
+    const issued: string[] = [];
+    for (const order of orders) {
+      const invoice = await runAsSystem(() => prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT 1 FROM "PaymentOrder" WHERE "id" = ${order.id}::uuid FOR UPDATE`;
+        const made = await issueInvoice(tx, order);
+        if (made) await recordPlatformAudit(actor, { action: "platform.invoice_issued", targetType: "Invoice", targetId: made.id, tenantId: organisationId, metadata: { number: made.number, orderId: order.orderId, late: true } }, tx);
+        return made;
+      }));
+      if (invoice) issued.push(invoice.number);
+    }
+    return { issued };
   }
 
   /** Ends the live subscription now, or at the end of its period (when it has one). */

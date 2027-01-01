@@ -166,6 +166,8 @@ model Organisation {
   limitOverrides       OrganisationLimitOverride[]
   subscriptions        Subscription[]
   paymentOrders        PaymentOrder[]
+  billingProfile       BillingProfile?
+  invoices             Invoice[]
   adminNotes           OrganisationNote[]
   accessGrants         TenantAccessGrant[]
   platformAdminScopes  PlatformAdminScope[]
@@ -1691,6 +1693,7 @@ model PaymentOrder {
   updatedAt          DateTime            @updatedAt
   organisation       Organisation        @relation(fields: [organisationId], references: [id], onDelete: Restrict)
   subscription       Subscription?       @relation(fields: [subscriptionId], references: [id], onDelete: Restrict)
+  invoice            Invoice?
 
   @@index([organisationId, createdAt])
   @@index([status, createdAt])
@@ -1714,3 +1717,71 @@ model PaymentEvent {
   @@unique([provider, eventKey])
   @@index([orderId])
 }
+
+/// An organisation's details for its GST invoices (optional). With a GSTIN it is a business (B2B)
+/// invoice; the state is the place of supply, which decides CGST + SGST or IGST.
+model BillingProfile {
+  organisationId  String       @id @db.Uuid
+  legalName       String       @db.VarChar(200)
+  /// 15 characters; its first two digits are the state code.
+  gstin           String?      @db.VarChar(15)
+  addressLine1    String       @db.VarChar(200)
+  addressLine2    String?      @db.VarChar(200)
+  city            String       @db.VarChar(100)
+  /// GST state code, two digits ("29" Karnataka, "27" Maharashtra …).
+  stateCode       String       @db.VarChar(2)
+  postalCode      String       @db.VarChar(6)
+  updatedByUserId String?      @db.Uuid
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+  organisation    Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+}
+
+enum InvoiceTaxSplit {
+  /// Seller and place of supply in the same state.
+  CGST_SGST
+  /// Different states.
+  IGST
+}
+
+/// A GST tax invoice for one payment, issued in the payment's transaction. Seller and buyer are
+/// copied in as they were, so the invoice never changes afterwards. Append-only.
+model Invoice {
+  id                 String          @id @default(uuid()) @db.Uuid
+  organisationId     String          @db.Uuid
+  paymentOrderId     String          @unique @db.Uuid
+  /// e.g. ZC/26-27/00001 (at most 16 characters, unique).
+  number             String          @unique @db.VarChar(16)
+  /// Indian financial year, April to March: "2026-27".
+  financialYear      String          @db.VarChar(7)
+  sequence           Int
+  issuedAt           DateTime        @default(now())
+  seller             Json
+  buyer              Json
+  placeOfSupply      String          @db.VarChar(2)
+  taxSplit           InvoiceTaxSplit
+  /// [{ description, sac, quantity, taxablePaise }]
+  lines              Json
+  taxablePaise       Int
+  cgstPaise          Int
+  sgstPaise          Int
+  igstPaise          Int
+  totalPaise         Int
+  gstRateBasisPoints Int
+  currency           String          @default("INR") @db.VarChar(3)
+  organisation       Organisation    @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  paymentOrder       PaymentOrder    @relation(fields: [paymentOrderId], references: [id], onDelete: Restrict)
+
+  @@unique([financialYear, sequence])
+  @@index([organisationId, issuedAt])
+}
+
+/// The last invoice number used in each financial year, and the prefix of that year's series.
+/// Taken with a row lock in the payment's transaction, so numbers have no gaps. Platform only.
+model InvoiceSequence {
+  financialYear String   @id @db.VarChar(7)
+  prefix        String   @db.VarChar(4)
+  lastNumber    Int      @default(0)
+  updatedAt     DateTime @updatedAt
+}
+

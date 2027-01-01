@@ -131,6 +131,10 @@ export class PlatformController {
   @Post("tenants/:id/subscription/items") @RequirePlatform("tenants.manage") addSubscriptionItem(@Req() r: PlatformRequest, @Param("id") id: string, @Body() body: unknown) { return this.subscriptions.addItem(admin(r), id, body); }
   @Post("tenants/:id/subscription/items/:subscriptionItemId/remove") @HttpCode(HttpStatus.OK) @RequirePlatform("tenants.manage") removeSubscriptionItem(@Req() r: PlatformRequest, @Param("id") id: string, @Param("subscriptionItemId") itemId: string, @Body() body: unknown) { return this.subscriptions.removeItem(admin(r), id, itemId, body); }
   @Get("storefront") @RequirePlatform("plans.manage") storefrontConfig() { return this.storefront.get(); }
+  @Get("billing/seller") @RequirePlatform("settings.manage") invoiceSeller() { return this.storefront.seller(); }
+  @Put("billing/seller") @RequirePlatform("settings.manage") saveInvoiceSeller(@Req() r: PlatformRequest, @Body() body: unknown) { return this.storefront.saveSeller(admin(r), body); }
+  @Get("tenants/:id/invoices/:invoiceId") @RequirePlatform("tenants.view") tenantInvoice(@Req() r: PlatformRequest, @Param("id") id: string, @Param("invoiceId") invoiceId: string) { return this.subscriptions.invoice(admin(r), id, invoiceId); }
+  @Post("tenants/:id/invoices/issue") @HttpCode(HttpStatus.OK) @RequirePlatform("payments.record") issueMissingInvoices(@Req() r: PlatformRequest, @Param("id") id: string) { return this.subscriptions.issueMissingInvoices(admin(r), id); }
   @Put("storefront") @RequirePlatform("plans.manage") saveStorefront(@Req() r: PlatformRequest, @Body() body: unknown) { return this.storefront.save(admin(r), body); }
   @Get("entitlements/registry") @RequirePlatform("tenants.view") entitlementRegistry() { return this.organisations.registry(); }
   @Post("tenants/:id/limit-overrides") @RequirePlatform("tenants.manage") @Throttle({ default: { limit: 20, ttl: 60_000 } }) addLimitOverride(@Req() r: PlatformRequest, @Param("id") id: string, @Body() body: unknown) { return this.organisations.addLimitOverride(admin(r), id, body); }

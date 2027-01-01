@@ -4,11 +4,13 @@ import { z } from "zod";
 import { DatabaseService } from "../core/database.service.js";
 import { cashfreeConfigured, readStorefront, Storefront, STOREFRONT_KEY, storefrontEntries } from "../core/storefront.js";
 import { parse } from "../core/validation.js";
+import { GST_STATES, readSeller, Seller, SELLER_KEY } from "../billing/invoices.js";
 import { recordPlatformAudit } from "./platform-audit.js";
 import type { Admin } from "./platform.service.js";
 
 /** Saving needs the time of the configuration it was based on, so two admins cannot overwrite each other. */
 const SaveInput = z.object({ config: Storefront, basedOn: z.iso.datetime().nullable() }).strict();
+const SellerInput = z.object({ seller: z.unknown(), basedOn: z.iso.datetime().nullable() }).strict();
 
 /** The subscription page customers see, as platform admins set it up (plans.manage). */
 @Injectable()
@@ -31,7 +33,28 @@ export class PlatformStorefrontService {
       options: options.map(({ prices, ...o }) => ({ ...o, intervals: [...new Set(prices.map((p) => p.interval))] })),
       preview: preview.entries, hidden: preview.hidden,
       cashfree: { TEST: cashfreeConfigured("TEST"), LIVE: cashfreeConfigured("LIVE") },
+      invoicesReady: Boolean(await readSeller(this.db.client)),
     };
+  }
+
+  /** Zyva's details as supplier on GST invoices (settings.manage). No invoice is issued without them. */
+  async seller() {
+    const row = await this.db.client.platformSetting.findUnique({ where: { key: SELLER_KEY } });
+    const parsed = Seller.safeParse(row?.value);
+    return { seller: row?.value ?? null, complete: parsed.success, updatedAt: row?.updatedAt ?? null, states: GST_STATES };
+  }
+
+  async saveSeller(actor: Admin, input: unknown) {
+    const { seller: raw, basedOn } = parse(SellerInput, input);
+    const seller = parse(Seller, raw);
+    await this.db.client.$transaction(async (tx) => {
+      const current = await tx.platformSetting.findUnique({ where: { key: SELLER_KEY } });
+      if ((current?.updatedAt.toISOString() ?? null) !== basedOn) throw new ConflictException("Someone else changed the invoice details meanwhile: reload and try again");
+      const value = seller as unknown as Prisma.InputJsonValue;
+      await tx.platformSetting.upsert({ where: { key: SELLER_KEY }, create: { key: SELLER_KEY, value, updatedById: actor.userId }, update: { value, updatedById: actor.userId } });
+      await recordPlatformAudit(actor, { action: "platform.invoice_seller_updated", targetType: "PlatformSetting", metadata: { before: current?.value ?? null, after: value } }, tx);
+    });
+    return this.seller();
   }
 
   async save(actor: Admin, input: unknown) {
@@ -46,6 +69,9 @@ export class PlatformStorefrontService {
       if (chosen.recommended && item.kind !== "PLAN") throw new BadRequestException(`${item.name} is not a plan: only a plan can be recommended`);
     }
     if (config.items.filter((i) => i.recommended).length > 1) throw new BadRequestException("Recommend one plan at most");
+    if (config.payments.enabled && !await readSeller(this.db.client)) {
+      throw new BadRequestException("Set up Zyva's invoice details (Settings) before switching online payment on: every payment gets a GST invoice");
+    }
     if (config.payments.enabled && !cashfreeConfigured(config.payments.mode)) {
       throw new BadRequestException(`Cashfree ${config.payments.mode === "LIVE" ? "live" : "test"} keys are not set up on the server, so online payment can't be switched on`);
     }

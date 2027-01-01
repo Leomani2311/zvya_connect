@@ -75,5 +75,60 @@ function PlatformSettings() {
         {!data.plans.length && <tr><td colSpan={7} className="muted">No plans yet.</td></tr>}
       </tbody></table></div>
     </section>
+    {settingsOk && <InvoiceSeller run={run} />}
   </>;
+}
+
+type SellerForm = { legalName: string; gstin: string; addressLine1: string; addressLine2: string; city: string; stateCode: string; postalCode: string; sac: string; invoicePrefix: string; email: string };
+type SellerView = { seller: Partial<SellerForm> | null; complete: boolean; updatedAt: string | null; states: Record<string, string> };
+const EMPTY_SELLER: SellerForm = { legalName: "", gstin: "", addressLine1: "", addressLine2: "", city: "", stateCode: "", postalCode: "", sac: "998314", invoicePrefix: "ZC", email: "" };
+
+/** Zyva's details as supplier on GST invoices (settings.manage). Until complete, no payment can be taken. */
+function InvoiceSeller({ run }: { run: (action: () => Promise<unknown>, done: string) => Promise<boolean> }) {
+  const [view, setView] = useState<SellerView | null>(null);
+  const [form, setForm] = useState<SellerForm>(EMPTY_SELLER);
+  const load = useCallback(async () => {
+    const v = await api<SellerView>("/platform/billing/seller");
+    setView(v); setForm({ ...EMPTY_SELLER, ...Object.fromEntries(Object.entries(v.seller ?? {}).map(([k, val]) => [k, val ?? ""])) });
+  }, []);
+  useEffect(() => { void load().catch(() => undefined); }, [load]);
+  if (!view) return null;
+  const set = (key: keyof SellerForm, upper = false) => (e: { target: { value: string } }) => setForm({ ...form, [key]: upper ? e.target.value.toUpperCase() : e.target.value });
+
+  async function save(event: FormEvent) {
+    event.preventDefault(); if (!view) return;
+    const seller = { ...form, addressLine2: form.addressLine2.trim() || undefined, email: form.email.trim() || undefined };
+    await run(async () => { await api("/platform/billing/seller", { method: "PUT", body: JSON.stringify({ seller, basedOn: view.updatedAt }) }); await load(); }, "Invoice details saved. New invoices use them.");
+  }
+
+  return <section className="panel">
+    <div className="panel-title">Invoice details</div>
+    <p className="panel-description">Zyva&apos;s details as the supplier on every GST invoice. Each payment gets an invoice at once, and issued invoices never change.</p>
+    {!view.complete && <p className="setup-notice" role="status">Not set up yet, so no payment can be taken, online or recorded</p>}
+    <form onSubmit={save} className="grant-form">
+      <div className="admin-form">
+        <label className="field"><span>Legal name</span><input required minLength={2} maxLength={200} value={form.legalName} onChange={set("legalName")} /></label>
+        <label className="field"><span>GSTIN</span><input required maxLength={15} spellCheck={false} value={form.gstin} onChange={(e) => setForm({ ...form, gstin: e.target.value.toUpperCase(), stateCode: view.states[e.target.value.slice(0, 2)] ? e.target.value.slice(0, 2) : form.stateCode })} /></label>
+        <label className="field"><span>Invoice email (optional)</span><input type="email" maxLength={200} value={form.email} onChange={set("email")} /></label>
+      </div>
+      <div className="admin-form">
+        <label className="field"><span>Address</span><input required minLength={3} maxLength={200} value={form.addressLine1} onChange={set("addressLine1")} /></label>
+        <label className="field"><span>Address line 2 (optional)</span><input maxLength={200} value={form.addressLine2} onChange={set("addressLine2")} /></label>
+      </div>
+      <div className="admin-form">
+        <label className="field"><span>City</span><input required minLength={2} maxLength={100} value={form.city} onChange={set("city")} /></label>
+        <label className="field"><span>PIN code</span><input required inputMode="numeric" pattern="[1-9][0-9]{5}" maxLength={6} value={form.postalCode} onChange={set("postalCode")} /></label>
+        <label className="field"><span>State</span><select required value={form.stateCode} onChange={set("stateCode")}>
+          <option value="">Choose</option>
+          {Object.entries(view.states).sort((a, b) => a[1].localeCompare(b[1])).map(([code, name]) => <option key={code} value={code}>{name}</option>)}
+        </select></label>
+      </div>
+      <div className="admin-form fit">
+        <label className="field"><span>SAC on invoice lines</span><input required pattern="99[0-9]{4}" maxLength={6} value={form.sac} onChange={set("sac")} /></label>
+        <label className="field"><span>Invoice number prefix</span><input required pattern="[A-Za-z0-9]{1,4}" maxLength={4} value={form.invoicePrefix} onChange={set("invoicePrefix", true)} /></label>
+      </div>
+      <p className="panel-description form-note">Numbers run per financial year, such as {form.invoicePrefix || "ZC"}/26-27/00001. A new prefix starts with the next financial year&apos;s series. Check the SAC with your accountant.</p>
+      <div className="admin-inline"><button className="button">Save invoice details</button></div>
+    </form>
+  </section>;
 }

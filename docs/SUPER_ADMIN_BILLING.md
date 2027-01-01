@@ -651,7 +651,7 @@ marked placeholder plans and prices. Each phase needs its own go-ahead.
   payments on: run one sandbox payment end to end, confirm the API version, register the webhook
   URL, whitelist the domain and check the content security policy (docs/DEPLOY_WEB.md).
 
-### Sprint 5e-2: plan changes, reminders and recorded payments (in progress)
+### Sprint 5e-2: plan changes, reminders and recorded payments (done)
 
 - **Rule (decided earlier): upgrade now, everything else at renewal.** `billing/orders.ts` `decide()`:
   - no paid plan (none, a trial, one that ended): NEW;
@@ -689,3 +689,17 @@ marked placeholder plans and prices. Each phase needs its own go-ahead.
 - **Not in 5e-2:** invoices and credit notes, discounts, refunds, and credit for downgrades (a
   smaller plan simply starts at renewal).
 
+
+### Sprint 6: GST invoices (in progress)
+
+Decisions (2027-01-01): Zyva's supplier details are set by super admins, not in `.env`; customers' GSTIN and address are optional; numbers run per financial year; invoices are a printable page (the browser saves PDF), with no PDF library on the server.
+
+- **Seller details** (`PlatformSetting billing.seller`, `settings.manage`, Plans & settings → Invoice details): legal name, GSTIN (check character verified, must match the state), address, state, SAC for the lines (default 998314, to be confirmed with the accountant), number prefix (1–4 characters), optional email. Saved with an optimistic check and audited with before and after. **While incomplete no payment is taken**: checkout reports `PAYMENTS_OFF`, the pay buttons are hidden, recording a payment gives 409 `SELLER_DETAILS_MISSING`, and payments cannot be switched on in the subscription page.
+- **Customer details** (`BillingProfile`, `billing.manage`, Plan & billing → Billing details): legal name, optional GSTIN, address, state, PIN. Prefilled from the organisation's name and existing GSTIN. Tenant-isolated by row-level security; changes are audited and apply to invoices issued afterwards.
+- **Invoice** (`Invoice`, append-only, one per payment): issued in the same transaction that applies a payment (online or recorded). Seller and buyer are copied in. Place of supply is the customer's state, or the seller's when unknown; the same state gives CGST + SGST (GST split in half, the odd paisa to SGST), another gives IGST. Lines carry the SAC; an upgrade is one line saying what the difference was for. Amounts are the payment's, so the invoice always equals what was charged. A payment that needs attention gets no invoice until it is sorted out.
+- **Numbering** (`InvoiceSequence`, platform only): `PREFIX/YY-YY/00001`, at most 16 characters, financial year April–March in India's time zone. The year's row is locked and incremented in the payment's transaction, so a rolled-back payment uses no number and there are no gaps. The prefix is fixed per year when its first invoice is issued.
+- **Late invoices**: `POST /platform/tenants/:id/invoices/issue` (`payments.record`) issues, dated today, invoices for applied payments that have none.
+- **Pages**: `/settings/billing/invoice?id=` for customers and `/platform/organisations/invoice?org=&id=` for admins, printable on A4 with the amount in words.
+- Migration `20270101132015_invoices`; rollback `packages/database/sql/rollback/20270101132015_invoices.sql` refuses once any invoice exists.
+
+Not included yet: credit notes and refunds, e-invoicing (IRN) for customers above the turnover threshold, emailing invoices, and discounts.

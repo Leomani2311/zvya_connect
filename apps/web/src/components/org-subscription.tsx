@@ -15,7 +15,7 @@ type Change = { id: string; action: string; reason: string; createdAt: string; a
 type Payment = {
   orderId: string; method: "CASHFREE" | "MANUAL"; purpose: "NEW" | "RENEWAL" | "CHANGE"; status: "CREATED" | "FAILED" | "PAID" | "EXPIRED" | "CANCELLED";
   interval: "MONTHLY" | "ANNUAL"; totalPaise: number; reference: string | null; paidAt: string | null; appliedAt: string | null; switchAt: string | null;
-  problem: string | null; createdAt: string; items: Array<{ name: string; quantity: number }>;
+  problem: string | null; createdAt: string; items: Array<{ name: string; quantity: number }>; invoice: { id: string; number: string } | null;
 };
 type View = { subscription: Subscription | null; changes: Change[]; options: { trialDays: number; plans: Option[]; extras: Option[] }; payments: Payment[] };
 
@@ -81,6 +81,10 @@ export function OrgSubscription({ tenantId, manage, recordPayments = false, dele
 
     {view.payments.length > 0 && <>
       <div className="panel-title" style={{ marginTop: 16, fontSize: 14 }}>Payments</div>
+      {recordPayments && view.payments.some((p) => p.appliedAt && !p.invoice) && <div className="admin-inline" style={{ marginBottom: 8 }}>
+        <span className="panel-description" style={{ margin: 0 }}>Some payments have no invoice: they were made before Zyva&apos;s invoice details were set up.</span>
+        <button className="chip-button" onClick={() => void act(() => api(`/platform/tenants/${tenantId}/invoices/issue`, { method: "POST" }), "Invoices issued, dated today.")}>Issue missing invoices</button>
+      </div>}
       <div className="activity-list">{view.payments.map((p) => <div className="activity-item" key={p.orderId}><div>
         <div className="activity-text">
           {PURPOSE[p.purpose]}: {inr(p.totalPaise)}, {p.items.map((i) => `${i.name}${i.quantity > 1 ? ` × ${i.quantity}` : ""}`).join(", ")}
@@ -89,6 +93,7 @@ export function OrgSubscription({ tenantId, manage, recordPayments = false, dele
         <div className="activity-time">
           {p.method === "MANUAL" ? `Recorded, reference ${p.reference}` : `Cashfree ${p.orderId}`} · {when(p.paidAt ?? p.createdAt)}
           {p.switchAt ? ` · items switch ${day(p.switchAt)}` : ""}
+          {p.invoice && <> · <a className="text-link" href={`/platform/organisations/invoice?org=${tenantId}&id=${p.invoice.id}`}>Invoice <span className="invoice-no">{p.invoice.number}</span></a></>}
         </div>
         {p.problem && <div className="activity-time danger-text">{p.problem}</div>}
       </div></div>)}</div>

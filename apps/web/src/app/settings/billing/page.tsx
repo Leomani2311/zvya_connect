@@ -1,7 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import { Check, CreditCard, Mail, RotateCw } from "lucide-react";
+import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { Check, CreditCard, FileText, Mail, RotateCw } from "lucide-react";
 import { AppShell } from "@/components/app-shell";
 import { api } from "@/lib/api";
 import { useOrganisationId } from "@/lib/use-organisation";
@@ -64,6 +64,10 @@ export default function BillingPage() {
       {data.storefront ? <Offer store={data.storefront} interval={interval} setInterval={setInterval} paidPlan={paidPlan(data)} renewing={Boolean(renewal)}
           onChoose={(plan) => setBasket(basketFor(data, plan, interval))} onAdd={(extra) => setBasket(withExtra(data, extra))} />
         : <section className="panel" style={{ marginTop: 16 }}><p className="panel-description">To change your plan, contact Zyva support</p></section>}
+      {orgId && <section className="content-grid" style={{ marginTop: 16 }}>
+        <BillingDetails orgId={orgId} />
+        <Invoices orgId={orgId} />
+      </section>}
     </>}
     {basket && data?.storefront && orgId && <Checkout orgId={orgId} store={data.storefront} basket={basket} setBasket={setBasket} onClose={() => setBasket(null)} />}
   </AppShell>;
@@ -367,5 +371,81 @@ function Returned({ orgId, onSettled }: { orgId: string; onSettled: () => void }
   return <div className={`billing-notice ${tone}`} role="status" aria-live="polite">
     <span>{text}</span>
     {!waiting && <button className="button secondary" onClick={dismiss}>Dismiss</button>}
+  </div>;
+}
+
+type Profile = { legalName: string; gstin: string | null; addressLine1: string; addressLine2: string | null; city: string; stateCode: string; postalCode: string };
+type ProfileView = { profile: (Profile & { updatedAt: string }) | null; suggested: { legalName: string; gstin: string | null; stateCode: string | null }; states: Record<string, string> };
+
+/** The organisation's details for its GST invoices. Optional: without them an invoice names the organisation only. */
+function BillingDetails({ orgId }: { orgId: string }) {
+  const [view, setView] = useState<ProfileView | null>(null);
+  const [form, setForm] = useState<Record<keyof Profile, string> | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [status, setStatus] = useState<{ kind: "error" | "ok"; text: string } | null>(null);
+  const [saving, setSaving] = useState(false);
+  const fill = (v: ProfileView) => {
+    const p = v.profile;
+    setForm({ legalName: p?.legalName ?? v.suggested.legalName, gstin: p?.gstin ?? v.suggested.gstin ?? "", addressLine1: p?.addressLine1 ?? "", addressLine2: p?.addressLine2 ?? "", city: p?.city ?? "", stateCode: p?.stateCode ?? v.suggested.stateCode ?? "", postalCode: p?.postalCode ?? "" });
+  };
+  useEffect(() => { api<ProfileView>(`/organisations/${orgId}/billing/profile`).then((v) => { setView(v); fill(v); }).catch(() => undefined); }, [orgId]);
+
+  async function save(event: FormEvent) {
+    event.preventDefault(); if (!form) return;
+    setSaving(true); setStatus(null);
+    try {
+      const v = await api<ProfileView>(`/organisations/${orgId}/billing/profile`, { method: "PUT", body: JSON.stringify({ ...form, gstin: form.gstin.trim() || null, addressLine2: form.addressLine2.trim() || undefined }) });
+      setView(v); fill(v); setEditing(false); setStatus({ kind: "ok", text: "Saved. Invoices issued from now on use these details." });
+    } catch (e) { setStatus({ kind: "error", text: e instanceof Error ? e.message : "Could not save" }); }
+    finally { setSaving(false); }
+  }
+
+  if (!view || !form) return <div className="panel"><div className="panel-title">Billing details</div><p className="panel-description" role="status">Loading…</p></div>;
+  const p = view.profile;
+  const set = (key: keyof Profile) => (e: { target: { value: string } }) => setForm({ ...form, [key]: e.target.value });
+  return <div className="panel">
+    <div className="panel-title">Billing details</div>
+    {status && <p className={status.kind === "error" ? "error-box" : "panel-description"} role={status.kind === "error" ? "alert" : "status"}>{status.text}</p>}
+    {!editing && <>
+      {p ? <div className="billing-address">
+        <strong>{p.legalName}</strong><span>{p.addressLine1}</span>{p.addressLine2 && <span>{p.addressLine2}</span>}
+        <span>{p.city} {p.postalCode}, {view.states[p.stateCode]}</span><span>{p.gstin ? `GSTIN ${p.gstin}` : "No GSTIN"}</span>
+      </div> : <p className="panel-description">Add your legal name, address and GSTIN to have them on your invoices, so you can claim input tax credit. Without them, invoices show your organisation&apos;s name only.</p>}
+      <button className="button secondary" style={{ marginTop: 12 }} onClick={() => setEditing(true)}>{p ? "Change" : "Add billing details"}</button>
+    </>}
+    {editing && <form onSubmit={save} className="grant-form">
+      <label className="field"><span>Legal name</span><input required minLength={2} maxLength={200} value={form.legalName} onChange={set("legalName")} autoComplete="organization" /></label>
+      <label className="field"><span>GSTIN (optional)</span><input maxLength={15} value={form.gstin} onChange={(e) => setForm({ ...form, gstin: e.target.value.toUpperCase(), stateCode: /^[0-9]{2}/.test(e.target.value) && view.states[e.target.value.slice(0, 2)] ? e.target.value.slice(0, 2) : form.stateCode })} placeholder="15 characters" autoCapitalize="characters" spellCheck={false} /></label>
+      <label className="field"><span>Address</span><input required minLength={3} maxLength={200} value={form.addressLine1} onChange={set("addressLine1")} autoComplete="address-line1" /></label>
+      <label className="field"><span>Address line 2 (optional)</span><input maxLength={200} value={form.addressLine2} onChange={set("addressLine2")} autoComplete="address-line2" /></label>
+      <div className="admin-form">
+        <label className="field"><span>City</span><input required minLength={2} maxLength={100} value={form.city} onChange={set("city")} autoComplete="address-level2" /></label>
+        <label className="field"><span>PIN code</span><input required inputMode="numeric" pattern="[1-9][0-9]{5}" maxLength={6} value={form.postalCode} onChange={set("postalCode")} autoComplete="postal-code" /></label>
+      </div>
+      <label className="field"><span>State</span><select required value={form.stateCode} onChange={set("stateCode")}>
+        <option value="">Choose</option>
+        {Object.entries(view.states).sort((a, b) => a[1].localeCompare(b[1])).map(([code, name]) => <option key={code} value={code}>{name}</option>)}
+      </select></label>
+      <p className="panel-description form-note">Your state decides how GST is shown: CGST and SGST within the same state as Zyva, IGST otherwise. Invoices already issued don&apos;t change.</p>
+      <div className="admin-inline">
+        <button className="button" disabled={saving}>{saving ? "Saving…" : "Save"}</button>
+        <button type="button" className="button secondary" onClick={() => { fill(view); setEditing(false); setStatus(null); }}>Cancel</button>
+      </div>
+    </form>}
+  </div>;
+}
+
+function Invoices({ orgId }: { orgId: string }) {
+  const [rows, setRows] = useState<Array<{ id: string; number: string; issuedAt: string; totalPaise: number }> | null>(null);
+  useEffect(() => { api<{ data: NonNullable<typeof rows> }>(`/organisations/${orgId}/billing/invoices`).then((r) => setRows(r.data)).catch(() => setRows([])); }, [orgId]);
+  return <div className="panel">
+    <div className="panel-title">Invoices</div>
+    {!rows && <p className="panel-description" role="status">Loading…</p>}
+    {rows?.length === 0 && <p className="panel-description">Each payment gets a GST invoice here.</p>}
+    {rows && rows.length > 0 && <div className="activity-list billing-invoices">{rows.map((r) => <div className="activity-item billing-invoice-row" key={r.id}>
+      <div><div className="activity-text"><a className="text-link" href={`/settings/billing/invoice?id=${r.id}`}><FileText size={14} aria-hidden style={{ verticalAlign: "-2px", marginRight: 6 }} /><span className="invoice-no">{r.number}</span></a></div>
+        <div className="activity-time">{day(r.issuedAt)}</div></div>
+      <div className="activity-text" style={{ fontVariantNumeric: "tabular-nums" }}>{inr(r.totalPaise)}</div>
+    </div>)}</div>}
   </div>;
 }

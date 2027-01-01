@@ -823,3 +823,65 @@ tr.muted td { color: var(--text-3); }
 .billing-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .billing-dialog-actions .button { width: auto; }
 .storefront-item { align-items: flex-start; gap: 12px; }
+
+/* GST invoice, on screen and printed (A4) */
+.invoice-page { max-width: 860px; margin: 0 auto; padding: 24px; }
+.invoice-tools { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 16px; }
+.invoice-back { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-2); text-decoration: none; transition: color .15s; }
+.invoice-back:hover { color: var(--text); }
+.invoice { background: #fff; color: #1d1f23; border: 1px solid var(--line-soft); border-radius: 12px; padding: 40px; font-size: 13px; line-height: 1.5; }
+.invoice-head { display: flex; justify-content: space-between; gap: 32px; padding-bottom: 24px; border-bottom: 1px solid #e3e5e9; }
+.invoice-party { display: flex; flex-direction: column; color: #4a4f57; }
+.invoice-party strong { color: #1d1f23; font-size: 14px; font-weight: 600; margin-bottom: 2px; }
+.invoice-title { text-align: right; }
+.invoice-title h1 { font-size: 20px; font-weight: 600; margin: 0 0 12px; }
+.invoice-title dl, .invoice-totals { margin: 0; }
+.invoice-title dl > div { display: flex; justify-content: flex-end; gap: 12px; }
+.invoice-title dt, .invoice-label { color: #6b7079; }
+.invoice-title dd { margin: 0; font-variant-numeric: tabular-nums; }
+.invoice-bill-to { padding: 20px 0; }
+.invoice-label { font-size: 12px; margin-bottom: 4px; }
+.invoice-lines { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.invoice-lines th { text-align: left; font-weight: 500; font-size: 12px; letter-spacing: 0; text-transform: none; color: #6b7079; background: none; padding: 8px 0; border-bottom: 1px solid #e3e5e9; }
+.invoice-lines td { color: #1d1f23; font-size: 13px; padding: 12px 0; border-bottom: 1px solid #eef0f3; vertical-align: top; white-space: normal; }
+.invoice-lines tbody tr:hover td { background: none; }
+.invoice-lines td.invoice-sac { color: #4a4f57; }
+.invoice-scroll { overflow-x: auto; }
+.invoice-lines th + th, .invoice-lines td + td { padding-left: 16px; }
+.invoice-lines .num { text-align: right; white-space: nowrap; }
+.invoice-totals { width: 280px; margin: 16px 0 0 auto; font-variant-numeric: tabular-nums; }
+.invoice-totals > div { display: flex; justify-content: space-between; padding: 4px 0; }
+.invoice-totals dt { color: #4a4f57; }
+.invoice-totals dd { margin: 0; }
+.invoice-totals .invoice-total { border-top: 1px solid #1d1f23; margin-top: 4px; padding-top: 8px; font-size: 15px; font-weight: 600; }
+.invoice-totals .invoice-total dt { color: #1d1f23; }
+.invoice-words { text-align: right; color: #4a4f57; margin: 8px 0 0; }
+.invoice-foot { display: flex; flex-direction: column; gap: 4px; margin-top: 32px; padding-top: 16px; border-top: 1px solid #e3e5e9; color: #6b7079; font-size: 12px; }
+.billing-invoices { margin-top: 8px; }
+.billing-invoice-row { justify-content: space-between; align-items: center; }
+.billing-address { display: flex; flex-direction: column; font-size: 13px; color: var(--text-2); }
+.billing-address strong { color: var(--text); font-weight: 600; }
+.invoice-no { font-variant-numeric: tabular-nums slashed-zero; letter-spacing: .01em; white-space: nowrap; }
+@media (max-width: 640px) {
+  .invoice { padding: 20px; }
+  .invoice-head { flex-direction: column; gap: 16px; }
+  .invoice-title { text-align: left; }
+  .invoice-title dl > div { justify-content: flex-start; }
+  .invoice-totals { width: 100%; }
+  .invoice-lines .invoice-sac { display: none; }
+  .invoice-tools .button { padding-inline: 12px; }
+}
+@media print {
+  @page { size: A4; margin: 16mm; }
+  body { background: #fff; }
+  .invoice-tools { display: none; }
+  .invoice-page { padding: 0; max-width: none; }
+  .invoice { border: 0; border-radius: 0; padding: 0; }
+}
+
+/* Help text above a form's buttons, and a warning on its own line */
+.form-note { margin: 4px 0 16px; }
+.setup-notice { margin: 8px 0 0; padding: 8px 12px; border-radius: 8px; font-size: 13px; color: #b42318; background: rgb(180 35 24 / .06); border: 1px solid rgb(180 35 24 / .14); }
+.admin-form.fit { grid-template-columns: repeat(2, minmax(0, 180px)); gap: 0 16px; }
+.admin-form.fit input { min-width: 0; width: 100%; box-sizing: border-box; }
+@media (max-width: 640px) { .admin-form.fit { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

@@ -7,6 +7,7 @@ import { DatabaseService } from "../core/database.service.js";
 import type { Ctx } from "../core/request-context.js";
 import { cashfreeConfigured, readStorefront, storefrontEntries } from "../core/storefront.js";
 import { parse } from "../core/validation.js";
+import { issueInvoice, readSeller } from "./invoices.js";
 import { applyOrder, decide, liveState, priceBasket, type Decision, type OrderLine, type Priced } from "./orders.js";
 
 export { RENEW_WINDOW_DAYS, type OrderLine } from "./orders.js";
@@ -55,7 +56,8 @@ export class PaymentsService {
     const { config } = await readStorefront();
     if (!config.enabled || config.checkout !== "SELF_SERVE" || !config.payments.enabled) throw new ConflictException({ code: "PAYMENTS_OFF", message: "Online payment isn't available. Contact Zyva to change your plan." });
     const mode: CashfreeMode = config.payments.mode;
-    if (!cashfreeConfigured(mode)) throw new HttpException({ code: "PAYMENTS_OFF", message: "Online payment isn't available right now. Please try again later." }, HttpStatus.SERVICE_UNAVAILABLE);
+    // Every payment gets a GST invoice, so none is taken before the seller's details are set.
+    if (!cashfreeConfigured(mode) || !await readSeller()) throw new HttpException({ code: "PAYMENTS_OFF", message: "Online payment isn't available right now. Please try again later." }, HttpStatus.SERVICE_UNAVAILABLE);
     const { entries } = await storefrontEntries(config);
     const priced = priceBasket(entries, basket);
     const state = await runAsSystem(() => liveState(prisma, organisationId));
@@ -230,7 +232,9 @@ export class PaymentsService {
       }
       const now = new Date();
       const paid = await tx.paymentOrder.update({ where: { id: order.id }, data: { status: "PAID", paidAt: now, ...(cfPaymentId ? { cfPaymentId } : {}) } });
-      return applyOrder(tx, paid, via, now);
+      const result = await applyOrder(tx, paid, via, now);
+      if (result === "applied") await issueInvoice(tx, paid, now);
+      return result;
     }));
   }
 }

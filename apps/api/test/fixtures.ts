@@ -106,7 +106,10 @@ export async function populateEveryTable(tenant: Tenant) {
     const subscription = await tx.subscription.create({ data: { organisationId: o, status: "ACTIVE", source: "COMPLIMENTARY", currentPeriodStart: new Date() } });
     await tx.subscriptionItem.create({ data: { subscriptionId: subscription.id, organisationId: o, itemId: catalogueItem.id, versionId: catalogueItem.versions[0]!.id, kind: "PLAN", code: catalogueItem.code, name: catalogueItem.name } });
     await tx.subscriptionChange.create({ data: { subscriptionId: subscription.id, organisationId: o, action: "created", toStatus: "ACTIVE", reason: "Fixture subscription" } });
-    await tx.paymentOrder.create({ data: { organisationId: o, orderId: `zc_fx_${tag}`, purpose: "NEW", mode: "TEST", interval: "MONTHLY", lines: [], netPaise: 10_000, gstPaise: 1_800, totalPaise: 11_800, gstRateBasisPoints: 1800, customerPhone: "9876543210", status: "CANCELLED" } });
+    const order = await tx.paymentOrder.create({ data: { organisationId: o, orderId: `zc_fx_${tag}`, purpose: "NEW", mode: "TEST", interval: "MONTHLY", lines: [], netPaise: 10_000, gstPaise: 1_800, totalPaise: 11_800, gstRateBasisPoints: 1800, customerPhone: "9876543210", status: "CANCELLED" } });
+    await tx.billingProfile.create({ data: { organisationId: o, legalName: `${tenant.label} Pvt Ltd`, addressLine1: "1 Test Road", city: "Bengaluru", stateCode: "29", postalCode: "560001" } });
+    // An invoice outside any real series (a 1999 "year"), so the numbering is not touched.
+    await tx.invoice.create({ data: { organisationId: o, paymentOrderId: order.id, number: `FX/${tag}`, financialYear: "1999-00", sequence: Math.floor(Math.random() * 1e9) + 1, seller: {}, buyer: {}, placeOfSupply: "29", taxSplit: "CGST_SGST", lines: [], taxablePaise: 10_000, cgstPaise: 900, sgstPaise: 900, igstPaise: 0, totalPaise: 11_800, gstRateBasisPoints: 1800 } });
     await tx.tenantAccessGrant.create({ data: { organisationId: o, userId: tenant.userId, reason: "Test access (fixture)", expiresAt: new Date(Date.now() + 60_000), endedAt: new Date() } });
     return customer;
   }));
@@ -114,7 +117,7 @@ export async function populateEveryTable(tenant: Tenant) {
 
 // Children before parents (foreign keys are ON DELETE RESTRICT).
 const TENANT_TABLES = [
-  "PaymentOrder", "SubscriptionChange", "SubscriptionItem", "Subscription", "OrganisationStatusChange", "OrganisationNote", "OrganisationLimitOverride", "TenantAccessGrant", "OutboxJob", "AuditLog", "LeadEvent", "Message", "Campaign", "MessageTemplate", "Appointment", "FollowUpTask",
+  "Invoice", "BillingProfile", "PaymentOrder", "SubscriptionChange", "SubscriptionItem", "Subscription", "OrganisationStatusChange", "OrganisationNote", "OrganisationLimitOverride", "TenantAccessGrant", "OutboxJob", "AuditLog", "LeadEvent", "Message", "Campaign", "MessageTemplate", "Appointment", "FollowUpTask",
   "ConsentRecord", "CustomerTag", "Tag", "Lead", "Customer", "LeadStage", "Pipeline", "LeadSource",
   "OrganisationWorkflow", "OrganisationModule", "OrganisationProfile",
   "CustomFieldDefinition", "AutomationRule", "SourceSpend", "ChannelConfig", "WebhookEndpoint", "ApiKey",

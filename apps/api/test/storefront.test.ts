@@ -10,6 +10,7 @@ import { createApp } from "../src/app.js";
 import { encryptSecret } from "../src/modules/core/crypto.js";
 import { hashPassword } from "../src/modules/core/password.js";
 import { quote, STOREFRONT_KEY } from "../src/modules/core/storefront.js";
+import { SELLER_KEY } from "../src/modules/billing/invoices.js";
 import { base32Decode, currentStep, hotp, newTotpSecret } from "../src/modules/core/totp.js";
 import { cleanupTenants, createMember, createTenant, trackPlatformRole, trackUser, type Tenant } from "./fixtures.js";
 
@@ -202,12 +203,21 @@ describe("setting up the page", () => {
   test("payments can be switched on once the server has the keys for that mode", async () => {
     process.env.CASHFREE_TEST_APP_ID = "test-app";
     process.env.CASHFREE_TEST_SECRET_KEY = "test-secret";
+    const savedSeller = await runAsSystem(() => prisma.platformSetting.findUnique({ where: { key: SELLER_KEY } }));
     try {
+      // Every payment gets a GST invoice: not without the seller's details.
+      await runAsSystem(() => prisma.platformSetting.deleteMany({ where: { key: SELLER_KEY } }));
+      assert.match(JSON.stringify((await save(base({ checkout: "SELF_SERVE", payments: { enabled: true, mode: "TEST" } }))).body), /invoice details/, "no seller details");
+      await runAsSystem(() => prisma.platformSetting.create({ data: { key: SELLER_KEY, value: { legalName: "Zyva Test Technologies Pvt Ltd", gstin: "29AAACZ1234C1ZN", addressLine1: "2 MG Road", city: "Bengaluru", stateCode: "29", postalCode: "560001", sac: "998314", invoicePrefix: "ZT" } } }));
       assert.equal(await status(save(base({ payments: { enabled: true, mode: "LIVE" } }))), 400, "no live keys");
       const view = ok(await save(base({ checkout: "SELF_SERVE", payments: { enabled: true, mode: "TEST" } })), "test mode");
       assert.deepEqual(view.cashfree, { TEST: true, LIVE: false });
       assert.ok(!JSON.stringify(view).includes("test-secret"), "keys never leave the server");
     } finally {
+      await runAsSystem(async () => {
+        await prisma.platformSetting.deleteMany({ where: { key: SELLER_KEY } });
+        if (savedSeller) await prisma.platformSetting.create({ data: { key: SELLER_KEY, value: savedSeller.value as object } });
+      });
       delete process.env.CASHFREE_TEST_APP_ID;
       delete process.env.CASHFREE_TEST_SECRET_KEY;
     }
