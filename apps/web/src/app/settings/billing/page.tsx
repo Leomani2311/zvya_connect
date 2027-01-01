@@ -16,7 +16,8 @@ type Billing = {
   storefront: null | { headline: string; description: string; termsNote: string; intervals: "MONTHLY" | "ANNUAL" | "BOTH"; annualSavingsLabel: string; checkout: "SELF_SERVE" | "CONTACT_SALES"; contactEmail: string; paymentsAvailable: boolean; items: Entry[] };
 };
 
-const inr = (paise: number) => `₹${(paise / 100).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+/** One money format on this page: rupees with paise, Indian digit grouping. */
+const inr = (paise: number) => `₹${(paise / 100).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const day = (iso: string | null) => iso ? new Date(iso).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" }) : "";
 const per = (interval: Interval) => interval === "MONTHLY" ? "month" : "year";
 const SOURCE: Record<string, string> = { TRIAL: "Free trial", COMPLIMENTARY: "Complimentary", MANUAL: "Paid" };
@@ -38,11 +39,11 @@ export default function BillingPage() {
   }, [orgId]);
 
   return <AppShell section="Plan & billing">
-    <div className="page-head"><div><div className="eyebrow">Manage</div><h1>Plan &amp; billing</h1><p className="subhead">Your subscription, what you are using, and the plans available.</p></div></div>
+    <div className="page-head"><div><div className="eyebrow">Manage</div><h1>Plan &amp; billing</h1><p className="subhead">Your subscription, what you are using and the plans available</p></div></div>
     {error && <div className="error-box" role="alert" style={{ marginBottom: 14 }}>{/permission/i.test(error) ? "Only people who manage billing can see this page. Ask your workspace owner." : error}</div>}
     {!data && !error && <div className="panel" role="status">Loading…</div>}
     {data && <>
-      <section className="content-grid">
+      <section className="content-grid billing-top">
         <Current data={data} />
         <div className="panel">
           <div className="panel-title">Usage</div>
@@ -51,7 +52,7 @@ export default function BillingPage() {
         </div>
       </section>
       {data.storefront ? <Offer store={data.storefront} interval={interval} setInterval={setInterval} />
-        : <section className="panel" style={{ marginTop: 16 }}><p className="panel-description">To change your plan, contact Zyva support.</p></section>}
+        : <section className="panel" style={{ marginTop: 16 }}><p className="panel-description">To change your plan, contact Zyva support</p></section>}
     </>}
   </AppShell>;
 }
@@ -72,7 +73,7 @@ function Current({ data }: { data: Billing }) {
         : s.currentPeriodEnd ? <>{SOURCE[s.source] ?? ""} · {s.cancelAtPeriodEnd ? "ends" : s.source === "MANUAL" ? "renews" : "until"} {day(s.currentPeriodEnd)}.</>
         : <>{SOURCE[s.source] ?? ""}, with no end date.</>}
     </p>
-    {extras.length > 0 && !ended && <ul className="billing-list">{extras.map((e) => <li key={e.name}><Check size={14} /> {e.name}{e.quantity > 1 ? ` × ${e.quantity}` : ""}</li>)}</ul>}
+    {extras.length > 0 && !ended && <ul className="billing-list">{extras.map((e) => <li key={e.name}><Check size={16} strokeWidth={1.5} /> {e.name}{e.quantity > 1 ? ` × ${e.quantity}` : ""}</li>)}</ul>}
   </div>;
 }
 
@@ -94,38 +95,45 @@ function Offer({ store, interval, setInterval }: { store: NonNullable<Billing["s
   return <section style={{ marginTop: 16 }}>
     <div className="billing-offer-head">
       <div><h2>{store.headline}</h2>{store.description && <p className="panel-description">{store.description}</p>}</div>
-      {store.intervals === "BOTH" && periods.size > 1 && <div className="tab-row" role="tablist" aria-label="Billing period">
-        {(["MONTHLY", "ANNUAL"] as const).map((i) => <button key={i} role="tab" aria-selected={interval === i} className={`chip-button ${interval === i ? "active" : ""}`} onClick={() => setInterval(i)}>
-          {i === "MONTHLY" ? "Monthly" : "Yearly"}{i === "ANNUAL" && store.annualSavingsLabel ? ` · ${store.annualSavingsLabel}` : ""}</button>)}
+      {store.intervals === "BOTH" && periods.size > 1 && <div className="segmented" role="radiogroup" aria-label="Billing period">
+        {(["MONTHLY", "ANNUAL"] as const).map((i) => <button key={i} role="radio" aria-checked={interval === i} className={interval === i ? "on" : ""} onClick={() => setInterval(i)}>
+          {i === "MONTHLY" ? "Monthly" : "Yearly"}{i === "ANNUAL" && store.annualSavingsLabel ? <span className="segmented-note">{store.annualSavingsLabel}</span> : null}</button>)}
       </div>}
     </div>
     <div className="billing-grid">{plans.map((e) => <Card key={e.itemId} entry={e} quote={quoteFor(e)} interval={interval} store={store} />)}</div>
     {extras.length > 0 && <>
       <h3 className="billing-subhead">Add to your plan</h3>
-      <div className="billing-grid small">{extras.map((e) => <Card key={e.itemId} entry={e} quote={quoteFor(e)} interval={interval} store={store} />)}</div>
+      <div className="billing-grid small">{extras.map((e) => <Card key={e.itemId} entry={e} quote={quoteFor(e)} interval={interval} store={store} compact />)}</div>
     </>}
     {store.termsNote && <p className="panel-description" style={{ marginTop: 14 }}>{store.termsNote}</p>}
   </section>;
 }
 
-function Card({ entry, quote, interval, store }: { entry: Entry; quote: Quote | undefined; interval: Interval; store: NonNullable<Billing["storefront"]> }) {
+function Card({ entry, quote, interval, store, compact = false }: { entry: Entry; quote: Quote | undefined; interval: Interval; store: NonNullable<Billing["storefront"]>; compact?: boolean }) {
   const mail = `mailto:${store.contactEmail}?subject=${encodeURIComponent(`Plan change: ${entry.name}`)}`;
-  return <div className={`panel billing-card ${entry.recommended ? "recommended" : ""}`}>
+  const label = entry.badge || (entry.recommended ? "Recommended" : "");
+  return <div className={`panel billing-card ${entry.recommended ? "recommended" : ""} ${compact ? "compact" : ""}`}>
     <div className="billing-card-top">
       <strong>{entry.name}</strong>
-      {(entry.recommended || entry.badge) && <span className="badge blue">{entry.badge || "Recommended"}</span>}
+      {label && <span className="billing-card-label">{label}</span>}
     </div>
     {entry.description && <p className="panel-description">{entry.description}</p>}
     {quote ? <div className="billing-price">
-      <span className="billing-amount">{inr(quote.totalPaise)}</span><span className="muted"> / {per(quote.interval)}</span>
-      <div className="billing-tax">{inr(quote.netPaise)} + {inr(quote.gstPaise)} GST ({quote.gstRateBasisPoints / 100}%)</div>
-      {quote.interval === "ANNUAL" && entry.annualSavingsPaise ? <div className="billing-tax">Saves {inr(entry.annualSavingsPaise)} a year against monthly</div> : null}
-    </div> : <p className="panel-description">Not offered {interval === "MONTHLY" ? "monthly" : "yearly"}.</p>}
-    {entry.highlights.length > 0 && <ul className="billing-list">{entry.highlights.map((h) => <li key={h}><Check size={14} /> {h}</li>)}</ul>}
+      <div><span className="billing-amount">{inr(quote.totalPaise)}</span><span className="billing-per"> a {per(quote.interval)}</span></div>
+      {/* The receipt line: what the total is made of */}
+      <dl className="billing-receipt">
+        <div><dt>{quote.taxInclusive ? "Price before GST" : "Price"}</dt><dd>{inr(quote.netPaise)}</dd></div>
+        <div><dt>GST {quote.gstRateBasisPoints / 100}%</dt><dd>{inr(quote.gstPaise)}</dd></div>
+      </dl>
+      {quote.interval === "ANNUAL" && entry.annualSavingsPaise ? <div className="billing-saving">{inr(entry.annualSavingsPaise)} less than 12 monthly payments</div> : null}
+    </div> : <p className="panel-description">Not offered {interval === "MONTHLY" ? "monthly" : "yearly"}</p>}
+    {entry.highlights.length > 0 && <ul className="billing-list">{entry.highlights.map((h) => <li key={h}><Check size={16} strokeWidth={1.5} /> {h}</li>)}</ul>}
     <div className="billing-action">
       {store.checkout === "CONTACT_SALES"
-        ? <a className="button secondary" href={mail}><Mail size={14} /> Contact us</a>
-        : <button className="button" disabled={!store.paymentsAvailable} title={store.paymentsAvailable ? undefined : "Online payment isn't available yet"}><CreditCard size={14} /> {store.paymentsAvailable ? "Choose" : "Online payment coming soon"}</button>}
+        ? <a className="button secondary" href={mail}><Mail size={16} strokeWidth={1.5} /> Contact us</a>
+        : store.paymentsAvailable
+          ? <button className="button"><CreditCard size={16} strokeWidth={1.5} /> Choose</button>
+          : <><button className="button secondary" disabled aria-describedby={`soon-${entry.itemId}`}>Pay online soon</button><div id={`soon-${entry.itemId}`} className="billing-hint">Contact Zyva support to change your plan meanwhile</div></>}
     </div>
   </div>;
 }
