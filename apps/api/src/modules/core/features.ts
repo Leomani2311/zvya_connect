@@ -2,6 +2,7 @@ import { ForbiddenException } from "@nestjs/common";
 import { Reflector } from "@nestjs/core";
 import { prisma, runAsSystem } from "@zyva/database";
 import { featuresOffByModules } from "../onboarding/recommend.js";
+import { FEATURE_ENTRIES } from "./entitlement-registry.js";
 
 /**
  * Product areas a platform admin can switch on or off, for every organisation (the default) or for
@@ -12,17 +13,8 @@ import { featuresOffByModules } from "../onboarding/recommend.js";
  * that a module governs (PlatformModule.featureKeys) is on only while one of its modules is enabled.
  * Organisations without a template profile are not affected by modules.
  */
-export const FEATURES = {
-  appointments: { label: "Appointments", description: "Booking appointments against staff shifts" },
-  messaging: { label: "Messaging", description: "One-to-one email, SMS and WhatsApp messages, templates and channels" },
-  campaigns: { label: "Campaigns", description: "Bulk messages to a filtered audience" },
-  automation: { label: "Automation", description: "Rules that act when a lead is created or moves stage" },
-  reports: { label: "Reports", description: "Funnel, source, team and appointment reports" },
-  aiInsights: { label: "AI insights", description: "AI summaries on the Reports page" },
-  importExport: { label: "Import and export", description: "CSV import and export of customers" },
-  leadCapture: { label: "Website enquiry form", description: "Public lead-capture form and QR code" },
-  openApi: { label: "Open API", description: "API keys for other systems to create and read leads" },
-} as const;
+/** The on/off entries of the entitlement registry (entitlement-registry.ts), which defines them. */
+export const FEATURES = FEATURE_ENTRIES;
 
 export type FeatureKey = keyof typeof FEATURES;
 export const FEATURE_KEYS = Object.keys(FEATURES) as FeatureKey[];

@@ -66,6 +66,8 @@ Module gating reuses the feature switches rather than adding a second permission
 - the organisation's own override allows it;
 - for organisations created from a template, at least one enabled module governs it (`PlatformModule.featureKeys`).
 
+Every key an organisation can be entitled to is listed once, in the entitlement registry (`core/entitlement-registry.ts`): on/off features, capacities (members, customers, branches) and monthly allowances (messages, AI credits), each with a stable camelCase key, a type and whether the server enforces it yet. The feature switches are the registry's features. Keys are stored in overrides, defaults and module definitions, so they are never renamed or reused. A test checks the catalogue file against the registry, and the API logs an error at start-up for any module in the database that names an unknown key.
+
 `organisationFeatures()` computes this for `TenantGuard`, the API-key guard, the public enquiry form and the automation engine, so a switched-off module is refused on the server, not just hidden in the UI. Organisations without a template profile are unaffected.
 
 ```mermaid

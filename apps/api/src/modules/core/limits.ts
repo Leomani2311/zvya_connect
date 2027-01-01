@@ -1,8 +1,10 @@
 import { HttpException, HttpStatus } from "@nestjs/common";
 import type { Prisma } from "@zyva/database";
+import type { LimitKey } from "./entitlement-registry.js";
 
 type Db = Pick<Prisma.TransactionClient, "organisation" | "plan" | "membership" | "customer">;
-export type LimitKind = "users" | "customers";
+/** The registry's limits that are enforced today (the rest are listed but not yet checked). */
+export type LimitKind = Extract<LimitKey, "users" | "customers">;
 
 /** Members counted against a plan's user limit: active members and pending invitations. */
 export const countUsers = (db: Pick<Prisma.TransactionClient, "membership">, organisationId: string) =>

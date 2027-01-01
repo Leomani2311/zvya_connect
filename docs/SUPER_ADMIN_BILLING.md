@@ -382,3 +382,21 @@ snapshot, never dropping tables.
 - **Migration.** `20261231095153_organisation_management`, with the rollback script
   `sql/rollback/20261231095153_organisation_management.sql`. The rollback deletes notes,
   support owners and the status history. Status changes also stay in the platform audit log.
+
+### Sprint 4: catalogue and pricing (in progress)
+
+Order decided on 2027-01-01: registry first (the toolkit's `CLAUDE.md` order), then one
+entitlement check, then super admin views and limit overrides, then the catalogue with clearly
+marked placeholder plans and prices. Each phase needs its own go-ahead.
+
+- **4a. Entitlement registry (done).** `core/entitlement-registry.ts` lists every entitlement:
+  - 9 on/off features. These are the existing switches: same keys and labels.
+  - Capacities: `users`, `customers`, `branches`.
+  - Monthly allowances: `messagesPerMonth`, `aiCreditsPerMonth`.
+
+  `enforced` is true only where the server checks it today: all features, plus `users` and
+  `customers`. The others are listed so plans can name them, and limit nothing yet.
+  `catalogueProblems()` reports modules that govern an unknown key or depend on a missing
+  module. A test runs it on the catalogue file and on the database, and the API logs any
+  problems at start-up without refusing to start. No migration, no API change, and no change
+  in behaviour.
