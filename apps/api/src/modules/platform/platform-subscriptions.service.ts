@@ -10,8 +10,8 @@ import type { Admin } from "./platform.service.js";
 type Status = "TRIALING" | "ACTIVE" | "PAST_DUE" | "CANCELLED" | "EXPIRED";
 type Tx = Prisma.TransactionClient;
 
-/** Trials last 30 days, with no card (decided 2027-01-01). */
-export const TRIAL_DAYS = 30;
+import { TRIAL_DAYS } from "../core/subscription-lifecycle.js";
+export { TRIAL_DAYS };
 export const LIVE_STATUSES = ["TRIALING", "ACTIVE", "PAST_DUE"] as const satisfies readonly Status[];
 
 /** The state machine; the database checks the same transitions (zyva_subscription_rules). */

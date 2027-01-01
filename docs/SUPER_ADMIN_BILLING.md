@@ -544,3 +544,34 @@ marked placeholder plans and prices. Each phase needs its own go-ahead.
   - **Performance:** the terms are read on each guarded request (one query, plus the core-module
     list). If it becomes a cost, add a short per-process cache, like the feature defaults have.
   - **Roll back:** deploy the 5a build. No schema change.
+- **Change of plan (2027-01-01): Cashfree.** Online payment uses the Cashfree Payment Gateway.
+  Customers pay for each period at checkout; there is no auto-debit mandate. Paid features
+  switch on only after Cashfree's signed webhook arrives and the order is checked with Cashfree's
+  order API. The customer-facing subscription page is set up by admins:
+  - which plans and extras appear, in what order, and which one is recommended;
+  - the texts;
+  - the billing options: monthly, annual or both, and whether customers can pay themselves or
+    must contact sales;
+  - online payment on or off, and test or live mode.
+
+  The rest of Sprint 5: 5d is that page's setup and the customer's Plan & billing page; 5e is
+  Cashfree checkout, renewals and the manual-payment fallback. There are no sandbox keys yet, so
+  tests use simulated Cashfree responses.
+- **5c. 30-day trial for new organisations (done).**
+  - **Setting:** the trial plan is chosen under Plans & settings and stored in the
+    `billing.trialPlan` platform setting (`settings.manage`, audited). Only a sellable plan can be
+    chosen: active, not a placeholder, with a published version.
+  - **Sign-up:** onboarding starts the trial inside the transaction that creates the organisation
+    (`startSignupTrial`). The log records it as the system. No trial starts when no plan is
+    chosen, or when the chosen plan can no longer be sold; the console warns about the second
+    case. The organisation then keeps the legacy rules. Organisations that admins create get a
+    subscription from an admin.
+  - **Period end** (`expireDueSubscriptions`, run by the worker every 5 minutes):
+    - A subscription set to end with its period is cancelled.
+    - Trials and complimentary subscriptions expire.
+    - An active paid subscription becomes past due. The grace period and renewal come in 5e.
+    - Each move is a guarded update in its own transaction, so it is safe with several workers and
+      when run again. Features and limits don't wait for it: a period that has run out already
+      counts as lapsed.
+  - **No schema change.** To roll back, deploy the 5b build; clearing the trial plan stops new
+    trials.

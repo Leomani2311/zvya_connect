@@ -15,6 +15,7 @@ import { enqueue, sealToken } from "../jobs/jobs.js";
 import { adminEmailDomain, idleMinutes, platformAccessFor, sessionHours, type PlatformPermission } from "./platform-access.js";
 import { assertSuperAdminRemains, endPlatformAccess } from "./platform-admins.service.js";
 import { entitlementsFor } from "../core/entitlements.js";
+import { sellablePlanWhere, TRIAL_DAYS, TRIAL_PLAN_KEY, trialPlan } from "../core/subscription-lifecycle.js";
 import { recordPlatformAudit, type PlatformActor } from "./platform-audit.js";
 
 /** The acting admin: who, from where, and what they may do (organisationIds null: every organisation). */
@@ -115,6 +116,8 @@ const PlanInput = z.object({
 const SettingsInput = z.object({
   featureDefaults: z.record(z.string(), z.boolean()).refine((value) => Object.keys(value).every(isFeatureKey), "Unknown feature").optional(),
   registrationOpen: z.boolean().optional(),
+  /** The plan new organisations trial for 30 days; null: no trials. Must be sellable. */
+  trialPlanItemId: z.uuid().nullable().optional(),
 });
 const UserAction = z.enum(["suspend", "reactivate", "delete", "restore", "logout", "unlock", "password-reset"]);
 
@@ -508,14 +511,21 @@ export class PlatformService {
 
   async settings() {
     const [rows, plans] = await Promise.all([
-      this.db.client.platformSetting.findMany({ where: { key: { in: [FEATURE_DEFAULTS_KEY, REGISTRATION_OPEN_KEY] } } }),
+      this.db.client.platformSetting.findMany({ where: { key: { in: [FEATURE_DEFAULTS_KEY, REGISTRATION_OPEN_KEY, TRIAL_PLAN_KEY] } } }),
       this.db.client.plan.findMany({ orderBy: [{ active: "desc" }, { priceMonthlyPaise: "asc" }], include: { _count: { select: { organisations: true } } } }),
     ]);
     const value = (key: string) => rows.find((r) => r.key === key)?.value;
     const defaults = { ...Object.fromEntries(FEATURE_KEYS.map((k) => [k, true])), ...toFeaturePartial(value(FEATURE_DEFAULTS_KEY)) };
+    const [trial, trialOptions] = await Promise.all([
+      trialPlan(this.db.client),
+      this.db.client.catalogueItem.findMany({ where: sellablePlanWhere(), orderBy: { position: "asc" }, select: { id: true, code: true, name: true } }),
+    ]);
+    const chosen = (value(TRIAL_PLAN_KEY) as { planItemId?: string } | undefined)?.planItemId ?? null;
     return {
       features: FEATURE_KEYS.map((key) => ({ key, ...FEATURES[key], enabledByDefault: defaults[key] })),
       registrationOpen: value(REGISTRATION_OPEN_KEY) !== false,
+      // trial.plan null with a planItemId: the chosen plan is no longer sellable, so no trials start.
+      trial: { days: TRIAL_DAYS, planItemId: chosen, plan: trial ? { id: trial.id, code: trial.code, name: trial.name } : null, options: trialOptions },
       plans: plans.map(({ _count, ...plan }) => ({ ...plan, organisations: _count.organisations })),
     };
   }
@@ -527,6 +537,13 @@ export class PlatformService {
         const current = toFeaturePartial((await tx.platformSetting.findUnique({ where: { key: FEATURE_DEFAULTS_KEY } }))?.value);
         const value = { ...current, ...data.featureDefaults };
         await tx.platformSetting.upsert({ where: { key: FEATURE_DEFAULTS_KEY }, create: { key: FEATURE_DEFAULTS_KEY, value, updatedById: actor.userId }, update: { value, updatedById: actor.userId } });
+      }
+      if (data.trialPlanItemId !== undefined) {
+        if (data.trialPlanItemId && !await tx.catalogueItem.count({ where: sellablePlanWhere(data.trialPlanItemId) })) {
+          throw new BadRequestException("Choose an active plan (not a placeholder) with a published version");
+        }
+        const value = { planItemId: data.trialPlanItemId };
+        await tx.platformSetting.upsert({ where: { key: TRIAL_PLAN_KEY }, create: { key: TRIAL_PLAN_KEY, value, updatedById: actor.userId }, update: { value, updatedById: actor.userId } });
       }
       if (data.registrationOpen !== undefined) {
         await tx.platformSetting.upsert({ where: { key: REGISTRATION_OPEN_KEY }, create: { key: REGISTRATION_OPEN_KEY, value: data.registrationOpen, updatedById: actor.userId }, update: { value: data.registrationOpen, updatedById: actor.userId } });

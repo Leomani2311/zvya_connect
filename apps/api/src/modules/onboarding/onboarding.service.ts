@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from "@nestjs/common";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import { startSignupTrial } from "../core/subscription-lifecycle.js";
 import { runAsSystem, type Prisma } from "@zyva/database";
 import { REGISTRATION_OPEN_KEY } from "../auth/auth.service.js";
 import { AuditService } from "../core/audit.service.js";
@@ -258,6 +259,9 @@ export class OnboardingService {
         integrations: recommendation.integrations, settings,
       } as unknown as Prisma.InputJsonValue,
     } });
+
+    // The 30-day trial of the plan chosen under Plans & settings (none chosen: legacy rules, as before).
+    await startSignupTrial(tx, organisationId, userId);
 
     await tx.organisationModule.createMany({ data: [
       ...selection.enabled.map((moduleKey) => ({ organisationId, moduleKey, status: "ENABLED" as const, changedById: userId })),

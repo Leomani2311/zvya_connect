@@ -72,6 +72,14 @@ channel settings for each batch, just before sending. Consent withdrawn after a 
 respected, and so is a deleted customer or a channel switched off. The API also checks consent when
 a message is queued, so a blocked message is reported at once.
 
+## Subscription sweep
+
+Besides queued jobs, each worker checks every 5 minutes for subscriptions whose period has ended,
+and moves them on: trials and complimentary subscriptions expire, those set to end are cancelled,
+and paid ones become past due (`core/subscription-lifecycle.ts`). Each change is a guarded update,
+so several workers can run the sweep at once. Features and limits don't depend on it: a period
+that has run out already counts as lapsed.
+
 ## Settings
 
 | Variable | Default | Meaning |

@@ -6,7 +6,10 @@ import { PlatformShell, can, rupees, usePlatformAdmin, useNotice } from "@/compo
 import { api } from "@/lib/api";
 
 type Plan = { id: string; code: string; name: string; priceMonthlyPaise: number; maxUsers: number | null; maxCustomers: number | null; active: boolean; organisations: number };
-type Settings = { features: Array<{ key: string; label: string; description: string; enabledByDefault: boolean }>; registrationOpen: boolean; plans: Plan[] };
+type Settings = {
+  features: Array<{ key: string; label: string; description: string; enabledByDefault: boolean }>; registrationOpen: boolean; plans: Plan[];
+  trial: { days: number; planItemId: string | null; plan: { id: string; name: string } | null; options: Array<{ id: string; code: string; name: string }> };
+};
 
 export default function SettingsPage() {
   return <PlatformShell title="Plans & settings" eyebrow="Platform" permission="tenants.view"><PlatformSettings /></PlatformShell>;
@@ -38,6 +41,14 @@ function PlatformSettings() {
         <div className="panel-title">Sign-up</div>
         <div className="mod-row"><span className="onb-option-text"><strong>New accounts and organisations</strong><small>When closed, nobody can sign up or create an organisation through onboarding. Invitations still work.</small></span>
           <input type="checkbox" className="onb-switch" disabled={!settingsOk} checked={data.registrationOpen} onChange={() => void patch({ registrationOpen: !data.registrationOpen }, data.registrationOpen ? "Sign-up closed." : "Sign-up opened.")} aria-label="Sign-up open" /></div>
+        <div className="panel-title" style={{ marginTop: 18 }}>Free trial</div>
+        <p className="panel-description">Organisations that sign up get {data.trial.days} days of this plan, with no card. When it ends they keep core modules and their data. Only active plans that aren&apos;t placeholders can be chosen (Plans &amp; pricing).</p>
+        {data.trial.planItemId && !data.trial.plan && <p className="panel-description danger-text">The chosen plan can no longer be sold, so no trials start. Choose another.</p>}
+        <label className="field"><span>Trial plan</span>
+          <select disabled={!settingsOk} value={data.trial.plan?.id ?? ""} onChange={(e) => void patch({ trialPlanItemId: e.target.value || null }, e.target.value ? `New organisations now get a ${data.trial.days}-day trial of ${data.trial.options.find((o) => o.id === e.target.value)?.name}.` : "New organisations no longer get a trial.")}>
+            <option value="">No trial (legacy rules)</option>
+            {data.trial.options.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+          </select></label>
       </div>
       <div className="panel">
         <div className="panel-title">Feature defaults</div>
