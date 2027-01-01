@@ -1,4 +1,5 @@
 import { SubscriptionSweeper } from "../core/subscription-lifecycle.js";
+import { reconcilePendingRefunds } from "../billing/refunds.js";
 import { queueRenewalReminders, switchDueRenewals } from "../billing/orders.js";
 import { Inject, Injectable, Logger, Module, type BeforeApplicationShutdown } from "@nestjs/common";
 import { EmailService } from "../auth/email.service.js";
@@ -22,6 +23,7 @@ export class WorkerRunner implements BeforeApplicationShutdown {
   private readonly sweeper = new SubscriptionSweeper(5 * 60_000, [
     { name: "renewal switches", run: () => switchDueRenewals() },
     { name: "renewal reminders", run: () => queueRenewalReminders() },
+    { name: "refund checks", run: () => reconcilePendingRefunds() },
   ]);
   constructor(private readonly worker: JobWorker, private readonly outbox: OutboxRelay, @Inject(JOB_QUEUE) private readonly queue: { name: string }) {}
 

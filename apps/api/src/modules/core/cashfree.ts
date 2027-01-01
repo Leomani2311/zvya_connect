@@ -26,9 +26,17 @@ export type CreateOrderInput = {
 };
 export type CashfreeOrder = { cfOrderId: string; orderId: string; orderStatus: string; amountPaise: number; currency: string; paymentSessionId: string | null };
 
+export type CreateRefundInput = { orderId: string; refundId: string; amountRupees: string; note: string; idempotencyKey: string };
+/** refund_status: SUCCESS (money returned), CANCELLED or REJECTED (not returned), otherwise still in progress. */
+export type CashfreeRefund = { cfRefundId: string; refundId: string; orderId: string; amountPaise: number; status: string; description: string | null };
+
 export interface CashfreeClient {
   createOrder(mode: CashfreeMode, input: CreateOrderInput): Promise<CashfreeOrder>;
   getOrder(mode: CashfreeMode, orderId: string): Promise<CashfreeOrder>;
+  /** POST /orders/{order_id}/refunds (docs: api-reference/payments/latest/refunds/create). */
+  createRefund(mode: CashfreeMode, input: CreateRefundInput): Promise<CashfreeRefund>;
+  /** GET /orders/{order_id}/refunds/{refund_id}. */
+  getRefund(mode: CashfreeMode, orderId: string, refundId: string): Promise<CashfreeRefund>;
 }
 
 export class CashfreeError extends Error {
@@ -58,6 +66,14 @@ function toOrder(body: Record<string, unknown>): CashfreeOrder {
   };
 }
 
+function toRefund(body: Record<string, unknown>): CashfreeRefund {
+  return {
+    cfRefundId: String(body.cf_refund_id ?? ""), refundId: String(body.refund_id ?? ""), orderId: String(body.order_id ?? ""),
+    amountPaise: rupeesToPaise(body.refund_amount), status: String(body.refund_status ?? ""),
+    description: typeof body.status_description === "string" ? body.status_description.slice(0, 300) : null,
+  };
+}
+
 /** The real client: HTTPS to Cashfree, 15 s timeout. Error bodies are reduced to their code and message. */
 export const httpCashfree: CashfreeClient = {
   async createOrder(mode, input) {
@@ -71,6 +87,13 @@ export const httpCashfree: CashfreeClient = {
   },
   async getOrder(mode, orderId) {
     return toOrder(await request(mode, "GET", `/orders/${encodeURIComponent(orderId)}`));
+  },
+  async createRefund(mode, input) {
+    const body = { refund_amount: Number(input.amountRupees), refund_id: input.refundId, refund_note: input.note, refund_speed: "STANDARD" };
+    return toRefund(await request(mode, "POST", `/orders/${encodeURIComponent(input.orderId)}/refunds`, body, input.idempotencyKey));
+  },
+  async getRefund(mode, orderId, refundId) {
+    return toRefund(await request(mode, "GET", `/orders/${encodeURIComponent(orderId)}/refunds/${encodeURIComponent(refundId)}`));
   },
 };
 

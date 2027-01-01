@@ -14,7 +14,8 @@ import { encryptSecret } from "../src/modules/core/crypto.js";
 import { hashPassword } from "../src/modules/core/password.js";
 import { base32Decode, currentStep, hotp, newTotpSecret } from "../src/modules/core/totp.js";
 import { EmailJobs } from "../src/modules/jobs/email-jobs.js";
-import { CashfreeError, rupeesToPaise, useCashfreeClient, type CashfreeClient, type CashfreeOrder, type CreateOrderInput } from "../src/modules/core/cashfree.js";
+import { CashfreeError, rupeesToPaise, useCashfreeClient, type CashfreeClient, type CashfreeOrder, type CreateOrderInput, type CreateRefundInput } from "../src/modules/core/cashfree.js";
+import { reconcilePendingRefunds } from "../src/modules/billing/refunds.js";
 import { STOREFRONT_KEY } from "../src/modules/core/storefront.js";
 import { subscriptionTerms } from "../src/modules/core/subscription-terms.js";
 import { cleanupTenants, createMember, createTenant, trackPlatformRole, trackUser, type Tenant } from "./fixtures.js";
@@ -35,7 +36,26 @@ type Remote = { orderId: string; amountPaise: number; status: string; currency: 
 const remote = new Map<string, Remote>();
 const created: CreateOrderInput[] = [];
 let failCreate = false;
+type RemoteRefund = { orderId: string; refundId: string; amountPaise: number; status: string };
+const remoteRefunds = new Map<string, RemoteRefund>();
+const refundCalls: CreateRefundInput[] = [];
+/** How the simulated Cashfree answers the next refund: its status, or a refusal (400) or an outage (500). */
+let refundAnswer: "PENDING" | "SUCCESS" | "REFUSE" | "DOWN" = "PENDING";
+const refundView = (r: RemoteRefund) => ({ cfRefundId: `cfr_${r.refundId}`, refundId: r.refundId, orderId: r.orderId, amountPaise: r.amountPaise, status: r.status, description: r.status === "SUCCESS" ? "Refund processed" : null });
 const fake: CashfreeClient = {
+  async createRefund(_mode, input) {
+    refundCalls.push(input);
+    if (refundAnswer === "REFUSE") throw new CashfreeError("refund amount is more than the amount paid", 400, "refund_invalid");
+    if (refundAnswer === "DOWN") throw new CashfreeError("Cashfree down", 502, null);
+    const r = { orderId: input.orderId, refundId: input.refundId, amountPaise: rupeesToPaise(input.amountRupees), status: refundAnswer };
+    remoteRefunds.set(input.refundId, r);
+    return refundView(r);
+  },
+  async getRefund(_mode, _orderId, refundId) {
+    const r = remoteRefunds.get(refundId);
+    if (!r) throw new CashfreeError("refund not found", 404, "refund_not_found");
+    return refundView(r);
+  },
   async createOrder(_mode, input) {
     if (failCreate) throw new CashfreeError("Cashfree down", 500, "internal_error");
     created.push(input);
@@ -131,7 +151,7 @@ before(async () => {
   addon = await sellable("ADDON", 10_000);
   hidden = await sellable("PLAN", 100);
 });
-beforeEach(async () => { failCreate = false; await setPage(page()); await setSeller(SELLER); });
+beforeEach(async () => { failCreate = false; refundAnswer = "PENDING"; await setPage(page()); await setSeller(SELLER); });
 
 after(async () => {
   await app?.close();
@@ -749,3 +769,158 @@ describe("GST invoices", () => {
     assert.equal(await runAsSystem(() => prisma.platformAuditLog.count({ where: { action: "platform.invoice_seller_updated", actorUserId: admin.userId } })), 1);
   });
 });
+
+// ---------- Sprint 7: refunds and credit notes ----------
+
+const paidOrder = (t: Tenant) => runAsSystem(() => prisma.paymentOrder.findFirstOrThrow({ where: { organisationId: t.organisationId, status: "PAID" }, orderBy: { createdAt: "desc" } }));
+const refundsOf = (t: Tenant) => runAsSystem(() => prisma.refund.findMany({ where: { organisationId: t.organisationId }, orderBy: { createdAt: "asc" } }));
+const notesOf = (t: Tenant) => runAsSystem(() => prisma.creditNote.findMany({ where: { organisationId: t.organisationId }, orderBy: { sequence: "asc" } }));
+const refundWebhook = (orderId: string, refundId: string, status = "SUCCESS") => ({ type: "REFUND_STATUS_WEBHOOK", event_time: new Date().toISOString(), data: { refund: { order_id: orderId, refund_id: refundId, refund_status: status, refund_amount: 1 } } });
+const refund = (who: AdminWho, t: Tenant, orderId: string, body: Record<string, unknown>) => call(who, "POST", `/platform/tenants/${t.organisationId}/payments/${orderId}/refunds`, { reason: "Customer asked to cancel", endSubscription: false, ...body });
+
+describe("refunds and credit notes", () => {
+  test("a partial online refund is sent to Cashfree, and completes with a credit note when Cashfree confirms it", async () => {
+    const admin = await adminWith({ permissions: ["tenants.view", "payments.refund"] });
+    const { t, subscriptionId } = await paidTenant("RefPart", 20);
+    const order = await paidOrder(t);
+    const r = ok(await refund(admin, t, order.orderId, { amountPaise: 50_000 }), "refund");
+    assert.equal(r.outcome, "pending");
+    const sent = refundCalls.at(-1)!;
+    assert.equal(sent.orderId, order.orderId);
+    assert.equal(sent.amountRupees, "500.00");
+    const [row] = await refundsOf(t);
+    assert.equal(row!.status, "PENDING");
+    assert.equal(sent.refundId, row!.refundId);
+    assert.equal(sent.idempotencyKey, row!.id);
+    assert.deepEqual([row!.netPaise + row!.gstPaise, row!.gstPaise], [50_000, Math.round(50_000 * 17_982 / 117_882)]);
+    assert.equal((await notesOf(t)).length, 0, "no credit note before the money is returned");
+    assert.equal(r.view.payments[0].refundablePaise, 117_882 - 50_000);
+
+    // Cashfree processes it; the webhook only prompts a read-back.
+    remoteRefunds.get(row!.refundId)!.status = "SUCCESS";
+    assert.equal((await webhook(refundWebhook(order.orderId, row!.refundId))).status, 200);
+    const [done] = await refundsOf(t);
+    assert.equal(done!.status, "SUCCEEDED");
+    assert.equal(done!.cfRefundId, `cfr_${row!.refundId}`);
+    const [note] = await notesOf(t);
+    const invoice = await runAsSystem(() => prisma.invoice.findUniqueOrThrow({ where: { paymentOrderId: order.id } }));
+    assert.match(note!.number, new RegExp(`^ZTCN/${financialYear(new Date()).slice(2)}/\\d{5}$`));
+    assert.equal(note!.invoiceId, invoice.id);
+    assert.equal(note!.taxSplit, invoice.taxSplit);
+    assert.deepEqual([note!.taxablePaise, note!.cgstPaise + note!.sgstPaise, note!.totalPaise], [done!.netPaise, done!.gstPaise, 50_000]);
+    assert.match((note!.lines as any[])[0].description, new RegExp(`^Partial refund of invoice ${invoice.number.replace(/\//g, "\\/")}$`));
+    assert.equal((await runAsSystem(() => prisma.subscription.findUniqueOrThrow({ where: { id: subscriptionId } }))).status, "ACTIVE", "kept, as chosen");
+
+    // A webhook again changes nothing.
+    await webhook(refundWebhook(order.orderId, row!.refundId));
+    assert.equal((await notesOf(t)).length, 1);
+
+    // The customer sees it among their invoices, and can open it; another organisation cannot.
+    const list = ok(await call(t, "GET", `/organisations/${t.organisationId}/billing/invoices`), "list");
+    const listed = list.data.find((d: any) => d.kind === "credit_note");
+    assert.equal(listed.against, invoice.number);
+    const shown = ok(await call(t, "GET", `/organisations/${t.organisationId}/billing/credit-notes/${listed.id}`), "credit note");
+    assert.equal(shown.against.number, invoice.number);
+    assert.equal(shown.reason, "Customer asked to cancel");
+    const stranger = await createTenant("RefNosy");
+    assert.equal((await call(stranger, "GET", `/organisations/${stranger.organisationId}/billing/credit-notes/${listed.id}`)).status, 404);
+    await assert.rejects(runAsSystem(() => prisma.creditNote.update({ where: { id: note!.id }, data: { totalPaise: 1 } })), /append-only|cannot/i, "credit notes are final");
+  });
+
+  test("never more than was paid; a refused refund does not count", async () => {
+    const admin = await adminWith({ permissions: ["tenants.view", "payments.refund"] });
+    const { t } = await paidTenant("RefLimit", 20);
+    const order = await paidOrder(t);
+    const tooMuch = await refund(admin, t, order.orderId, { amountPaise: 117_883 });
+    assert.equal(tooMuch.status, 400);
+    assert.equal(tooMuch.body.code, "REFUND_TOO_LARGE");
+    refundAnswer = "REFUSE";
+    const refused = ok(await refund(admin, t, order.orderId, { amountPaise: 100_000 }), "refused by Cashfree");
+    assert.equal(refused.outcome, "refused");
+    assert.equal((await refundsOf(t))[0]!.status, "FAILED");
+    refundAnswer = "SUCCESS";
+    const full = ok(await refund(admin, t, order.orderId, { amountPaise: 117_882 }), "the whole amount is still refundable");
+    assert.equal(full.outcome, "succeeded");
+    assert.equal(full.view.payments[0].refundablePaise, 0);
+    assert.equal((await refund(admin, t, order.orderId, { amountPaise: 100 })).body.code, "REFUND_TOO_LARGE");
+    // The database refuses it too, whatever the application does.
+    await assert.rejects(runAsSystem(() => prisma.refund.create({ data: { organisationId: t.organisationId, paymentOrderId: order.id, refundId: `zr_direct_${TAG}`, method: "CASHFREE", mode: "TEST", amountPaise: 100, netPaise: 85, gstPaise: 15, reason: "Direct insert", endSubscription: false, requestedByUserId: admin.userId } })), /more than the payment/);
+    const [first] = await refundsOf(t);
+    await assert.rejects(runAsSystem(() => prisma.refund.update({ where: { id: first!.id }, data: { amountPaise: 200, netPaise: 170, gstPaise: 30 } })), /never changes/);
+    await assert.rejects(runAsSystem(() => prisma.refund.update({ where: { id: first!.id }, data: { status: "PENDING" } })), /is final/);
+  });
+
+  test("a full refund can end the subscription paid for, when the money is returned", async () => {
+    const admin = await adminWith({ permissions: ["tenants.view", "payments.refund"] });
+    const { t, subscriptionId } = await paidTenant("RefEnd", 20);
+    const order = await paidOrder(t);
+    refundAnswer = "SUCCESS";
+    ok(await refund(admin, t, order.orderId, { amountPaise: 117_882, endSubscription: true, reason: "Cancelled within the first week" }), "refund");
+    const sub = await runAsSystem(() => prisma.subscription.findUniqueOrThrow({ where: { id: subscriptionId } }));
+    assert.equal(sub.status, "CANCELLED");
+    assert.ok(sub.endedAt);
+    const change = await runAsSystem(() => prisma.subscriptionChange.findFirst({ where: { subscriptionId, action: "refunded" } }));
+    assert.equal(change!.reason, "Cancelled within the first week");
+    assert.equal(change!.actorUserId, admin.userId);
+    assert.match(((await notesOf(t))[0]!.lines as any[])[0].description, /^Full refund of invoice /);
+    assert.equal(await runAsSystem(() => prisma.platformAuditLog.count({ where: { action: "platform.payment_refunded", actorUserId: admin.userId } })), 1);
+  });
+
+  test("a pending refund ends the subscription only when it succeeds; the sweep reads pending ones back", async () => {
+    const admin = await adminWith({ permissions: ["tenants.view", "payments.refund"] });
+    const { t, subscriptionId } = await paidTenant("RefSweep", 20);
+    const order = await paidOrder(t);
+    refundAnswer = "DOWN";
+    const r = ok(await refund(admin, t, order.orderId, { amountPaise: 117_882, endSubscription: true }), "refund while Cashfree is down");
+    assert.equal(r.outcome, "pending");
+    const [row] = await refundsOf(t);
+    assert.equal((await runAsSystem(() => prisma.subscription.findUniqueOrThrow({ where: { id: subscriptionId } }))).status, "ACTIVE");
+    // Cashfree never got it: after ten minutes the sweep sends it again (same idempotency key).
+    await runAsSystem(() => prisma.$executeRaw`ALTER TABLE "Refund" DISABLE TRIGGER zyva_refund_rules`.then(() => prisma.$executeRaw`UPDATE "Refund" SET "createdAt" = ${new Date(Date.now() - 11 * 60_000)} WHERE "id" = ${row!.id}::uuid`).finally(() => prisma.$executeRaw`ALTER TABLE "Refund" ENABLE TRIGGER zyva_refund_rules`));
+    refundAnswer = "PENDING";
+    await reconcilePendingRefunds();
+    assert.equal(refundCalls.at(-1)!.idempotencyKey, row!.id);
+    assert.equal((await refundsOf(t))[0]!.status, "PENDING");
+    // Cashfree cancels it: failed, the subscription untouched, no credit note.
+    remoteRefunds.get(row!.refundId)!.status = "CANCELLED";
+    const checked = ok(await call(admin, "POST", `/platform/tenants/${t.organisationId}/refunds/${row!.id}/check`), "check now");
+    assert.equal(checked.outcome, "failed");
+    assert.equal((await runAsSystem(() => prisma.subscription.findUniqueOrThrow({ where: { id: subscriptionId } }))).status, "ACTIVE");
+    assert.equal((await notesOf(t)).length, 0);
+  });
+
+  test("a recorded payment is refunded as paid back by bank, at once", async () => {
+    const admin = await adminWith({ permissions: ["tenants.view", "payments.record", "payments.refund"] });
+    const t = await createTenant("RefManual");
+    ok(await call(admin, "POST", `/platform/tenants/${t.organisationId}/subscription/payments`, { planItemId: plan.id, interval: "MONTHLY", amountPaise: 117_882, reference: "UTR-REF-IN", receivedOn: new Date().toISOString(), reason: "Bank transfer received" }), "record");
+    const order = await paidOrder(t);
+    assert.match(String((await refund(admin, t, order.orderId, { amountPaise: 20_000 })).text), /bank reference/, "a reference is needed");
+    const done = ok(await refund(admin, t, order.orderId, { amountPaise: 20_000, reference: "UTR-REF-OUT" }), "refund");
+    assert.equal(done.outcome, "succeeded");
+    const [row] = await refundsOf(t);
+    assert.deepEqual([row!.status, row!.method, row!.reference], ["SUCCEEDED", "MANUAL", "UTR-REF-OUT"]);
+    assert.equal((await notesOf(t)).length, 1);
+    const payment = done.view.payments.find((p: any) => p.orderId === order.orderId);
+    assert.equal(payment.refunds[0].creditNote.number, (await notesOf(t))[0]!.number);
+    const note = ok(await call(admin, "GET", `/platform/tenants/${t.organisationId}/credit-notes/${payment.refunds[0].creditNote.id}`), "admin view");
+    assert.equal(note.refund.reference, "UTR-REF-OUT");
+  });
+
+  test("who can refund: payments.refund in scope; not unpaid orders; not tenants", async () => {
+    const { t } = await paidTenant("RefWho", 20);
+    const order = await paidOrder(t);
+    const recorder = await adminWith({ permissions: ["tenants.view", "payments.record"] });
+    assert.equal((await refund(recorder, t, order.orderId, { amountPaise: 100 })).status, 403);
+    const elsewhere = await createTenant("RefElse");
+    const scoped = await adminWith({ permissions: ["tenants.view", "payments.refund"], organisationIds: [elsewhere.organisationId] });
+    assert.equal((await refund(scoped, t, order.orderId, { amountPaise: 100 })).status, 404);
+    const admin = await adminWith({ permissions: ["tenants.view", "payments.refund"] });
+    assert.equal((await refund(admin, elsewhere, order.orderId, { amountPaise: 100 })).status, 404, "an order of another organisation");
+    const open = ok(await checkout(elsewhere), "an unpaid order");
+    assert.equal((await refund(admin, elsewhere, open.orderId, { amountPaise: 100 })).body.code, "NOT_REFUNDABLE");
+    assert.ok([401, 403].includes((await call(t, "POST", `/platform/tenants/${t.organisationId}/payments/${order.orderId}/refunds`, { amountPaise: 100, reason: "Self refund", endSubscription: false })).status), "a customer cannot refund");
+    assert.equal((await refund(admin, t, order.orderId, { amountPaise: 99 })).status, 400, "at least a rupee");
+    assert.equal((await refunds(t)).length, 0);
+  });
+});
+const refunds = refundsOf;

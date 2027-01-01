@@ -436,16 +436,16 @@ function BillingDetails({ orgId }: { orgId: string }) {
 }
 
 function Invoices({ orgId }: { orgId: string }) {
-  const [rows, setRows] = useState<Array<{ id: string; number: string; issuedAt: string; totalPaise: number }> | null>(null);
+  const [rows, setRows] = useState<Array<{ kind: "invoice" | "credit_note"; id: string; number: string; issuedAt: string; totalPaise: number; against: string | null }> | null>(null);
   useEffect(() => { api<{ data: NonNullable<typeof rows> }>(`/organisations/${orgId}/billing/invoices`).then((r) => setRows(r.data)).catch(() => setRows([])); }, [orgId]);
   return <div className="panel">
     <div className="panel-title">Invoices</div>
     {!rows && <p className="panel-description" role="status">Loading…</p>}
     {rows?.length === 0 && <p className="panel-description">Each payment gets a GST invoice here.</p>}
     {rows && rows.length > 0 && <div className="activity-list billing-invoices">{rows.map((r) => <div className="activity-item billing-invoice-row" key={r.id}>
-      <div><div className="activity-text"><a className="text-link" href={`/settings/billing/invoice?id=${r.id}`}><FileText size={14} aria-hidden style={{ verticalAlign: "-2px", marginRight: 6 }} /><span className="invoice-no">{r.number}</span></a></div>
-        <div className="activity-time">{day(r.issuedAt)}</div></div>
-      <div className="activity-text" style={{ fontVariantNumeric: "tabular-nums" }}>{inr(r.totalPaise)}</div>
+      <div><div className="activity-text"><a className="text-link" href={r.kind === "credit_note" ? `/settings/billing/invoice?credit=${r.id}` : `/settings/billing/invoice?id=${r.id}`}><FileText size={14} aria-hidden style={{ verticalAlign: "-2px", marginRight: 6 }} /><span className="invoice-no">{r.number}</span></a></div>
+        <div className="activity-time">{day(r.issuedAt)}{r.kind === "credit_note" ? ` · Credit note against ${r.against}` : ""}</div></div>
+      <div className="activity-text" style={{ fontVariantNumeric: "tabular-nums" }}>{r.kind === "credit_note" ? `−${inr(r.totalPaise)}` : inr(r.totalPaise)}</div>
     </div>)}</div>}
   </div>;
 }

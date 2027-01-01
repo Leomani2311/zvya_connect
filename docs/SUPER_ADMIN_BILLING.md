@@ -690,7 +690,7 @@ marked placeholder plans and prices. Each phase needs its own go-ahead.
   smaller plan simply starts at renewal).
 
 
-### Sprint 6: GST invoices (in progress)
+### Sprint 6: GST invoices (done)
 
 Decisions (2027-01-01): Zyva's supplier details are set by super admins, not in `.env`; customers' GSTIN and address are optional; numbers run per financial year; invoices are a printable page (the browser saves PDF), with no PDF library on the server.
 
@@ -703,3 +703,18 @@ Decisions (2027-01-01): Zyva's supplier details are set by super admins, not in 
 - Migration `20270101132015_invoices`; rollback `packages/database/sql/rollback/20270101132015_invoices.sql` refuses once any invoice exists.
 
 Not included yet: credit notes and refunds, e-invoicing (IRN) for customers above the turnover threshold, emailing invoices, and discounts.
+
+### Sprint 7: refunds and credit notes (in progress)
+
+Decisions (2027-01-01): admins only (no customer self-service); the admin chooses per refund whether the plan paid for ends; online payments are refunded through Cashfree; credit notes have their own per-year series.
+
+- **Permission** `payments.refund` ("Refund payments"), separate from `payments.record`, and can be limited to some organisations.
+- **Refund** (`Refund`): amount with GST (at least ₹1, at most what is left of the payment), split into net and GST in the payment's proportion; reason (printed on the credit note); whether the plan ends; for recorded payments, the bank reference of the money paid back. The database itself refuses a refund of an unpaid payment, of another organisation's payment, or over the amount left (the payment row is locked while checking, so two at once cannot both pass). Amounts never change; status moves once, from PENDING to SUCCEEDED or FAILED. Only the platform writes refunds; organisations can read their own.
+- **Online payments**: `POST /orders/{order_id}/refunds` at Cashfree with our `refund_id` (`zr_…`) and the refund row's id as idempotency key, then read back with `GET /orders/{order_id}/refunds/{refund_id}`. `SUCCESS` completes it; `CANCELLED` or `REJECTED` fails it; anything else stays pending. A clear refusal (400–404) fails it at once; an outage leaves it pending. It is settled by `REFUND_STATUS_WEBHOOK` (signed like payment webhooks; the refund is always read back from Cashfree's API, never taken from the webhook), by the sweep (pending ones older than 5 minutes; one that never reached Cashfree is sent again after 10 minutes with the same idempotency key) or by "Check status" in the admin console.
+- **Recorded payments**: refunded outside the app; recording it completes the refund at once.
+- **When the money is returned**: a credit note is issued against the payment's invoice (same seller, buyer, place of supply and tax split; CGST + SGST or IGST on the refunded GST), and, when chosen, the subscription paid for is cancelled now (core modules stay, data is kept). A pending refund changes nothing until it succeeds.
+- **Credit notes** (`CreditNote`, append-only): own series `PREFIX/YY-YY/00001` per financial year (`CreditNoteSequence`, locked, no gaps). The prefix is a new optional seller setting; by default the invoice prefix plus CN (ZC → ZCCN), and it must differ from the invoice prefix. A payment without an invoice gets no credit note.
+- **Screens**: admins refund from the organisation's payments (Refund, the refunds under each payment with status, credit note link and Check status); customers see credit notes in their invoice list (as a minus amount, with the invoice they reduce) and print them like invoices.
+- Migration `20270101135128_refunds`; rollback `packages/database/sql/rollback/20270101135128_refunds.sql` refuses once any refund exists.
+
+Not included yet: customer refund requests, refunds of upgrades' difference back to the previous plan, emailing credit notes, and Cashfree's cancel-refund call.

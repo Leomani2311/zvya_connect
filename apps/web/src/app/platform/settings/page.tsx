@@ -79,9 +79,9 @@ function PlatformSettings() {
   </>;
 }
 
-type SellerForm = { legalName: string; gstin: string; addressLine1: string; addressLine2: string; city: string; stateCode: string; postalCode: string; sac: string; invoicePrefix: string; email: string };
+type SellerForm = { legalName: string; gstin: string; addressLine1: string; addressLine2: string; city: string; stateCode: string; postalCode: string; sac: string; invoicePrefix: string; creditNotePrefix: string; email: string };
 type SellerView = { seller: Partial<SellerForm> | null; complete: boolean; updatedAt: string | null; states: Record<string, string> };
-const EMPTY_SELLER: SellerForm = { legalName: "", gstin: "", addressLine1: "", addressLine2: "", city: "", stateCode: "", postalCode: "", sac: "998314", invoicePrefix: "ZC", email: "" };
+const EMPTY_SELLER: SellerForm = { legalName: "", gstin: "", addressLine1: "", addressLine2: "", city: "", stateCode: "", postalCode: "", sac: "998314", invoicePrefix: "ZC", creditNotePrefix: "", email: "" };
 
 /** Zyva's details as supplier on GST invoices (settings.manage). Until complete, no payment can be taken. */
 function InvoiceSeller({ run }: { run: (action: () => Promise<unknown>, done: string) => Promise<boolean> }) {
@@ -97,7 +97,7 @@ function InvoiceSeller({ run }: { run: (action: () => Promise<unknown>, done: st
 
   async function save(event: FormEvent) {
     event.preventDefault(); if (!view) return;
-    const seller = { ...form, addressLine2: form.addressLine2.trim() || undefined, email: form.email.trim() || undefined };
+    const seller = { ...form, addressLine2: form.addressLine2.trim() || undefined, email: form.email.trim() || undefined, creditNotePrefix: form.creditNotePrefix.trim() || undefined };
     await run(async () => { await api("/platform/billing/seller", { method: "PUT", body: JSON.stringify({ seller, basedOn: view.updatedAt }) }); await load(); }, "Invoice details saved. New invoices use them.");
   }
 
@@ -126,8 +126,9 @@ function InvoiceSeller({ run }: { run: (action: () => Promise<unknown>, done: st
       <div className="admin-form fit">
         <label className="field"><span>SAC on invoice lines</span><input required pattern="99[0-9]{4}" maxLength={6} value={form.sac} onChange={set("sac")} /></label>
         <label className="field"><span>Invoice number prefix</span><input required pattern="[A-Za-z0-9]{1,4}" maxLength={4} value={form.invoicePrefix} onChange={set("invoicePrefix", true)} /></label>
+        <label className="field"><span>Credit note prefix</span><input pattern="[A-Za-z0-9]{1,4}" maxLength={4} placeholder={form.invoicePrefix.length <= 2 ? `${form.invoicePrefix}CN` : "CN"} value={form.creditNotePrefix} onChange={set("creditNotePrefix", true)} /></label>
       </div>
-      <p className="panel-description form-note">Numbers run per financial year, such as {form.invoicePrefix || "ZC"}/26-27/00001. A new prefix starts with the next financial year&apos;s series. Check the SAC with your accountant.</p>
+      <p className="panel-description form-note">Numbers run per financial year, such as {form.invoicePrefix || "ZC"}/26-27/00001, and credit notes in their own series. A new prefix starts with the next financial year&apos;s series. Check the SAC with your accountant.</p>
       <div className="admin-inline"><button className="button">Save invoice details</button></div>
     </form>
   </section>;

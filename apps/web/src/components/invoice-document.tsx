@@ -5,12 +5,15 @@ import { ArrowLeft, Printer } from "lucide-react";
 import { api } from "@/lib/api";
 
 type Party = { legalName: string; gstin: string | null; addressLine1: string | null; addressLine2: string | null; city: string | null; state: string | null; stateCode: string | null; postalCode: string | null; email?: string | null };
-export type Invoice = {
+type Common = {
   id: string; number: string; issuedAt: string; seller: Party; buyer: Party; placeOfSupply: string; placeOfSupplyName: string | null;
   taxSplit: "CGST_SGST" | "IGST"; lines: Array<{ description: string; sac: string; quantity: number; taxablePaise: number }>;
   taxablePaise: number; cgstPaise: number; sgstPaise: number; igstPaise: number; totalPaise: number; gstRateBasisPoints: number;
-  payment: { orderId: string; method: "CASHFREE" | "MANUAL"; reference: string | null; paidAt: string | null };
 };
+export type Invoice = Common & { kind: "invoice"; payment: { orderId: string; method: "CASHFREE" | "MANUAL"; reference: string | null; paidAt: string | null } };
+/** A credit note reduces an invoice (after a refund); printed in the same layout. */
+export type CreditNote = Common & { kind: "credit_note"; reason: string; against: { number: string; issuedAt: string }; refund: { method: "CASHFREE" | "MANUAL"; reference: string | null; refundId: string; completedAt: string | null } };
+type Doc = Invoice | CreditNote;
 
 const inr = (paise: number) => `₹${(paise / 100).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const day = (iso: string | null) => iso ? new Date(iso).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric", timeZone: "Asia/Kolkata" }) : "";
@@ -48,13 +51,15 @@ function Address({ party }: { party: Party }) {
 
 /** A GST tax invoice as printed (or saved as PDF from the browser's print dialog). */
 export function InvoiceDocument({ path, back }: { path: string | null; back: { href: string; label: string } }) {
-  const [invoice, setInvoice] = useState<Invoice | null>(null);
+  const [invoice, setInvoice] = useState<Doc | null>(null);
   const [error, setError] = useState("");
   useEffect(() => {
     if (!path) return;
-    api<Invoice>(path).then(setInvoice).catch((e) => setError(e instanceof Error ? e.message : "The invoice could not be loaded"));
+    api<Doc>(path).then(setInvoice).catch((e) => setError(e instanceof Error ? e.message : "The document could not be loaded"));
   }, [path]);
-  useEffect(() => { if (invoice) document.title = `Invoice ${invoice.number}`; }, [invoice]);
+  const note = invoice?.kind === "credit_note" ? invoice : null;
+  const name = note ? "Credit note" : "Invoice";
+  useEffect(() => { if (invoice) document.title = `${name} ${invoice.number}`; }, [invoice, name]);
 
   const half = invoice ? pct(invoice.gstRateBasisPoints / 2) : "";
   return <main className="invoice-page">
@@ -62,16 +67,17 @@ export function InvoiceDocument({ path, back }: { path: string | null; back: { h
       <a className="invoice-back" href={back.href}><ArrowLeft size={16} aria-hidden /> {back.label}</a>
       {invoice && <button className="button" onClick={() => window.print()}><Printer size={16} aria-hidden /> Print or save as PDF</button>}
     </div>
-    {error && <div className="error-box" role="alert">{/not found/i.test(error) ? "This invoice doesn't exist, or it isn't yours." : error}</div>}
+    {error && <div className="error-box" role="alert">{/not found/i.test(error) ? "This document doesn't exist, or it isn't yours." : error}</div>}
     {!invoice && !error && <div className="panel" role="status">Loading…</div>}
-    {invoice && <article className="invoice" aria-label={`Invoice ${invoice.number}`}>
+    {invoice && <article className="invoice" aria-label={`${name} ${invoice.number}`}>
       <header className="invoice-head">
         <div><div className="invoice-label">From</div><div className="invoice-party"><Address party={invoice.seller} />{invoice.seller.email && <span>{invoice.seller.email}</span>}</div></div>
         <div className="invoice-title">
-          <h1>Tax invoice</h1>
+          <h1>{note ? "Credit note" : "Tax invoice"}</h1>
           <dl>
-            <div><dt>Invoice</dt><dd className="invoice-no">{invoice.number}</dd></div>
+            <div><dt>{name}</dt><dd className="invoice-no">{invoice.number}</dd></div>
             <div><dt>Date</dt><dd>{day(invoice.issuedAt)}</dd></div>
+            {note && <div><dt>Against invoice</dt><dd><span className="invoice-no">{note.against.number}</span> of {day(note.against.issuedAt)}</dd></div>}
             <div><dt>Place of supply</dt><dd>{invoice.placeOfSupplyName} ({invoice.placeOfSupply})</dd></div>
           </dl>
         </div>
@@ -90,12 +96,15 @@ export function InvoiceDocument({ path, back }: { path: string | null; back: { h
           <div><dt>CGST at {half}</dt><dd>{inr(invoice.cgstPaise)}</dd></div>
           <div><dt>SGST at {half}</dt><dd>{inr(invoice.sgstPaise)}</dd></div>
         </> : <div><dt>IGST at {pct(invoice.gstRateBasisPoints)}</dt><dd>{inr(invoice.igstPaise)}</dd></div>}
-        <div className="invoice-total"><dt>Total</dt><dd>{inr(invoice.totalPaise)}</dd></div>
+        <div className="invoice-total"><dt>{note ? "Total credited" : "Total"}</dt><dd>{inr(invoice.totalPaise)}</dd></div>
       </dl>
       <p className="invoice-words">{words(invoice.totalPaise)}</p>
       <footer className="invoice-foot">
-        <span>Paid {day(invoice.payment.paidAt)}, {invoice.payment.method === "MANUAL" ? `bank or cheque reference ${invoice.payment.reference}` : `online, order ${invoice.payment.orderId}`}</span>
-        <span>Tax is not payable under reverse charge. This is a computer-generated invoice and needs no signature.</span>
+        {note ? <>
+          <span>Reason: {note.reason}</span>
+          <span>Refunded {day(note.refund.completedAt)}, {note.refund.method === "MANUAL" ? `by bank, reference ${note.refund.reference}` : `to the original payment method, refund ${note.refund.refundId}`}</span>
+        </> : invoice.kind === "invoice" && <span>Paid {day(invoice.payment.paidAt)}, {invoice.payment.method === "MANUAL" ? `bank or cheque reference ${invoice.payment.reference}` : `online, order ${invoice.payment.orderId}`}</span>}
+        <span>Tax is not payable under reverse charge. This is a computer-generated {note ? "credit note" : "invoice"} and needs no signature.</span>
       </footer>
     </article>}
   </main>;

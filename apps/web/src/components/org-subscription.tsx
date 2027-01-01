@@ -16,7 +16,14 @@ type Payment = {
   orderId: string; method: "CASHFREE" | "MANUAL"; purpose: "NEW" | "RENEWAL" | "CHANGE"; status: "CREATED" | "FAILED" | "PAID" | "EXPIRED" | "CANCELLED";
   interval: "MONTHLY" | "ANNUAL"; totalPaise: number; reference: string | null; paidAt: string | null; appliedAt: string | null; switchAt: string | null;
   problem: string | null; createdAt: string; items: Array<{ name: string; quantity: number }>; invoice: { id: string; number: string } | null;
+  refundedPaise: number; refundablePaise: number; refunds: Refund[];
 };
+type Refund = {
+  id: string; refundId: string; method: "CASHFREE" | "MANUAL"; amountPaise: number; reason: string; reference: string | null; endSubscription: boolean;
+  status: "PENDING" | "SUCCEEDED" | "FAILED"; providerStatus: string | null; statusDescription: string | null; createdAt: string; completedAt: string | null;
+  creditNote: { id: string; number: string } | null;
+};
+const REFUND_STATUS: Record<Refund["status"], string> = { PENDING: "refund pending", SUCCEEDED: "refunded", FAILED: "refund failed" };
 type View = { subscription: Subscription | null; changes: Change[]; options: { trialDays: number; plans: Option[]; extras: Option[] }; payments: Payment[] };
 
 const STATUS: Record<Subscription["status"], string> = { TRIALING: "trial", ACTIVE: "active", PAST_DUE: "past due", CANCELLED: "cancelled", EXPIRED: "expired" };
@@ -33,10 +40,11 @@ const KIND: Record<Option["kind"], string> = { PLAN: "Plan", MODULE: "Module", B
  * The organisation's catalogue subscription (Sprint 5). Admins start trials and complimentary
  * subscriptions here; paid ones start from a confirmed payment, which arrives later.
  */
-export function OrgSubscription({ tenantId, manage, recordPayments = false, deleted, run }: { tenantId: string; manage: boolean; recordPayments?: boolean; deleted: boolean; run: Run }) {
+export function OrgSubscription({ tenantId, manage, recordPayments = false, refundPayments = false, deleted, run }: { tenantId: string; manage: boolean; recordPayments?: boolean; refundPayments?: boolean; deleted: boolean; run: Run }) {
   const [view, setView] = useState<View | null>(null);
   const [failed, setFailed] = useState(false);
   const [mode, setMode] = useState<"" | "start" | "add" | "cancel" | "payment">("");
+  const [refunding, setRefunding] = useState<string | null>(null);
   const path = `/platform/tenants/${tenantId}/subscription`;
   const load = useCallback(async () => {
     try { setView(await api<View>(path)); setFailed(false); } catch { setFailed(true); }
@@ -94,8 +102,19 @@ export function OrgSubscription({ tenantId, manage, recordPayments = false, dele
           {p.method === "MANUAL" ? `Recorded, reference ${p.reference}` : `Cashfree ${p.orderId}`} · {when(p.paidAt ?? p.createdAt)}
           {p.switchAt ? ` · items switch ${day(p.switchAt)}` : ""}
           {p.invoice && <> · <a className="text-link" href={`/platform/organisations/invoice?org=${tenantId}&id=${p.invoice.id}`}>Invoice <span className="invoice-no">{p.invoice.number}</span></a></>}
+          {refundPayments && p.refundablePaise > 0 && refunding !== p.orderId && <> · <button className="link-button" onClick={() => setRefunding(p.orderId)}>Refund</button></>}
         </div>
         {p.problem && <div className="activity-time danger-text">{p.problem}</div>}
+        {p.refunds.map((r) => <div className="refund-line" key={r.id}>
+          <span><StatusBadge status={REFUND_STATUS[r.status]} /> {inr(r.amountPaise)}{r.endSubscription ? ", ends the plan" : ""}: {r.reason}</span>
+          <span className="activity-time">
+            {r.method === "MANUAL" ? `Paid back, reference ${r.reference}` : `Cashfree ${r.refundId}`} · {when(r.completedAt ?? r.createdAt)}
+            {r.status === "FAILED" && r.statusDescription ? ` · ${r.statusDescription}` : ""}
+            {r.creditNote && <> · <a className="text-link" href={`/platform/organisations/invoice?org=${tenantId}&credit=${r.creditNote.id}`}>Credit note <span className="invoice-no">{r.creditNote.number}</span></a></>}
+            {refundPayments && r.status === "PENDING" && <> · <button className="link-button" onClick={() => void run(async () => { await api(`/platform/tenants/${tenantId}/refunds/${r.id}/check`, { method: "POST" }); await load(); }, "Checked with Cashfree.")}>Check status</button></>}
+          </span>
+        </div>)}
+        {refunding === p.orderId && <RefundForm payment={p} path={`/platform/tenants/${tenantId}/payments/${p.orderId}/refunds`} act={act} onDone={() => setRefunding(null)} />}
       </div></div>)}</div>
     </>}
 
@@ -218,5 +237,39 @@ function PaymentForm({ view, path, act, onCancel }: { view: View; path: string; 
     <label className="field"><span>Reason</span><input required minLength={5} maxLength={500} placeholder="e.g. NEFT received, invoice 2027-014" value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} /></label>
     <div className="admin-inline"><button className="button" disabled={busy || !form.planItemId || !(paise >= 100) || form.reference.trim().length < 3 || form.reason.trim().length < 5}>{busy ? "Recording…" : "Record payment"}</button>
       <button type="button" className="button secondary" onClick={onCancel}>Cancel</button></div>
+  </form>;
+}
+
+/** Refund all or part of a paid payment: through Cashfree, or recorded as paid back by bank. */
+function RefundForm({ payment, path, act, onDone }: { payment: Payment; path: string; act: (request: () => Promise<unknown>, done: string) => Promise<boolean>; onDone: () => void }) {
+  const [form, setForm] = useState({ amount: (payment.refundablePaise / 100).toFixed(2), reason: "", reference: "", endSubscription: false });
+  const [busy, setBusy] = useState(false);
+  const paise = Math.round(Number(form.amount) * 100);
+  const manual = payment.method === "MANUAL";
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    const body = { amountPaise: paise, reason: form.reason.trim(), endSubscription: form.endSubscription, ...(manual ? { reference: form.reference.trim() } : {}) };
+    const okay = await act(() => api(path, { method: "POST", body: JSON.stringify(body) }), manual ? "Refund recorded, credit note issued." : "Refund sent to Cashfree. The credit note is issued when the money is returned.");
+    setBusy(false);
+    if (okay) onDone();
+  }
+  return <form className="grant-form" onSubmit={submit}>
+    <p className="panel-description">{manual
+      ? "Record money already paid back by bank transfer. The credit note is issued at once."
+      : "Cashfree returns the money to the card or UPI account that paid. The credit note is issued once Cashfree confirms it."} Up to {inr(payment.refundablePaise)} can be refunded.</p>
+    <div className="admin-form">
+      <label className="field"><span>Amount (₹, with GST)</span><input required inputMode="decimal" pattern="[0-9]+([.][0-9]{1,2})?" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} /></label>
+      {manual && <label className="field"><span>Bank reference of the money paid back</span><input required minLength={3} maxLength={100} value={form.reference} onChange={(e) => setForm({ ...form, reference: e.target.value })} /></label>}
+    </div>
+    <label className="field"><span>Reason (shown on the credit note)</span><input required minLength={5} maxLength={500} placeholder="e.g. Cancelled within the first week" value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} /></label>
+    <fieldset className="refund-choice"><legend>The plan paid for</legend>
+      <label><input type="radio" name="end" checked={!form.endSubscription} onChange={() => setForm({ ...form, endSubscription: false })} /> Keep it running</label>
+      <label><input type="radio" name="end" checked={form.endSubscription} onChange={() => setForm({ ...form, endSubscription: true })} /> End it when the money is returned (core modules stay, no data is deleted)</label>
+    </fieldset>
+    <div className="admin-inline">
+      <button className="button danger" disabled={busy || !(paise >= 100) || paise > payment.refundablePaise || form.reason.trim().length < 5 || (manual && form.reference.trim().length < 3)}>{busy ? "Refunding…" : `Refund ${paise >= 100 ? inr(paise) : ""}`}</button>
+      <button type="button" className="button secondary" onClick={onDone}>Cancel</button>
+    </div>
   </form>;
 }

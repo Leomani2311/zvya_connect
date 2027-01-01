@@ -168,6 +168,8 @@ model Organisation {
   paymentOrders        PaymentOrder[]
   billingProfile       BillingProfile?
   invoices             Invoice[]
+  refunds              Refund[]
+  creditNotes          CreditNote[]
   adminNotes           OrganisationNote[]
   accessGrants         TenantAccessGrant[]
   platformAdminScopes  PlatformAdminScope[]
@@ -1694,6 +1696,7 @@ model PaymentOrder {
   organisation       Organisation        @relation(fields: [organisationId], references: [id], onDelete: Restrict)
   subscription       Subscription?       @relation(fields: [subscriptionId], references: [id], onDelete: Restrict)
   invoice            Invoice?
+  refunds            Refund[]
 
   @@index([organisationId, createdAt])
   @@index([status, createdAt])
@@ -1771,6 +1774,7 @@ model Invoice {
   currency           String          @default("INR") @db.VarChar(3)
   organisation       Organisation    @relation(fields: [organisationId], references: [id], onDelete: Restrict)
   paymentOrder       PaymentOrder    @relation(fields: [paymentOrderId], references: [id], onDelete: Restrict)
+  creditNotes        CreditNote[]
 
   @@unique([financialYear, sequence])
   @@index([organisationId, issuedAt])
@@ -1785,3 +1789,91 @@ model InvoiceSequence {
   updatedAt     DateTime @updatedAt
 }
 
+
+
+enum RefundStatus {
+  /// Sent to Cashfree, money not returned yet.
+  PENDING
+  /// Money returned (Cashfree confirmed it, or the admin recorded it as paid back).
+  SUCCEEDED
+  /// Cashfree cancelled or rejected it; nothing was returned.
+  FAILED
+}
+
+/// Money returned against a payment, started by a platform admin (payments.refund). The refunds of
+/// one payment never add up to more than it (checked in the database). Amounts never change.
+model Refund {
+  id                 String        @id @default(uuid()) @db.Uuid
+  organisationId     String        @db.Uuid
+  paymentOrderId     String        @db.Uuid
+  /// Our refund_id at Cashfree (3 to 40 characters), also used for recorded refunds.
+  refundId           String        @unique @db.VarChar(40)
+  method             PaymentMethod
+  mode               PaymentMode?
+  /// With GST; split into net and GST in the payment's proportion.
+  amountPaise        Int
+  netPaise           Int
+  gstPaise           Int
+  reason             String        @db.VarChar(500)
+  /// Recorded refunds: the bank reference of the money paid back.
+  reference          String?       @db.VarChar(100)
+  /// The admin's choice: end the subscription paid for when the money is returned.
+  endSubscription    Boolean
+  status             RefundStatus  @default(PENDING)
+  cfRefundId         String?       @db.VarChar(64)
+  /// Cashfree's last refund_status and its description, as read from its API.
+  providerStatus     String?       @db.VarChar(30)
+  statusDescription  String?       @db.VarChar(300)
+  requestedByUserId  String        @db.Uuid
+  createdAt          DateTime      @default(now())
+  completedAt        DateTime?
+  updatedAt          DateTime      @updatedAt
+  organisation       Organisation  @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  paymentOrder       PaymentOrder  @relation(fields: [paymentOrderId], references: [id], onDelete: Restrict)
+  creditNote         CreditNote?
+
+  @@index([paymentOrderId])
+  @@index([organisationId, createdAt])
+}
+
+/// A GST credit note for a completed refund, against the payment's invoice. Append-only, numbered in
+/// its own series per financial year.
+model CreditNote {
+  id                 String          @id @default(uuid()) @db.Uuid
+  organisationId     String          @db.Uuid
+  refundId           String          @unique @db.Uuid
+  invoiceId          String          @db.Uuid
+  /// e.g. ZCCN/26-27/00001 (at most 16 characters, unique).
+  number             String          @unique @db.VarChar(16)
+  financialYear      String          @db.VarChar(7)
+  sequence           Int
+  issuedAt           DateTime        @default(now())
+  reason             String          @db.VarChar(500)
+  seller             Json
+  buyer              Json
+  placeOfSupply      String          @db.VarChar(2)
+  taxSplit           InvoiceTaxSplit
+  /// [{ description, sac, quantity, taxablePaise }]
+  lines              Json
+  taxablePaise       Int
+  cgstPaise          Int
+  sgstPaise          Int
+  igstPaise          Int
+  totalPaise         Int
+  gstRateBasisPoints Int
+  currency           String          @default("INR") @db.VarChar(3)
+  organisation       Organisation    @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  refund             Refund          @relation(fields: [refundId], references: [id], onDelete: Restrict)
+  invoice            Invoice         @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+
+  @@unique([financialYear, sequence])
+  @@index([organisationId, issuedAt])
+}
+
+/// The last credit note number used in each financial year. Platform only.
+model CreditNoteSequence {
+  financialYear String   @id @db.VarChar(7)
+  prefix        String   @db.VarChar(4)
+  lastNumber    Int      @default(0)
+  updatedAt     DateTime @updatedAt
+}

@@ -8,6 +8,7 @@ import type { Ctx } from "../core/request-context.js";
 import { cashfreeConfigured, readStorefront, storefrontEntries } from "../core/storefront.js";
 import { parse } from "../core/validation.js";
 import { issueInvoice, readSeller } from "./invoices.js";
+import { reconcileRefund } from "./refunds.js";
 import { applyOrder, decide, liveState, priceBasket, type Decision, type OrderLine, type Priced } from "./orders.js";
 
 export { RENEW_WINDOW_DAYS, type OrderLine } from "./orders.js";
@@ -160,12 +161,14 @@ export class PaymentsService {
     const sent = Number(timestamp) > 1e12 ? Number(timestamp) : Number(timestamp) * 1000;
     if (Math.abs(Date.now() - sent) > 3 * 86_400_000) throw new UnauthorizedException();
 
-    let body: { type?: unknown; data?: { order?: { order_id?: unknown }; payment?: { cf_payment_id?: unknown; payment_status?: unknown } } };
+    let body: { type?: unknown; data?: { order?: { order_id?: unknown }; payment?: { cf_payment_id?: unknown; payment_status?: unknown }; refund?: { order_id?: unknown; refund_id?: unknown; refund_status?: unknown } } };
     try { body = JSON.parse(rawBody.toString("utf8")); } catch { throw new BadRequestException(); }
     const type = String(body.type ?? "").slice(0, 60);
-    const orderId = typeof body.data?.order?.order_id === "string" ? body.data.order.order_id.slice(0, 45) : null;
+    const rawOrderId = body.data?.order?.order_id ?? body.data?.refund?.order_id;
+    const orderId = typeof rawOrderId === "string" ? rawOrderId.slice(0, 45) : null;
+    const refundId = typeof body.data?.refund?.refund_id === "string" ? body.data.refund.refund_id.slice(0, 40) : null;
     const cfPaymentId = body.data?.payment?.cf_payment_id != null ? String(body.data.payment.cf_payment_id).slice(0, 64) : null;
-    const paymentStatus = body.data?.payment?.payment_status != null ? String(body.data.payment.payment_status).slice(0, 30) : null;
+    const paymentStatus = (body.data?.payment?.payment_status ?? body.data?.refund?.refund_status) != null ? String(body.data?.payment?.payment_status ?? body.data?.refund?.refund_status).slice(0, 30) : null;
     const eventKey = (header("x-idempotency-key") ?? createHash("sha256").update(rawBody).digest("hex")).slice(0, 128);
 
     const seen = await runAsSystem(() => prisma.paymentEvent.findUnique({ where: { provider_eventKey: { provider: "cashfree", eventKey } } }));
@@ -175,6 +178,11 @@ export class PaymentsService {
     const order = orderId ? await runAsSystem(() => prisma.paymentOrder.findUnique({ where: { orderId } })) : null;
     if (!order) outcome = "ignored_unknown_order";
     else if (order.mode !== mode) outcome = "ignored_wrong_mode";
+    else if (type === "REFUND_STATUS_WEBHOOK") {
+      // Like payments, never on the webhook's word: the refund is read back from Cashfree.
+      const refund = refundId ? await runAsSystem(() => prisma.refund.findFirst({ where: { refundId, paymentOrderId: order.id } })) : null;
+      outcome = refund ? `refund_${await reconcileRefund(refund.id)}` : "ignored_unknown_refund";
+    }
     else if (type === "PAYMENT_SUCCESS_WEBHOOK") outcome = await this.reconcile(order.orderId, cfPaymentId, "webhook");
     else if (type === "PAYMENT_FAILED_WEBHOOK" || type === "PAYMENT_USER_DROPPED_WEBHOOK") {
       const updated = await runAsSystem(() => prisma.paymentOrder.updateMany({ where: { id: order.id, status: "CREATED" }, data: { status: "FAILED" } }));

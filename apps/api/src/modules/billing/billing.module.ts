@@ -10,6 +10,7 @@ import { SessionGuard } from "../core/session.guard.js";
 import { cashfreeConfigured, readStorefront, storefrontEntries } from "../core/storefront.js";
 import { PaymentsService, RENEW_WINDOW_DAYS, type OrderLine } from "./payments.service.js";
 import { BillingProfileInput, GST_STATES, gstinValid, invoiceView, readSeller } from "./invoices.js";
+import { creditNoteView } from "./refunds.js";
 import { parse } from "../core/validation.js";
 import { prisma, runAsSystem } from "@zyva/database";
 import { z } from "zod";
@@ -45,8 +46,23 @@ export class BillingService {
   }
 
   async invoices(ctx: Ctx) {
-    const rows = await this.db.client.invoice.findMany({ where: { organisationId: ctx.organisationId }, orderBy: { issuedAt: "desc" }, take: 100, select: { id: true, number: true, issuedAt: true, totalPaise: true } });
-    return { data: rows };
+    const [invoices, notes] = await Promise.all([
+      this.db.client.invoice.findMany({ where: { organisationId: ctx.organisationId }, orderBy: { issuedAt: "desc" }, take: 100, select: { id: true, number: true, issuedAt: true, totalPaise: true } }),
+      this.db.client.creditNote.findMany({ where: { organisationId: ctx.organisationId }, orderBy: { issuedAt: "desc" }, take: 100, select: { id: true, number: true, issuedAt: true, totalPaise: true, invoice: { select: { number: true } } } }),
+    ]);
+    // Newest first; credit notes say which invoice they reduce.
+    const data = [
+      ...invoices.map((i) => ({ kind: "invoice" as const, ...i, against: null })),
+      ...notes.map(({ invoice, ...n }) => ({ kind: "credit_note" as const, ...n, against: invoice.number })),
+    ].sort((a, b) => b.issuedAt.getTime() - a.issuedAt.getTime()).slice(0, 100);
+    return { data };
+  }
+
+  async creditNote(ctx: Ctx, id: string) {
+    if (!z.uuid().safeParse(id).success) throw new NotFoundException();
+    const note = await this.db.client.creditNote.findFirst({ where: { id, organisationId: ctx.organisationId }, include: { invoice: { select: { number: true, issuedAt: true } }, refund: { select: { method: true, reference: true, refundId: true, completedAt: true } } } });
+    if (!note) throw new NotFoundException();
+    return creditNoteView(note);
   }
 
   async invoice(ctx: Ctx, id: string) {
@@ -113,6 +129,7 @@ export class BillingController {
   @Get("profile") @RequirePermission("billing.manage") profile(@RequestCtx() ctx: Ctx) { return this.billing.profile(ctx); }
   @Put("profile") @RequirePermission("billing.manage") @Throttle({ default: { limit: 20, ttl: 60_000 } }) saveProfile(@RequestCtx() ctx: Ctx, @Body() body: unknown) { return this.billing.saveProfile(ctx, body); }
   @Get("invoices") @RequirePermission("billing.manage") invoices(@RequestCtx() ctx: Ctx) { return this.billing.invoices(ctx); }
+  @Get("credit-notes/:creditNoteId") @RequirePermission("billing.manage") creditNote(@RequestCtx() ctx: Ctx, @Param("creditNoteId") id: string) { return this.billing.creditNote(ctx, id); }
   @Get("invoices/:invoiceId") @RequirePermission("billing.manage") invoice(@RequestCtx() ctx: Ctx, @Param("invoiceId") id: string) { return this.billing.invoice(ctx, id); }
   @Post("quote") @HttpCode(200) @RequirePermission("billing.manage") @Throttle({ default: { limit: 60, ttl: 60_000 } }) quote(@RequestCtx() ctx: Ctx, @Body() body: unknown) { return this.payments.quote(ctx, body); }
   @Post("checkout") @HttpCode(200) @RequirePermission("billing.manage") @Throttle({ default: { limit: 10, ttl: 60_000 } }) checkout(@RequestCtx() ctx: Ctx, @Body() body: unknown) { return this.payments.checkout(ctx, body); }

@@ -111,7 +111,8 @@ const R = [
   ["get", "/organisations/{organisationId}/billing", "tenant", "billing.manage", "Plan & billing: the subscription, usage against limits, and the plans on offer as Zyva set them up, with server-worked totals including GST"],
   ["get", "/organisations/{organisationId}/billing/profile", "tenant", "billing.manage", "The organisation's details for GST invoices (legal name, optional GSTIN, address, state), or a suggestion from the organisation"],
   ["put", "/organisations/{organisationId}/billing/profile", "tenant", "billing.manage", "Save them; the GSTIN's check character and state code are checked. Used for invoices issued from now on (20/min)"],
-  ["get", "/organisations/{organisationId}/billing/invoices", "tenant", "billing.manage", "The organisation's GST invoices, newest first"],
+  ["get", "/organisations/{organisationId}/billing/invoices", "tenant", "billing.manage", "The organisation's GST invoices and credit notes (kind), newest first; a credit note names the invoice it reduces"],
+  ["get", "/organisations/{organisationId}/billing/credit-notes/{creditNoteId}", "tenant", "billing.manage", "One credit note as printed: the invoice it reduces, the reason, amounts with CGST + SGST or IGST, and how the money was returned"],
   ["get", "/organisations/{organisationId}/billing/invoices/{invoiceId}", "tenant", "billing.manage", "One invoice as printed: seller, buyer, place of supply, lines with SAC, CGST + SGST or IGST, total, payment"],
   ["post", "/organisations/{organisationId}/billing/quote", "tenant", "billing.manage", "What paying for a plan, period and extras would cost now: NEW, RENEWAL (from the end of the paid period) or CHANGE (an upgrade, charged the difference for the share of the period left); 409 CHANGE_AT_RENEWAL for anything smaller mid-period (60/min)"],
   ["post", "/organisations/{organisationId}/billing/checkout", "tenant", "billing.manage", "Start paying online (Cashfree): plan, period, extras and a mobile number; the server works out the amount from the catalogue and returns a Cashfree payment session (10/min)"],
@@ -167,6 +168,9 @@ const R = [
   ["put", "/platform/billing/seller", "admin", "settings.manage", "Save them (GSTIN, address, state, SAC, invoice number prefix), based on the version read; 409 if changed meanwhile. No payment is taken while they are incomplete"],
   ["get", "/platform/tenants/{id}/invoices/{invoiceId}", "admin", "tenants.view", "One of the organisation's invoices, as printed"],
   ["post", "/platform/tenants/{id}/invoices/issue", "admin", "payments.record", "Issue invoices, dated today, for applied payments that have none (made before the seller's details were set)"],
+  ["post", "/platform/tenants/{id}/payments/{orderId}/refunds", "admin", "payments.refund", "Refund all or part of a paid payment: amount with GST (at most what is left; 400 REFUND_TOO_LARGE), reason, endSubscription, and for recorded payments the bank reference of the money paid back. Online payments go to Cashfree (outcome pending, succeeded or refused); the credit note is issued, and the plan ended if chosen, when the money is returned. 409 NOT_REFUNDABLE unless paid (10/min)"],
+  ["post", "/platform/tenants/{id}/refunds/{refundId}/check", "admin", "payments.refund", "Read a pending Cashfree refund back from Cashfree now (20/min)"],
+  ["get", "/platform/tenants/{id}/credit-notes/{creditNoteId}", "admin", "tenants.view", "One of the organisation's credit notes, as printed"],
   ["post", "/platform/tenants/{id}/subscription/payments", "admin", "payments.record", "Record a bank transfer or cheque: plan, period, extras, the amount received (must equal the catalogue total with GST), reference (unique per organisation) and date; starts or renews a paid plan; 409 for a complimentary plan or a renewal already waiting"],
   ["post", "/platform/tenants/{id}/subscription/items", "admin", "tenants.manage", "Add a module, bundle or add-on to the live subscription"],
   ["post", "/platform/tenants/{id}/subscription/items/{subscriptionItemId}/remove", "admin", "tenants.manage", "Remove an extra from the live subscription"],
@@ -228,7 +232,7 @@ const R = [
   ["get", "/platform/audit", "admin", "audit.view", "Platform audit log (append-only)"],
   ["get", "/platform/logins", "admin", "audit.view", "Sign-in history, workspace and admin console"],
   ["get", "/webhooks/meta/whatsapp", "meta", "", "Meta subscription verification (hub.verify_token)"],
-  ["post", "/webhooks/cashfree", "cashfree", "", "Cashfree payment webhooks; x-webhook-signature and x-webhook-timestamp required; recorded once; a success is applied only after the order is read back from Cashfree's API"],
+  ["post", "/webhooks/cashfree", "cashfree", "", "Cashfree payment and refund webhooks (REFUND_STATUS_WEBHOOK); x-webhook-signature and x-webhook-timestamp required; recorded once; a payment or refund is applied only after it is read back from Cashfree's API"],
   ["post", "/webhooks/meta/whatsapp", "meta", "", "Delivery statuses and STOP replies; X-Hub-Signature-256 required; each event applied once, atomically"],
 ];
 

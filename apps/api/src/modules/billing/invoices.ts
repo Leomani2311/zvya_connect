@@ -50,8 +50,14 @@ export const Seller = z.object({
   sac: z.string().trim().regex(/^99[0-9]{4}$/, "Enter the 6-digit SAC (it starts with 99)"),
   /** Starts the invoice numbers; a change applies from the next financial year's series. */
   invoicePrefix: z.string().trim().toUpperCase().regex(/^[A-Z0-9]{1,4}$/, "Use 1 to 4 letters or digits"),
+  /** Starts the credit note numbers (own series). Optional: see creditNotePrefix(). */
+  creditNotePrefix: z.string().trim().toUpperCase().regex(/^[A-Z0-9]{1,4}$/, "Use 1 to 4 letters or digits").optional().or(z.literal("").transform(() => undefined)),
   email: z.string().trim().email().max(200).optional().transform((v) => v || undefined),
-}).strict().refine(gstinMatchesState, { message: "The GSTIN must start with the state's code", path: ["gstin"] });
+}).strict().refine(gstinMatchesState, { message: "The GSTIN must start with the state's code", path: ["gstin"] })
+  .refine((d) => creditNotePrefix(d) !== d.invoicePrefix, { message: "Credit notes need a prefix other than the invoices'", path: ["creditNotePrefix"] });
+/** The credit note prefix: as set, or the invoice prefix with CN (ZC → ZCCN), or CN. */
+export const creditNotePrefix = (d: { invoicePrefix: string; creditNotePrefix?: string }) =>
+  d.creditNotePrefix ?? (d.invoicePrefix.length <= 2 ? `${d.invoicePrefix}CN` : "CN");
 export type SellerDetails = z.infer<typeof Seller>;
 
 /** An organisation's own details (optional, on Plan & billing). */
@@ -107,8 +113,8 @@ export async function issueInvoice(tx: Tx, order: Order, now = new Date()) {
   // The year's counter, locked until this transaction ends: numbers are consecutive, with no gaps.
   const year = financialYear(now);
   const [next] = await tx.$queryRaw<Array<{ lastNumber: number; prefix: string }>>`
-    INSERT INTO "InvoiceSequence" ("financialYear", "prefix", "lastNumber", "updatedAt") VALUES (${year}, ${seller.invoicePrefix}, 1, now())
-    ON CONFLICT ("financialYear") DO UPDATE SET "lastNumber" = "InvoiceSequence"."lastNumber" + 1, "updatedAt" = now()
+    INSERT INTO "InvoiceSequence" ("financialYear", "prefix", "lastNumber", "updatedAt") VALUES (${year}, ${seller.invoicePrefix}, 1, ${now})
+    ON CONFLICT ("financialYear") DO UPDATE SET "lastNumber" = "InvoiceSequence"."lastNumber" + 1, "updatedAt" = ${now}
     RETURNING "lastNumber", "prefix"`;
   const number = `${next!.prefix}/${year.slice(2)}/${String(next!.lastNumber).padStart(5, "0")}`;
   if (number.length > 16) throw new BadRequestException("This year's invoice numbers have run out of room: contact engineering");
@@ -127,6 +133,7 @@ export async function issueInvoice(tx: Tx, order: Order, now = new Date()) {
 
 /** An invoice as shown to its organisation or an admin (with the payment's method and reference). */
 export const invoiceView = (i: Prisma.InvoiceGetPayload<{ include: { paymentOrder: { select: { orderId: true; method: true; reference: true; paidAt: true; interval: true } } } }>) => ({
+  kind: "invoice" as const,
   id: i.id, number: i.number, issuedAt: i.issuedAt, financialYear: i.financialYear,
   seller: i.seller, buyer: i.buyer, placeOfSupply: i.placeOfSupply, placeOfSupplyName: GST_STATES[i.placeOfSupply] ?? null, taxSplit: i.taxSplit,
   lines: i.lines, taxablePaise: i.taxablePaise, cgstPaise: i.cgstPaise, sgstPaise: i.sgstPaise, igstPaise: i.igstPaise, totalPaise: i.totalPaise,

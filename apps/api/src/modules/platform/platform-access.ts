@@ -14,6 +14,7 @@ export const PLATFORM_PERMISSIONS = {
   "users.view": { label: "View users", description: "Search users, their sign-in history and sessions" },
   "users.manage": { label: "Manage users", description: "Suspend, delete, restore, sign out and send password resets" },
   "plans.manage": { label: "Manage plans", description: "Plan prices and usage limits" },
+  "payments.refund": { label: "Refund payments", description: "Refund an organisation's payments (through Cashfree, or recorded as paid back), which issues a credit note and can end the paid plan" },
   "payments.record": { label: "Record payments", description: "Record bank transfers and cheques as payments, which start or renew an organisation's paid plan at catalogue prices" },
   "settings.manage": { label: "Manage platform settings", description: "Default feature switches and sign-up" },
   "templates.manage": { label: "Manage business templates", description: "Industries, business types and sizes, the module catalogue, and template versions (draft, preview, publish)" },
@@ -32,7 +33,7 @@ export const isPlatformPermission = (value: string): value is PlatformPermission
  * only these from their role: the others (settings, plans, templates, audit, health, the admin
  * team) act on the whole platform, so a limited admin never gets them.
  */
-export const SCOPABLE_PERMISSIONS: readonly PlatformPermission[] = ["tenants.view", "tenants.manage", "tenants.enter", "users.view", "users.manage", "exports.run", "payments.record"];
+export const SCOPABLE_PERMISSIONS: readonly PlatformPermission[] = ["tenants.view", "tenants.manage", "tenants.enter", "users.view", "users.manage", "exports.run", "payments.record", "payments.refund"];
 
 /** The platform permission a route needs; "super": super admins only. Enforced by PlatformGuard. */
 export const RequirePlatform = Reflector.createDecorator<PlatformPermission | "super">();

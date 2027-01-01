@@ -109,7 +109,10 @@ export async function populateEveryTable(tenant: Tenant) {
     const order = await tx.paymentOrder.create({ data: { organisationId: o, orderId: `zc_fx_${tag}`, purpose: "NEW", mode: "TEST", interval: "MONTHLY", lines: [], netPaise: 10_000, gstPaise: 1_800, totalPaise: 11_800, gstRateBasisPoints: 1800, customerPhone: "9876543210", status: "CANCELLED" } });
     await tx.billingProfile.create({ data: { organisationId: o, legalName: `${tenant.label} Pvt Ltd`, addressLine1: "1 Test Road", city: "Bengaluru", stateCode: "29", postalCode: "560001" } });
     // An invoice outside any real series (a 1999 "year"), so the numbering is not touched.
-    await tx.invoice.create({ data: { organisationId: o, paymentOrderId: order.id, number: `FX/${tag}`, financialYear: "1999-00", sequence: Math.floor(Math.random() * 1e9) + 1, seller: {}, buyer: {}, placeOfSupply: "29", taxSplit: "CGST_SGST", lines: [], taxablePaise: 10_000, cgstPaise: 900, sgstPaise: 900, igstPaise: 0, totalPaise: 11_800, gstRateBasisPoints: 1800 } });
+    const invoice = await tx.invoice.create({ data: { organisationId: o, paymentOrderId: order.id, number: `FX/${tag}`, financialYear: "1999-00", sequence: Math.floor(Math.random() * 1e9) + 1, seller: {}, buyer: {}, placeOfSupply: "29", taxSplit: "CGST_SGST", lines: [], taxablePaise: 10_000, cgstPaise: 900, sgstPaise: 900, igstPaise: 0, totalPaise: 11_800, gstRateBasisPoints: 1800 } });
+    const paid = await tx.paymentOrder.create({ data: { organisationId: o, orderId: `zm_fx_${tag}`, purpose: "NEW", method: "MANUAL", reference: `FX-${tag}`, interval: "MONTHLY", lines: [], netPaise: 10_000, gstPaise: 1_800, totalPaise: 11_800, gstRateBasisPoints: 1800, status: "PAID", paidAt: new Date() } });
+    const refund = await tx.refund.create({ data: { organisationId: o, paymentOrderId: paid.id, refundId: `zr_fx_${tag}`, method: "MANUAL", reference: `FX-BACK-${tag}`, amountPaise: 1_180, netPaise: 1_000, gstPaise: 180, reason: "Fixture refund", endSubscription: false, status: "SUCCEEDED", completedAt: new Date(), requestedByUserId: tenant.userId } });
+    await tx.creditNote.create({ data: { organisationId: o, refundId: refund.id, invoiceId: invoice.id, number: `FC/${tag}`.slice(0, 16), financialYear: "1999-00", sequence: Math.floor(Math.random() * 1e9) + 1, reason: "Fixture refund", seller: {}, buyer: {}, placeOfSupply: "29", taxSplit: "CGST_SGST", lines: [], taxablePaise: 1_000, cgstPaise: 90, sgstPaise: 90, igstPaise: 0, totalPaise: 1_180, gstRateBasisPoints: 1800 } });
     await tx.tenantAccessGrant.create({ data: { organisationId: o, userId: tenant.userId, reason: "Test access (fixture)", expiresAt: new Date(Date.now() + 60_000), endedAt: new Date() } });
     return customer;
   }));
@@ -117,7 +120,7 @@ export async function populateEveryTable(tenant: Tenant) {
 
 // Children before parents (foreign keys are ON DELETE RESTRICT).
 const TENANT_TABLES = [
-  "Invoice", "BillingProfile", "PaymentOrder", "SubscriptionChange", "SubscriptionItem", "Subscription", "OrganisationStatusChange", "OrganisationNote", "OrganisationLimitOverride", "TenantAccessGrant", "OutboxJob", "AuditLog", "LeadEvent", "Message", "Campaign", "MessageTemplate", "Appointment", "FollowUpTask",
+  "CreditNote", "Refund", "Invoice", "BillingProfile", "PaymentOrder", "SubscriptionChange", "SubscriptionItem", "Subscription", "OrganisationStatusChange", "OrganisationNote", "OrganisationLimitOverride", "TenantAccessGrant", "OutboxJob", "AuditLog", "LeadEvent", "Message", "Campaign", "MessageTemplate", "Appointment", "FollowUpTask",
   "ConsentRecord", "CustomerTag", "Tag", "Lead", "Customer", "LeadStage", "Pipeline", "LeadSource",
   "OrganisationWorkflow", "OrganisationModule", "OrganisationProfile",
   "CustomFieldDefinition", "AutomationRule", "SourceSpend", "ChannelConfig", "WebhookEndpoint", "ApiKey",
@@ -139,6 +142,7 @@ export async function cleanupTenants() {
     await tx.$executeRawUnsafe(`ALTER TABLE "SubscriptionItem" DISABLE TRIGGER zyva_subscription_item_rules`);
     // Payment orders are records of payments: never deleted either (trigger), lifted the same way.
     await tx.$executeRawUnsafe(`ALTER TABLE "PaymentOrder" DISABLE TRIGGER zyva_payment_order_rules`);
+    await tx.$executeRawUnsafe(`ALTER TABLE "Refund" DISABLE TRIGGER zyva_refund_rules`);
     await withAppendOnlyLifted(tx, async () => {
       // Cashfree webhook events name an order, not an organisation.
       await tx.$executeRawUnsafe(`DELETE FROM "PaymentEvent" WHERE "orderId" IN (SELECT "orderId" FROM "PaymentOrder" WHERE "organisationId" = ANY($1::uuid[]))`, organisationIds);
@@ -160,6 +164,7 @@ export async function cleanupTenants() {
     await tx.$executeRawUnsafe(`ALTER TABLE "Subscription" ENABLE TRIGGER zyva_subscription_rules`);
     await tx.$executeRawUnsafe(`ALTER TABLE "SubscriptionItem" ENABLE TRIGGER zyva_subscription_item_rules`);
     await tx.$executeRawUnsafe(`ALTER TABLE "PaymentOrder" ENABLE TRIGGER zyva_payment_order_rules`);
+    await tx.$executeRawUnsafe(`ALTER TABLE "Refund" ENABLE TRIGGER zyva_refund_rules`);
     // Catalogue items the tests made (drafts only, so their versions can go).
     await tx.$executeRawUnsafe(`DELETE FROM "CataloguePrice" WHERE "itemId" = ANY($1::uuid[]) AND "effectiveFrom" > now()`, [...created.catalogueItemIds]);
     await tx.$executeRawUnsafe(`DELETE FROM "CatalogueVersion" WHERE "itemId" = ANY($1::uuid[]) AND "status" = 'DRAFT'`, [...created.catalogueItemIds]);

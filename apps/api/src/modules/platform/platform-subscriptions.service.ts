@@ -1,9 +1,10 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from "@nestjs/common";
+import { BadRequestException, ConflictException, Injectable, NotFoundException, ServiceUnavailableException } from "@nestjs/common";
 import { randomBytes } from "node:crypto";
 import { Prisma, prisma, runAsSystem } from "@zyva/database";
 import { invoiceView, issueInvoice, readSeller } from "../billing/invoices.js";
 import { applyOrder, decide, liveState, priceBasket } from "../billing/orders.js";
-import { readStorefront, storefrontEntries } from "../core/storefront.js";
+import { completeRefund, creditNoteView, reconcileRefund, refundedOf, sendCashfreeRefund, splitRefund } from "../billing/refunds.js";
+import { cashfreeConfigured, readStorefront, storefrontEntries } from "../core/storefront.js";
 import { z } from "zod";
 import { DatabaseService } from "../core/database.service.js";
 import { parse } from "../core/validation.js";
@@ -67,6 +68,13 @@ const PaymentInput = z.object({
 
 type Sellable = { id: string; kind: "PLAN" | "MODULE" | "BUNDLE" | "ADDON"; code: string; name: string; versionId: string; moduleKeys: string[]; price: { id: string; amountPaise: number; interval: string } | null };
 
+const RefundInput = z.object({
+  amountPaise: z.number().int().min(100, "Refund at least one rupee").max(100_000_000),
+  reason: z.string().trim().min(5, "Say why (at least 5 characters)").max(500),
+  endSubscription: z.boolean(),
+  reference: z.string().trim().min(3).max(100).optional(),
+}).strict();
+
 /** Subscriptions as admins manage them, before payments: trials and complimentary plans. */
 @Injectable()
 export class PlatformSubscriptionsService {
@@ -85,7 +93,8 @@ export class PlatformSubscriptionsService {
       this.sellable(),
       db.paymentOrder.findMany({
         where: { organisationId, OR: [{ status: { in: ["PAID", "FAILED", "CREATED"] } }, { NOT: { problem: null } }] }, orderBy: { createdAt: "desc" }, take: 30,
-        select: { orderId: true, method: true, purpose: true, status: true, interval: true, totalPaise: true, reference: true, paidAt: true, appliedAt: true, switchAt: true, problem: true, createdAt: true, lines: true, invoice: { select: { id: true, number: true } } },
+        select: { orderId: true, method: true, purpose: true, status: true, interval: true, totalPaise: true, reference: true, paidAt: true, appliedAt: true, switchAt: true, problem: true, createdAt: true, lines: true, invoice: { select: { id: true, number: true } },
+          refunds: { orderBy: { createdAt: "desc" }, select: { id: true, refundId: true, method: true, amountPaise: true, reason: true, reference: true, endSubscription: true, status: true, providerStatus: true, statusDescription: true, createdAt: true, completedAt: true, creditNote: { select: { id: true, number: true } } } } },
       }),
     ]);
     const ids = [...new Set(changes.map((c) => c.actorUserId).filter((id): id is string => Boolean(id)))];
@@ -94,7 +103,10 @@ export class PlatformSubscriptionsService {
       subscription: subscription ? { ...subscription, live: (LIVE_STATUSES as readonly string[]).includes(subscription.status) } : null,
       changes: changes.map((c) => ({ ...c, actor: c.actorUserId ? people.get(c.actorUserId) ?? null : null })),
       options: { trialDays: TRIAL_DAYS, plans: options.filter((o) => o.kind === "PLAN"), extras: options.filter((o) => o.kind !== "PLAN") },
-      payments: payments.map(({ lines, ...p }) => ({ ...p, items: (lines as Array<{ name: string; quantity: number }>).map((l) => ({ name: l.name, quantity: l.quantity })) })),
+      payments: payments.map(({ lines, ...p }) => {
+        const refundedPaise = p.refunds.filter((r) => r.status !== "FAILED").reduce((sum, r) => sum + r.amountPaise, 0);
+        return { ...p, refundedPaise, refundablePaise: p.status === "PAID" ? p.totalPaise - refundedPaise : 0, items: (lines as Array<{ name: string; quantity: number }>).map((l) => ({ name: l.name, quantity: l.quantity })) };
+      }),
     };
   }
 
@@ -173,6 +185,70 @@ export class PlatformSubscriptionsService {
       throw error;
     }
     return this.get(actor, organisationId);
+  }
+
+  /**
+   * Refunds a paid payment (payments.refund): online ones through Cashfree, recorded ones as paid
+   * back by bank (with its reference). Never more than is left of it. The credit note is issued, and
+   * the subscription ended if chosen, when the money is returned (at once for recorded refunds).
+   */
+  async refund(actor: Admin, organisationId: string, orderId: string, input: unknown) {
+    await this.inScope(actor, organisationId);
+    const data = parse(RefundInput, input);
+    const order = await this.db.client.paymentOrder.findFirst({ where: { orderId: String(orderId).slice(0, 45), organisationId } });
+    if (!order) throw new NotFoundException();
+    if (order.status !== "PAID") throw new ConflictException({ code: "NOT_REFUNDABLE", message: "Only a paid payment can be refunded" });
+    if (order.method === "MANUAL" && !data.reference) throw new BadRequestException("Give the bank reference of the money paid back");
+    if (order.method === "CASHFREE" && data.reference) throw new BadRequestException("Online payments are refunded through Cashfree: no reference is needed");
+    if (order.method === "CASHFREE" && !cashfreeConfigured(order.mode!)) throw new ServiceUnavailableException({ code: "PAYMENTS_UNAVAILABLE", message: `Cashfree ${order.mode === "LIVE" ? "live" : "test"} keys are not set up on the server` });
+    const { netPaise, gstPaise } = splitRefund(order, data.amountPaise);
+
+    let refund;
+    try {
+      refund = await runAsSystem(() => prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT 1 FROM "PaymentOrder" WHERE "id" = ${order.id}::uuid FOR UPDATE`;
+        const { remainingPaise } = await refundedOf(tx, order.id, order.totalPaise);
+        if (data.amountPaise > remainingPaise) throw new BadRequestException({ code: "REFUND_TOO_LARGE", message: `At most ${(remainingPaise / 100).toFixed(2)} rupees can still be refunded`, remainingPaise });
+        const created = await tx.refund.create({ data: {
+          organisationId, paymentOrderId: order.id, refundId: `zr_${randomBytes(10).toString("hex")}`, method: order.method, mode: order.mode,
+          amountPaise: data.amountPaise, netPaise, gstPaise, reason: data.reason, reference: data.reference ?? null, endSubscription: data.endSubscription,
+          requestedByUserId: actor.userId,
+        } });
+        // Paid back by bank already: done now, with its credit note.
+        if (order.method === "MANUAL") await completeRefund(tx, created.id, new Date());
+        await recordPlatformAudit(actor, { action: "platform.payment_refunded", targetType: "Refund", targetId: created.id, tenantId: organisationId, metadata: {
+          orderId: order.orderId, refundId: created.refundId, method: order.method, amountPaise: data.amountPaise, endSubscription: data.endSubscription, reason: data.reason, reference: data.reference ?? null,
+        } }, tx);
+        return created;
+      }));
+    } catch (error) {
+      // The database's own check (two refunds at once): never more than the payment.
+      if (error instanceof Error && !(error instanceof BadRequestException) && /more than the payment/.test(error.message)) {
+        throw new ConflictException({ code: "REFUND_TOO_LARGE", message: "That is more than is left of this payment: reload and try again" });
+      }
+      throw error;
+    }
+    const outcome = order.method === "CASHFREE" ? await sendCashfreeRefund(refund, order.orderId) : "succeeded";
+    return { outcome, refundId: refund.refundId, view: await this.get(actor, organisationId) };
+  }
+
+  /** Reads a pending Cashfree refund back from Cashfree now. */
+  async checkRefund(actor: Admin, organisationId: string, refundRowId: string) {
+    await this.inScope(actor, organisationId);
+    assertId(refundRowId);
+    const refund = await this.db.client.refund.findFirst({ where: { id: refundRowId, organisationId }, select: { id: true } });
+    if (!refund) throw new NotFoundException();
+    const outcome = await reconcileRefund(refund.id);
+    return { outcome, view: await this.get(actor, organisationId) };
+  }
+
+  /** One of the organisation's credit notes, as printed. */
+  async creditNote(actor: Admin, organisationId: string, creditNoteId: string) {
+    await this.inScope(actor, organisationId);
+    assertId(creditNoteId);
+    const note = await this.db.client.creditNote.findFirst({ where: { id: creditNoteId, organisationId }, include: { invoice: { select: { number: true, issuedAt: true } }, refund: { select: { method: true, reference: true, refundId: true, completedAt: true } } } });
+    if (!note) throw new NotFoundException();
+    return creditNoteView(note);
   }
 
   /** One of the organisation's invoices, as printed. */

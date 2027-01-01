@@ -102,7 +102,7 @@ function Organisation() {
     <section className="content-grid">
       <div className="org-stack">
         <Limits tenant={tenant} manage={manage} run={run} reload={load} />
-        <OrgSubscription tenantId={tenant.id} manage={manage} recordPayments={can(admin, "payments.record")} deleted={tenant.status === "DELETED"} run={run} />
+        <OrgSubscription tenantId={tenant.id} manage={manage} recordPayments={can(admin, "payments.record")} refundPayments={can(admin, "payments.refund")} deleted={tenant.status === "DELETED"} run={run} />
         <SupportOwner tenant={tenant} manage={manage} onSave={(supportOwnerUserId) => update({ supportOwnerUserId }, supportOwnerUserId ? "Support owner assigned." : "Support owner removed.")} />
         <div className="panel">
           <div className="panel-title">Status history</div>

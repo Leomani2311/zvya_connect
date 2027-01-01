@@ -1258,13 +1258,26 @@ paths:
         "4XX": { $ref: "#/components/responses/Error" }
   /organisations/{organisationId}/billing/invoices:
     get:
-      summary: "The organisation's GST invoices, newest first"
+      summary: "The organisation's GST invoices and credit notes (kind), newest first; a credit note names the invoice it reduces"
       tags: ["billing"]
       security: 
         - session: []
       description: "Requires an active membership. Permission: `billing.manage`."
       parameters:
         - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/billing/credit-notes/{creditNoteId}:
+    get:
+      summary: "One credit note as printed: the invoice it reduces, the reason, amounts with CGST + SGST or IGST, and how the money was returned"
+      tags: ["billing"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `billing.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: creditNoteId, in: path, required: true, schema: { type: string } }
       responses:
         "2XX": { description: OK }
         "4XX": { $ref: "#/components/responses/Error" }
@@ -1902,6 +1915,45 @@ paths:
       description: "Admin console session (two-step verification, IP allow-list). Platform permission: `payments.record`."
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/tenants/{id}/payments/{orderId}/refunds:
+    post:
+      summary: "Refund all or part of a paid payment: amount with GST (at most what is left; 400 REFUND_TOO_LARGE), reason, endSubscription, and for recorded payments the bank reference of the money paid back. Online payments go to Cashfree (outcome pending, succeeded or refused); the credit note is issued, and the plan ended if chosen, when the money is returned. 409 NOT_REFUNDABLE unless paid (10/min)"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `payments.refund`."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: orderId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/tenants/{id}/refunds/{refundId}/check:
+    post:
+      summary: "Read a pending Cashfree refund back from Cashfree now (20/min)"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `payments.refund`."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: refundId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/tenants/{id}/credit-notes/{creditNoteId}:
+    get:
+      summary: "One of the organisation's credit notes, as printed"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `tenants.view`."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: creditNoteId, in: path, required: true, schema: { type: string } }
       responses:
         "2XX": { description: OK }
         "4XX": { $ref: "#/components/responses/Error" }
@@ -2641,7 +2693,7 @@ paths:
         "4XX": { $ref: "#/components/responses/Error" }
   /webhooks/cashfree:
     post:
-      summary: "Cashfree payment webhooks; x-webhook-signature and x-webhook-timestamp required; recorded once; a success is applied only after the order is read back from Cashfree's API"
+      summary: "Cashfree payment and refund webhooks (REFUND_STATUS_WEBHOOK); x-webhook-signature and x-webhook-timestamp required; recorded once; a payment or refund is applied only after it is read back from Cashfree's API"
       tags: ["webhooks"]
       security: 
         - cashfreeSignature: []
