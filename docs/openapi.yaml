@@ -490,7 +490,7 @@ paths:
         "4XX": { $ref: "#/components/responses/Error" }
   /organisations/{organisationId}/analytics/dashboard:
     get:
-      summary: "Dashboard figures"
+      summary: "Dashboard figures: customers, open leads, follow-ups, leads waiting for a first contact (count, and the 6 longest-waiting from the last 30 days)"
       tags: ["analytics"]
       security: 
         - session: []

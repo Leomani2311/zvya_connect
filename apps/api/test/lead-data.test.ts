@@ -101,6 +101,26 @@ describe("lead data for scoring", () => {
     assert.ok((await stored(b.lead.id)).firstContactAt, "booking an appointment is contact");
   });
 
+  test("overview lists leads waiting for first contact; reports count lost reasons", async () => {
+    const t = await createTenant("ld-dash");
+    const s = await stages(t);
+    const lost = s.find((x) => x.outcome === "LOST")!, next = s.filter((x) => x.outcome === "OPEN").sort((a, b) => a.position - b.position)[1]!;
+    const a = ok(await call(t, "POST", org(t, "/leads/quick"), { fullName: "Waiting One", phone: phone(), source: "Walk-in" }));
+    const b = ok(await call(t, "POST", org(t, "/leads/quick"), { fullName: "Contacted Two", phone: phone(), source: "Walk-in" }));
+    const c = ok(await call(t, "POST", org(t, "/leads/quick"), { fullName: "Lost Three", phone: phone(), source: "Walk-in" }));
+    ok(await call(t, "PATCH", org(t, `/leads/${b.lead.id}`), { stageId: next.id }));
+    ok(await call(t, "PATCH", org(t, `/leads/${c.lead.id}`), { stageId: lost.id, lostReasonCode: "PRICE" }));
+    const dash = ok(await call(t, "GET", org(t, "/analytics/dashboard")));
+    assert.equal(dash.waitingFirstContact, 1);
+    assert.deepEqual(dash.waiting.map((w: any) => w.customer.fullName), ["Waiting One"]);
+    assert.equal(dash.waiting[0].id, a.lead.id);
+    const from = new Date(Date.now() - 86_400_000).toISOString(), to = new Date(Date.now() + 60_000).toISOString();
+    const summary = ok(await call(t, "GET", org(t, `/reports/summary?from=${from}&to=${to}`)));
+    assert.deepEqual(summary.lostReasons, [{ reason: "PRICE", leads: 1 }]);
+    const other = await createTenant("ld-dash-other");
+    assert.equal(ok(await call(other, "GET", org(other, "/analytics/dashboard"))).waitingFirstContact, 0, "counts are per organisation");
+  });
+
   test("public form: message and campaign tags kept; unknown tags dropped", async () => {
     const t = await createTenant("ld-form");
     const { publicLeadKey } = await runAsSystem(() => prisma.organisation.findUniqueOrThrow({ where: { id: t.organisationId }, select: { publicLeadKey: true } }));

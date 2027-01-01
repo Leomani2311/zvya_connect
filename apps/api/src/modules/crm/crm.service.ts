@@ -369,13 +369,18 @@ export class CrmService {
   }
 
   async dashboard(organisationId: string) {
-    const [customers, openLeads, openTasks, overdueTasks] = await Promise.all([
+    const waitingWhere = { organisationId, deletedAt: null, status: "OPEN" as const, firstContactAt: null };
+    const [customers, openLeads, openTasks, overdueTasks, waitingFirstContact, waiting] = await Promise.all([
       this.db.client.customer.count({ where: { organisationId, deletedAt: null } }),
       this.db.client.lead.count({ where: { organisationId, deletedAt: null, status: "OPEN" } }),
       this.db.client.followUpTask.count({ where: { organisationId, status: "OPEN" } }),
       this.db.client.followUpTask.count({ where: { organisationId, status: "OPEN", dueAt: { lt: new Date() } } }),
+      this.db.client.lead.count({ where: waitingWhere }),
+      // The longest-waiting recent enquiries (last 30 days), so the oldest forgotten ones don't crowd the list.
+      this.db.client.lead.findMany({ where: { ...waitingWhere, createdAt: { gte: new Date(Date.now() - 30 * 24 * 3600_000) } }, orderBy: { createdAt: "asc" }, take: 6,
+        select: { id: true, source: true, createdAt: true, customer: { select: { id: true, fullName: true } }, assignedUser: { select: { fullName: true } } } }),
     ]);
-    return { customers, openLeads, openTasks, overdueTasks, attribution: "Counts are current records; conversion attribution is not included." };
+    return { customers, openLeads, openTasks, overdueTasks, waitingFirstContact, waiting, attribution: "Counts are current records; conversion attribution is not included." };
   }
 
   async listCustomers(organisationId: string, query: Record<string, string | undefined>) {

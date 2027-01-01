@@ -39,7 +39,7 @@ export class ReportsService {
     const created = { gte: from, lt: to };
     const leadWhere = { organisationId, deletedAt: null, createdAt: created };
 
-    const [bySourceStatus, byOwnerStatus, spends, apptByStatus, taskStats, funnelRows, daily, firstContact] = await Promise.all([
+    const [bySourceStatus, byOwnerStatus, spends, apptByStatus, taskStats, funnelRows, daily, firstContact, lostReasons] = await Promise.all([
       this.db.client.lead.groupBy({ by: ["source", "status"], where: leadWhere, _count: { _all: true } }),
       this.db.client.lead.groupBy({ by: ["assignedUserId", "status"], where: leadWhere, _count: { _all: true } }),
       this.db.client.sourceSpend.findMany({ where: { organisationId, month: { gte: new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth(), 1)), lt: to } } }),
@@ -82,6 +82,7 @@ export class ReportsService {
         FROM "Lead" l LEFT JOIN "LeadEvent" e ON e."leadId" = l.id AND e."eventType" = 'STAGE_CHANGED'
         WHERE l."organisationId" = ${organisationId}::uuid AND l."deletedAt" IS NULL AND l."createdAt" >= ${from} AND l."createdAt" < ${to}
         GROUP BY l.id, l."createdAt"`,
+      this.db.client.lead.groupBy({ by: ["lostReasonCode"], where: { ...leadWhere, status: "LOST" }, _count: { _all: true } }),
     ]);
 
     // ---- Totals and per-source performance (one pass over grouped rows)
@@ -152,6 +153,8 @@ export class ReportsService {
       responseTime: { contacted: hours.length, notYetContacted: firstContact.length - hours.length, medianHours: median(hours), within24h: pct(hours.filter((h) => h <= 24).length, firstContact.length) },
       appointments: { booked: Object.values(appt).reduce((a, b) => a + b, 0), completed: done, noShow: missed, cancelled: appt.CANCELLED ?? 0, showRate: pct(done, done + missed) },
       followUps: { completed: Number(tasks.completed), completedOnTime: pct(Number(tasks.on_time), Number(tasks.completed)), overdueNow: Number(tasks.overdue_open) },
+      // Why leads of the period were lost; "NOT_RECORDED" covers leads lost before reasons were asked.
+      lostReasons: lostReasons.map((r) => ({ reason: r.lostReasonCode ?? "NOT_RECORDED", leads: r._count._all })).sort((a, b) => b.leads - a.leads),
     };
   }
 
