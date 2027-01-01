@@ -126,8 +126,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .nav-item:hover svg { color: var(--text-2); }
 .nav-item.active { color: var(--text); background: #e9ecf0; }
 .nav-item.active svg { color: var(--primary); }
-.manage-trigger { display: flex; width: 100%; align-items: center; gap: 8px; height: 28px; margin: 16px 0 4px; padding: 0 8px; border: 0; border-radius: 6px; color: var(--text-3); background: transparent; font-size: 12px; font-weight: 500; cursor: pointer; text-align: left; transition: color .12s, background-color .12s; }
-.manage-trigger svg:first-child { display: none; }
+.manage-trigger { display: flex; width: 100%; align-items: center; gap: 8px; height: 32px; margin: 16px 0 4px; padding: 0 8px; border: 0; border-radius: 6px; color: var(--text); background: transparent; font-size: 14px; font-weight: 600; cursor: pointer; text-align: left; transition: color .12s, background-color .12s; }
+.manage-trigger svg:first-child { color: var(--text-2); }
 .manage-trigger:hover { color: var(--text); background: var(--hover); }
 .manage-chevron { margin-left: auto; transition: transform .15s var(--ease); }
 .manage-chevron.open { transform: rotate(180deg); }
