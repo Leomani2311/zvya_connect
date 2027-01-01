@@ -48,23 +48,19 @@ export default function BillingPage() {
   const renewal = data?.storefront?.paymentsAvailable ? renewable(data) : null;
 
   return <AppShell section="Plan & billing">
-    <div className="page-head"><div><div className="eyebrow">Manage</div><h1>Plan &amp; billing</h1><p className="subhead">Your subscription, what you are using and the plans available</p></div></div>
+    <div className="page-head"><div><h1>Plan &amp; billing</h1><p>Your subscription, what you&apos;re using, and the plans available.</p></div></div>
     {error && <div className="error-box" role="alert" style={{ marginBottom: 14 }}>{/permission/i.test(error) ? "Only people who manage billing can see this page. Ask your workspace owner." : error}</div>}
     {!data && !error && <div className="panel" role="status">Loading…</div>}
     {data && <>
       {orgId && <Returned orgId={orgId} onSettled={() => load(true)} />}
-      <section className="content-grid billing-top">
-        <Current data={data} onRenew={renewal ? () => setBasket(renewal) : null} />
-        <div className="panel">
-          <div className="panel-title">Usage</div>
-          <Usage label="Team members" {...data.usage.users} />
-          <Usage label="Customers" {...data.usage.customers} />
-        </div>
+      <section className="billing-top">
+        <Current data={data} onRenew={renewal ? () => setBasket(renewal) : null} noStore={!data.storefront} />
+        <Usage label="Team members" {...data.usage.users} />
+        <Usage label="Customers" {...data.usage.customers} />
       </section>
-      {data.storefront ? <Offer store={data.storefront} interval={interval} setInterval={setInterval} paidPlan={paidPlan(data)} renewing={Boolean(renewal)}
-          onChoose={(plan) => setBasket(basketFor(data, plan, interval))} onAdd={(extra) => setBasket(withExtra(data, extra))} />
-        : <section className="panel" style={{ marginTop: 16 }}><p className="panel-description">To change your plan, contact Zyva support</p></section>}
-      {orgId && <section className="content-grid" style={{ marginTop: 16 }}>
+      {data.storefront && <Offer store={data.storefront} interval={interval} setInterval={setInterval} paidPlan={paidPlan(data)} renewing={Boolean(renewal)}
+          onChoose={(plan) => setBasket(basketFor(data, plan, interval))} onAdd={(extra) => setBasket(withExtra(data, extra))} />}
+      {orgId && <section className="billing-bottom">
         <BillingDetails orgId={orgId} />
         <Invoices orgId={orgId} />
       </section>}
@@ -113,13 +109,14 @@ function renewable(data: Billing): Basket | null {
   return { plan, interval: s.interval, extras, renewal: true };
 }
 
-function Current({ data, onRenew }: { data: Billing; onRenew: (() => void) | null }) {
+function Current({ data, onRenew, noStore }: { data: Billing; onRenew: (() => void) | null; noStore: boolean }) {
   const s = data.subscription;
-  if (!s || data.state === "none") return <div className="panel"><div className="panel-title">Your plan</div><p className="panel-description">You don&apos;t have a subscription. Your workspace uses the limits Zyva set for it.</p></div>;
+  const contact = noStore && <p className="billing-contact"><Mail size={14} aria-hidden="true" /> To change your plan, contact Zyva support.</p>;
+  if (!s || data.state === "none") return <div className="panel billing-current"><div className="panel-title">Your plan</div><div className="billing-plan-name">No subscription</div><p className="panel-description">Your workspace uses the limits Zyva set for it.</p>{contact}</div>;
   const plan = s.items.find((i) => i.kind === "PLAN");
   const extras = s.items.filter((i) => i.kind !== "PLAN");
   const ended = data.state === "lapsed";
-  return <div className="panel">
+  return <div className="panel billing-current">
     <div className="panel-heading"><div className="panel-title">Your plan</div>
       <span className={`badge ${ended ? "red" : s.status === "TRIALING" ? "amber" : "green"}`}>{ended ? "Ended" : s.status === "TRIALING" ? "Trial" : s.status === "PAST_DUE" ? "Payment due" : "Active"}</span></div>
     <div className="billing-plan-name">{plan?.name ?? "—"}</div>
@@ -132,6 +129,7 @@ function Current({ data, onRenew }: { data: Billing; onRenew: (() => void) | nul
     </p>
     {extras.length > 0 && !ended && <ul className="billing-list">{extras.map((e) => <li key={e.name}><Check size={16} strokeWidth={1.5} /> {e.name}{e.quantity > 1 ? ` × ${e.quantity}` : ""}</li>)}</ul>}
     {s.nextPeriod && !ended && <p className="panel-description billing-next">From {day(s.nextPeriod.from)}: {s.nextPeriod.items.map((i) => `${i.name}${i.quantity > 1 ? ` × ${i.quantity}` : ""}`).join(", ")}, {s.nextPeriod.interval === "ANNUAL" ? "yearly" : "monthly"}. Already paid.</p>}
+    {contact}
     {onRenew && <div className="billing-renew"><button className="button" onClick={onRenew}><RotateCw size={16} strokeWidth={1.5} /> Renew for another {s.interval === "ANNUAL" ? "year" : "month"}</button></div>}
   </div>;
 }
@@ -139,9 +137,11 @@ function Current({ data, onRenew }: { data: Billing; onRenew: (() => void) | nul
 function Usage({ label, used, max, enforced }: { label: string; used: number; max: number | null; enforced: boolean }) {
   const limited = enforced && max !== null;
   const share = limited ? Math.min(100, Math.round((used / Math.max(1, max)) * 100)) : 0;
-  return <div className="limit-row">
-    <div className="limit-label"><span>{label}</span><span>{limited ? `${used.toLocaleString()} of ${max!.toLocaleString()}` : `${used.toLocaleString()} · no limit`}</span></div>
-    {limited && <div className="limit-bar" role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={max!} aria-valuenow={used}><span className={share >= 90 ? "high" : ""} style={{ width: `${share}%` }} /></div>}
+  return <div className="metric-card billing-usage">
+    <span className="metric-label">{label}</span>
+    <strong className="metric-value">{used.toLocaleString("en-IN")}{limited && <span className="metric-of"> of {max!.toLocaleString("en-IN")}</span>}</strong>
+    {limited ? <div className="limit-bar" role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={max!} aria-valuenow={used}><span className={share >= 90 ? "high" : ""} style={{ width: `${share}%` }} /></div> : null}
+    <span className="metric-note">{limited ? share >= 100 ? "Limit reached" : `${(max! - used).toLocaleString("en-IN")} left` : "No limit"}</span>
   </div>;
 }
 
@@ -441,7 +441,7 @@ function Invoices({ orgId }: { orgId: string }) {
   return <div className="panel">
     <div className="panel-title">Invoices</div>
     {!rows && <p className="panel-description" role="status">Loading…</p>}
-    {rows?.length === 0 && <p className="panel-description">Each payment gets a GST invoice here.</p>}
+    {rows?.length === 0 && <div className="empty"><div className="empty-icon"><FileText size={17} /></div><strong>No invoices yet</strong><p>Each payment gets a GST invoice here, ready to download.</p></div>}
     {rows && rows.length > 0 && <div className="activity-list billing-invoices">{rows.map((r) => <div className="activity-item billing-invoice-row" key={r.id}>
       <div><div className="activity-text"><a className="text-link" href={r.kind === "credit_note" ? `/settings/billing/invoice?credit=${r.id}` : `/settings/billing/invoice?id=${r.id}`}><FileText size={14} aria-hidden style={{ verticalAlign: "-2px", marginRight: 6 }} /><span className="invoice-no">{r.number}</span></a></div>
         <div className="activity-time">{day(r.issuedAt)}{r.kind === "credit_note" ? ` · Credit note against ${r.against}` : ""}</div></div>
