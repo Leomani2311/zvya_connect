@@ -7,6 +7,7 @@ import { AppShell } from "@/components/app-shell";
 import { CustomFieldInputs, type FieldDef, type FieldValues } from "@/components/custom-fields";
 import { api } from "@/lib/api";
 import { useOrganisationId } from "@/lib/use-organisation";
+import { ScoreBadge, type Score } from "@/components/lead-score";
 
 type Stage = { id: string; name: string; position: number; outcome: "OPEN" | "WON" | "LOST"; leadCount?: number };
 type Pipeline = { id: string; name: string; isDefault: boolean; stages: Stage[] };
@@ -19,12 +20,6 @@ type Member = { user: { id: string; fullName: string }; categoryId: string | nul
 type TeamOverview = { members: Array<{ userId: string; fullName: string; status: string; category: Category | null }>; categories: Category[] };
 /** Owner choices: the chosen team's members first, then everyone else. */
 const ownerOptions = (members: Member[], teamId: string) => teamId ? [...members.filter((m) => m.categoryId === teamId), ...members.filter((m) => m.categoryId !== teamId)] : members;
-type Score = { score: number; band: "hot" | "warm" | "cold"; reasons: string[] };
-const BAND_BADGE = { hot: "green", warm: "amber", cold: "" } as const;
-function ScoreBadge({ s }: { s?: Score }) {
-  if (!s) return null;
-  return <span className={`badge ${BAND_BADGE[s.band]}`} title={`Lead score ${s.score}/100\n${s.reasons.join("\n")}`}>{s.band} · {s.score}</span>;
-}
 
 const OUTCOME_COLOR = { OPEN: "", WON: "green", LOST: "amber" } as const;
 const initialsOf = (name: string) => name.split(" ").map((part) => part[0]).slice(0, 2).join("").toUpperCase();
@@ -183,7 +178,7 @@ export default function LeadsPage() {
         return <section key={stage.id} className="kanban-col" onDragOver={(e) => e.preventDefault()} onDrop={onDrop(stage.id)} aria-label={stage.name}>
           <div className="kanban-head"><span>{stage.name}</span><span className={`badge ${OUTCOME_COLOR[stage.outcome]}`}>{items.length}</span></div>
           {items.map((lead) => <article key={lead.id} className={`kanban-card ${dragId === lead.id ? "dragging" : ""}`} draggable onDragStart={(e) => { setDragId(lead.id); e.dataTransfer.setData("text/plain", lead.id); }} onDragEnd={() => setDragId("")}>
-            <div className="kanban-title"><div className="person-name" title={lead.customer.fullName}>{lead.customer.fullName}</div><ScoreBadge s={scores[lead.id]} /></div>
+            <div className="kanban-title"><div className="person-name" title={lead.customer.fullName}>{lead.customer.fullName}</div><ScoreBadge s={scores[lead.id]} name={lead.customer.fullName} organisationId={orgId} /></div>
             <div className="person-meta">{lead.source} · {new Date(lead.createdAt).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}</div>
             {/* Normal and low priority are the default, so only high and urgent get a tag */}
             {(lead.teamCategory || lead.priority === "URGENT" || lead.priority === "HIGH") && <div className="kanban-tags">

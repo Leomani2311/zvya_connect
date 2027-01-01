@@ -435,6 +435,31 @@ paths:
       responses:
         "2XX": { description: OK }
         "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/branches/overview:
+    get:
+      summary: "Every branch, active or not, with open leads, customers, team members and appointments in the next 7 days"
+      tags: ["crm"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `settings.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/branches/{branchId}:
+    patch:
+      summary: "Edit a branch: name?, city?, timezone? (IANA), active? (BRANCH_NOT_FOUND, BRANCH_NAME_TAKEN)"
+      tags: ["crm"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `settings.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: branchId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
   /organisations/{organisationId}/branches:
     get:
       summary: "Branches"
@@ -1357,7 +1382,7 @@ paths:
         "4XX": { $ref: "#/components/responses/Error" }
   /organisations/{organisationId}/reports/lead-scores:
     get:
-      summary: "Scores for up to 500 open leads"
+      summary: "Scores for up to 500 open leads: score, band, top reasons and the full breakdown"
       tags: ["reports"]
       security: 
         - session: []
@@ -1499,6 +1524,75 @@ paths:
       security: []
       parameters:
         - { name: key, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/ad-leads:
+    get:
+      summary: "Ad platform connections (Google Ads): status, lead count, last lead and test; never the key"
+      tags: ["ad-leads"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `integrations.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/ad-leads/google-ads/key:
+    post:
+      summary: "Connect Google Ads or make a new key; the key is returned once, with the webhook path"
+      tags: ["ad-leads"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `integrations.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/ad-leads/google-ads:
+    patch:
+      summary: "Pause or resume: { active } (AD_CONNECTION_NOT_FOUND)"
+      tags: ["ad-leads"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `integrations.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: "Disconnect Google Ads; leads already received stay"
+      tags: ["ad-leads"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `integrations.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /public/ad-leads/google-ads/{connectionId}:
+    post:
+      summary: "Google Ads lead-form webhook. Body is Google's lead payload with google_key; is_test records a test only; repeated lead_id is accepted once (AD_LEAD_KEY_INVALID, AD_LEADS_OFF, AD_LEAD_NO_CONTACT)"
+      tags: ["public"]
+      security: []
+      parameters:
+        - { name: connectionId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/reports/lead-scoring:
+    get:
+      summary: "How lead scores are worked out: starting points, bands and each rule in words"
+      tags: ["reports"]
+      security: 
+        - session: []
+      description: "Requires an active membership."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
       responses:
         "2XX": { description: OK }
         "4XX": { $ref: "#/components/responses/Error" }
@@ -1924,7 +2018,7 @@ paths:
       summary: "Submit the public enquiry form (8/min per IP; body ≤ 16 KB; optional unticked consent box)"
       tags: ["public"]
       security: []
-      description: "Body (JSON): fullName, phone? | email?, city?, contactConsent?, website (honeypot)."
+      description: "Body (JSON): fullName, phone? | email?, city?, contactConsent?, source? (google-business-profile, chatgpt-ads, google-ads, meta-ads; anything else counts as Website), website (honeypot)."
       parameters:
         - { name: key, in: path, required: true, schema: { type: string } }
       requestBody:

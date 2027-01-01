@@ -75,6 +75,13 @@ function requireUuid(value: string) {
 const SETTINGS_FIELDS = { id: true, name: true, timezone: true, industry: true, gstin: true, publicLeadKey: true, privacyNoticeUrl: true, privacyNoticeVersion: true } as const;
 /** Shown on the public form; the version is stored with each consent, so the wording given can be proved later. Change the version whenever the text changes. */
 export const CAPTURE_CONSENT_VERSION = "capture-consent-v1";
+/** Tracked enquiry-form links (?source=key) and the lead source each one records. */
+export const TRACKED_SOURCES: Record<string, string> = {
+  "google-business-profile": "Google Business Profile",
+  "chatgpt-ads": "ChatGPT Ads",
+  "google-ads": "Google Ads",
+  "meta-ads": "Meta Ads",
+};
 export const CAPTURE_PURPOSE = (organisation: string) => `${organisation} uses these details only to reply to your enquiry and arrange your visit.`;
 export const CAPTURE_CONSENT_TEXT = (organisation: string) => `I would also like to receive offers and reminders from ${organisation} by WhatsApp, SMS or email at the details above. I can stop at any time by replying STOP.`;
 
@@ -103,6 +110,12 @@ function toPage<T extends { id: string }>(rows: T[], limit: number): Page<T> {
   const data = rows.slice(0, limit);
   return { data, nextCursor: rows.length > limit ? data.at(-1)?.id ?? null : null };
 }
+
+const isTimeZone = (tz: string) => { try { new Intl.DateTimeFormat("en", { timeZone: tz }); return true; } catch { return false; } };
+const branchNameTaken = (e: unknown): never => {
+  if ((e as { code?: string })?.code === "P2002") throw new ConflictException({ code: "BRANCH_NAME_TAKEN", message: "A branch with this name already exists" });
+  throw e;
+};
 
 @Injectable()
 export class CrmService {
@@ -167,15 +180,32 @@ export class CrmService {
       website: z.string().max(200).optional(),
       // Optional, unticked by default on the form: permission to send messages, recorded as consent evidence.
       contactConsent: z.boolean().optional(),
+      // Which tracked link the person came from (e.g. ?source=chatgpt-ads). Only known keys count.
+      source: z.string().max(40).optional(),
     }).refine((value) => Boolean(value.phone || value.email), { message: "Add a phone number or email address" });
     const data = parse(schema, input);
     if (data.website) return { accepted: true };
+    const source = (data.source && TRACKED_SOURCES[data.source]) || "Website";
     if (!z.uuid().safeParse(publicKey).success) throw new NotFoundException();
     // System context: the public key is what identifies the organisation.
     const organisation = await runAsSystem(() => this.db.client.organisation.findFirst({
       where: { publicLeadKey: publicKey, status: "ACTIVE", deletedAt: null }, select: { id: true, name: true, privacyNoticeUrl: true, privacyNoticeVersion: true, featureOverrides: true },
     }));
     if (!organisation || !(await organisationFeatures(organisation.id, organisation.featureOverrides)).leadCapture) throw new NotFoundException();
+    return this.receiveLead(organisation, { ...data, source, via: "website form" });
+  }
+
+  /**
+   * A lead from outside the workspace (the enquiry form, an ad platform): matches or creates the
+   * customer, creates the lead in the default pipeline, runs automation and records consent when given.
+   * `onCreated` runs in the same transaction, e.g. to record an ad platform's lead ID exactly once.
+   */
+  async receiveLead(
+    organisation: { id: string; privacyNoticeUrl: string | null; privacyNoticeVersion: string | null },
+    data: { fullName: string; phone?: string; email?: string; city?: string; contactConsent?: boolean; source: string; via: string; sourceDetail?: Prisma.InputJsonObject },
+    onCreated?: (tx: Prisma.TransactionClient, leadId: string) => Promise<void>,
+  ) {
+    const { source } = data;
     const organisationId = organisation.id;
     /** Consent for each channel the person gave details for, with what they were shown. */
     const recordConsent = async (tx: Prisma.TransactionClient, customerId: string, leadId: string | null) => {
@@ -183,10 +213,10 @@ export class CrmService {
       const channels = [...(email ? ["EMAIL" as const] : []), ...(phoneNormalized ? ["WHATSAPP" as const, "SMS" as const] : [])];
       const evidenceRef = [`form=${CAPTURE_CONSENT_VERSION}`, leadId && `lead=${leadId}`, organisation.privacyNoticeUrl && `notice=${organisation.privacyNoticeUrl}`].filter(Boolean).join(";").slice(0, 500);
       await tx.consentRecord.createMany({ data: channels.map((channel) => ({
-        organisationId, customerId, channel, purpose: "Marketing messages", action: "GRANTED" as const, source: "Website enquiry form",
+        organisationId, customerId, channel, purpose: "Marketing messages", action: "GRANTED" as const, source: source === "Website" ? "Website enquiry form" : `Enquiry form (${source})`,
         evidenceRef, policyVersion: organisation.privacyNoticeVersion ?? "no-notice", occurredAt: now,
       })) });
-      await this.audit.record({ organisationId, userId: null }, { action: "consent.granted", objectType: "Customer", objectId: customerId, metadata: { channels, via: "website form" } }, tx);
+      await this.audit.record({ organisationId, userId: null }, { action: "consent.granted", objectType: "Customer", objectId: customerId, metadata: { channels, via: data.via } }, tx);
     };
     setDbContext({ organisationId });
     const phone = data.phone ?? null;
@@ -204,10 +234,10 @@ export class CrmService {
       } });
       if (customer) {
         const recent = await tx.lead.findFirst({
-          where: { organisationId, customerId: customer.id, source: "Website", createdAt: { gte: new Date(now.getTime() - 2 * 60 * 1000) } },
+          where: { organisationId, customerId: customer.id, source, createdAt: { gte: new Date(now.getTime() - 2 * 60 * 1000) } },
           select: { id: true },
         });
-        if (recent) { await recordConsent(tx, customer.id, recent.id); return { accepted: true }; }
+        if (recent) { await recordConsent(tx, customer.id, recent.id); if (onCreated) await onCreated(tx, recent.id); return { accepted: true }; }
       }
       const [stage, branch, owner] = await Promise.all([
         tx.leadStage.findFirst({ where: { organisationId, outcome: "OPEN", pipeline: { isDefault: true } }, orderBy: { position: "asc" } }),
@@ -219,18 +249,21 @@ export class CrmService {
       const contact = customer ?? await tx.customer.create({ data: {
         organisationId, branchId: branch?.id, assignedUserId: owner?.userId,
         fullName: data.fullName, phone, phoneNormalized, email, emailNormalized: email,
-        city: data.city ?? null, source: "Website", status: "PROSPECT",
+        city: data.city ?? null, source, status: "PROSPECT",
       } });
       const lead = await tx.lead.create({ data: {
         organisationId, branchId: branch?.id, customerId: contact.id, stageId: stage.id,
-        source: "Website", priority: "NORMAL", status: "OPEN",
+        source, ...(data.sourceDetail ? { sourceDetail: data.sourceDetail } : {}), priority: "NORMAL", status: "OPEN",
       } });
       await tx.leadEvent.create({ data: { organisationId, leadId: lead.id, eventType: "CREATED", toValue: stage.id } });
       await recordConsent(tx, contact.id, lead.id);
+      // The source appears in lead-source pickers and spend reports from the first lead on.
+      if (source !== "Website") await tx.leadSource.createMany({ data: [{ organisationId, name: source, position: 100 }], skipDuplicates: true });
+      if (onCreated) await onCreated(tx, lead.id);
       // Automation rules (e.g. round-robin) get the first chance to assign; otherwise the owner gets it.
       const after = await this.automation.run(tx, { organisationId, userId: null }, "LEAD_CREATED", { ...lead, pipelineId: stage.pipelineId });
       if (!after.assignedUserId && owner) await tx.lead.update({ where: { id: lead.id }, data: { assignedUserId: owner.userId } });
-      await this.audit.record({ organisationId, userId: null }, { action: "lead.captured", objectType: "Lead", objectId: lead.id, metadata: { source: "Website", newCustomer: !customer } }, tx);
+      await this.audit.record({ organisationId, userId: null }, { action: "lead.captured", objectType: "Lead", objectId: lead.id, metadata: { source, via: data.via, newCustomer: !customer } }, tx);
       await this.emitLeadCreated(tx, organisationId, { ...lead, assignedUserId: after.assignedUserId ?? owner?.userId ?? null }, contact, !customer);
       return { accepted: true };
     });
@@ -264,7 +297,42 @@ export class CrmService {
       const branch = await tx.branch.create({ data: { organisationId: ctx.organisationId, ...data } });
       await this.audit.record(ctx, { action: "branch.created", objectType: "Branch", objectId: branch.id }, tx);
       return branch;
-    });
+    }).catch(branchNameTaken);
+  }
+
+  /** Every branch, active or not, with what's in it. For managers (settings.manage). */
+  async branchOverview(organisationId: string) {
+    const db = this.db.client;
+    const weekAhead = new Date(Date.now() + 7 * 24 * 3600_000);
+    const [branches, leads, customers, members, appointments] = await Promise.all([
+      db.branch.findMany({ where: { organisationId }, orderBy: [{ active: "desc" }, { name: "asc" }] }),
+      db.lead.groupBy({ by: ["branchId"], where: { organisationId, deletedAt: null, status: "OPEN", branchId: { not: null } }, _count: { _all: true } }),
+      db.customer.groupBy({ by: ["branchId"], where: { organisationId, deletedAt: null, mergedIntoId: null, branchId: { not: null } }, _count: { _all: true } }),
+      db.membership.groupBy({ by: ["branchId"], where: { organisationId, status: "ACTIVE", branchId: { not: null } }, _count: { _all: true } }),
+      db.appointment.groupBy({ by: ["branchId"], where: { organisationId, status: "SCHEDULED", startsAt: { gte: new Date(), lt: weekAhead }, branchId: { not: null } }, _count: { _all: true } }),
+    ]);
+    const count = (rows: Array<{ branchId: string | null; _count: { _all: number } }>) => new Map(rows.map((r) => [r.branchId, r._count._all]));
+    const [l, c, m, a] = [count(leads), count(customers), count(members), count(appointments)];
+    return branches.map((b) => ({ ...b, counts: { openLeads: l.get(b.id) ?? 0, customers: c.get(b.id) ?? 0, members: m.get(b.id) ?? 0, appointmentsThisWeek: a.get(b.id) ?? 0 } }));
+  }
+
+  async updateBranch(ctx: Ctx, branchId: string, input: unknown) {
+    requireUuid(branchId);
+    const data = parse(z.object({
+      name: z.string().trim().min(1).max(120).optional(),
+      city: z.string().trim().max(100).nullable().optional(),
+      timezone: z.string().trim().max(64).refine(isTimeZone, "Unknown time zone").nullable().optional(),
+      active: z.boolean().optional(),
+    }).strict(), input);
+    return this.db.client.$transaction(async (tx) => {
+      const before = await tx.branch.findFirst({ where: { id: branchId, organisationId: ctx.organisationId } });
+      if (!before) throw new NotFoundException({ code: "BRANCH_NOT_FOUND", message: "Branch not found" });
+      const branch = await tx.branch.update({ where: { organisationId_id: { organisationId: ctx.organisationId, id: branchId } }, data: { ...data, ...(data.city === "" ? { city: null } : {}) } });
+      const changed = (Object.keys(data) as Array<keyof typeof data>).filter((k) => before[k] !== branch[k]);
+      const action = changed.length === 1 && changed[0] === "active" ? (branch.active ? "branch.reactivated" : "branch.deactivated") : "branch.updated";
+      if (changed.length) await this.audit.record(ctx, { action, objectType: "Branch", objectId: branch.id, metadata: { fields: changed } }, tx);
+      return branch;
+    }).catch(branchNameTaken);
   }
 
   async listConsents(organisationId: string, customerId: string) {

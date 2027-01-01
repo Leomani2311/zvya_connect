@@ -18,7 +18,9 @@ export default function CapturePage() {
   const [done, setDone] = useState(false);
   const [error, setError] = useState("");
 
-  useEffect(() => { setKey(new URLSearchParams(window.location.search).get("key") ?? ""); }, []);
+  // ?source= marks a tracked link (e.g. ChatGPT ads); the server only accepts known sources.
+  const [source, setSource] = useState<string | undefined>(undefined);
+  useEffect(() => { const q = new URLSearchParams(window.location.search); setKey(q.get("key") ?? ""); setSource(q.get("source")?.slice(0, 40) || undefined); }, []);
 
   useEffect(() => {
     if (key === null) return;
@@ -34,7 +36,7 @@ export default function CapturePage() {
     try {
       await api(`/public/lead-capture/${encodeURIComponent(key ?? "")}`, {
         method: "POST",
-        body: JSON.stringify({ fullName: name, phone: phone || undefined, email: email || undefined, city: city || undefined, contactConsent, website: String(form.get("website") || "") }),
+        body: JSON.stringify({ fullName: name, phone: phone || undefined, email: email || undefined, city: city || undefined, contactConsent, source, website: String(form.get("website") || "") }),
       });
       setDone(true);
     } catch (e) {

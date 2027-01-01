@@ -168,6 +168,7 @@ model Organisation {
   paymentOrders        PaymentOrder[]
   billingProfile       BillingProfile?
   logo                 OrganisationLogo?
+  adLeadConnections    AdLeadConnection[]
   invoices             Invoice[]
   refunds              Refund[]
   creditNotes          CreditNote[]
@@ -2052,4 +2053,45 @@ model OrganisationLogo {
   createdAt       DateTime     @default(now())
   updatedAt       DateTime     @updatedAt
   organisation    Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+}
+
+enum AdPlatform {
+  GOOGLE_ADS
+}
+
+/// An ad platform that sends leads straight in (Google Ads lead-form webhook). The key is what the
+/// platform sends with every lead; only its hash is kept, so it is shown once, when made.
+model AdLeadConnection {
+  id             String       @id @default(uuid()) @db.Uuid
+  organisationId String       @db.Uuid
+  platform       AdPlatform
+  keyHash        String       @db.Char(64)
+  /// Last 4 characters, to tell keys apart.
+  keyHint        String       @db.VarChar(8)
+  /// Lead source recorded on its leads.
+  sourceName     String       @db.VarChar(80)
+  active         Boolean      @default(true)
+  leadCount      Int          @default(0)
+  lastLeadAt     DateTime?
+  lastTestAt     DateTime?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  receipts       AdLeadReceipt[]
+
+  @@unique([organisationId, platform])
+}
+
+/// One row per lead an ad platform delivered, so a retried delivery never creates a second lead.
+model AdLeadReceipt {
+  id             String           @id @default(uuid()) @db.Uuid
+  organisationId String           @db.Uuid
+  connectionId   String           @db.Uuid
+  externalId     String           @db.VarChar(200)
+  leadId         String?          @db.Uuid
+  createdAt      DateTime         @default(now())
+  connection     AdLeadConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+
+  @@unique([connectionId, externalId])
+  @@index([organisationId])
 }

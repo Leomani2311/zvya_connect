@@ -115,6 +115,8 @@ export async function populateEveryTable(tenant: Tenant) {
     const story = await tx.knowledgeStory.create({ data: { organisationId: o, kind: "RESULT", story: `${tenant.label} helped 40 customers`, position: 1 } });
     // A 1x1 PNG is enough for isolation checks (the API refuses logos under 16 px, the table does not).
     const png = Buffer.from("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082", "hex");
+    const ads = await tx.adLeadConnection.create({ data: { organisationId: o, platform: "GOOGLE_ADS", keyHash: "0".repeat(64), keyHint: "0000", sourceName: "Google Ads" } });
+    await tx.adLeadReceipt.create({ data: { organisationId: o, connectionId: ads.id, externalId: `fx-${tag}` } });
     await tx.organisationLogo.create({ data: { organisationId: o, contentType: "image/png", data: new Uint8Array(png), byteSize: png.length, sha256: createHash("sha256").update(png).digest("hex") } });
     await tx.knowledgePublication.create({ data: { organisationId: o, version: 1, revision: 3, content: { displayName: null, industry: "", companySize: null, linkedin: null, about: `${tenant.label} sells things`, details: "", customers: "", faqs: [], tone: "", avoid: "", website: null, bookingLink: null, phone: null,
       products: [{ id: product.id, name: product.name, description: "", price: "", valueProposition: "", painPoints: product.painPoints, features: [] }],
@@ -129,7 +131,7 @@ export async function populateEveryTable(tenant: Tenant) {
 
 // Children before parents (foreign keys are ON DELETE RESTRICT).
 const TENANT_TABLES = [
-  "OrganisationLogo", "KnowledgePublication", "KnowledgeStory", "KnowledgeProduct", "CompanyKnowledge", "CreditNote", "Refund", "Invoice", "BillingProfile", "PaymentOrder", "SubscriptionChange", "SubscriptionItem", "Subscription", "OrganisationStatusChange", "OrganisationNote", "OrganisationLimitOverride", "TenantAccessGrant", "OutboxJob", "AuditLog", "LeadEvent", "Message", "Campaign", "MessageTemplate", "Appointment", "FollowUpTask",
+  "AdLeadReceipt", "AdLeadConnection", "OrganisationLogo", "KnowledgePublication", "KnowledgeStory", "KnowledgeProduct", "CompanyKnowledge", "CreditNote", "Refund", "Invoice", "BillingProfile", "PaymentOrder", "SubscriptionChange", "SubscriptionItem", "Subscription", "OrganisationStatusChange", "OrganisationNote", "OrganisationLimitOverride", "TenantAccessGrant", "OutboxJob", "AuditLog", "LeadEvent", "Message", "Campaign", "MessageTemplate", "Appointment", "FollowUpTask",
   "ConsentRecord", "CustomerTag", "Tag", "Lead", "Customer", "LeadStage", "Pipeline", "LeadSource",
   "OrganisationWorkflow", "OrganisationModule", "OrganisationProfile",
   "CustomFieldDefinition", "AutomationRule", "SourceSpend", "ChannelConfig", "WebhookEndpoint", "ApiKey",
