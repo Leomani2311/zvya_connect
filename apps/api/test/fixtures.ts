@@ -1,6 +1,6 @@
 ﻿// Test fixtures. Run with `pnpm test` (root). Tests are compiled with tsc together with src/
 // (into test-dist/) because Nest's dependency injection needs tsc's decorator metadata.
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { prisma, runAsSystem, withAppendOnlyLifted, type MembershipRole } from "@zyva/database";
 import { createOrganisationDefaults } from "../src/modules/core/defaults.js";
 import { LIMIT_ENTRIES } from "../src/modules/core/entitlement-registry.js";
@@ -113,6 +113,9 @@ export async function populateEveryTable(tenant: Tenant) {
     await tx.companyKnowledge.create({ data: { organisationId: o, about: `${tenant.label} sells things`, revision: 3, publishedRevision: 3 } });
     const product = await tx.knowledgeProduct.create({ data: { organisationId: o, name: "Standard service", painPoints: ["Slow service"], position: 1 } });
     const story = await tx.knowledgeStory.create({ data: { organisationId: o, kind: "RESULT", story: `${tenant.label} helped 40 customers`, position: 1 } });
+    // A 1x1 PNG is enough for isolation checks (the API refuses logos under 16 px, the table does not).
+    const png = Buffer.from("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082", "hex");
+    await tx.organisationLogo.create({ data: { organisationId: o, contentType: "image/png", data: new Uint8Array(png), byteSize: png.length, sha256: createHash("sha256").update(png).digest("hex") } });
     await tx.knowledgePublication.create({ data: { organisationId: o, version: 1, revision: 3, content: { displayName: null, industry: "", companySize: null, linkedin: null, about: `${tenant.label} sells things`, details: "", customers: "", faqs: [], tone: "", avoid: "", website: null, bookingLink: null, phone: null,
       products: [{ id: product.id, name: product.name, description: "", price: "", valueProposition: "", painPoints: product.painPoints, features: [] }],
       stories: [{ id: story.id, kind: "RESULT", title: "", customer: "", story: story.story, outcomes: [] }] } } });
@@ -126,7 +129,7 @@ export async function populateEveryTable(tenant: Tenant) {
 
 // Children before parents (foreign keys are ON DELETE RESTRICT).
 const TENANT_TABLES = [
-  "KnowledgePublication", "KnowledgeStory", "KnowledgeProduct", "CompanyKnowledge", "CreditNote", "Refund", "Invoice", "BillingProfile", "PaymentOrder", "SubscriptionChange", "SubscriptionItem", "Subscription", "OrganisationStatusChange", "OrganisationNote", "OrganisationLimitOverride", "TenantAccessGrant", "OutboxJob", "AuditLog", "LeadEvent", "Message", "Campaign", "MessageTemplate", "Appointment", "FollowUpTask",
+  "OrganisationLogo", "KnowledgePublication", "KnowledgeStory", "KnowledgeProduct", "CompanyKnowledge", "CreditNote", "Refund", "Invoice", "BillingProfile", "PaymentOrder", "SubscriptionChange", "SubscriptionItem", "Subscription", "OrganisationStatusChange", "OrganisationNote", "OrganisationLimitOverride", "TenantAccessGrant", "OutboxJob", "AuditLog", "LeadEvent", "Message", "Campaign", "MessageTemplate", "Appointment", "FollowUpTask",
   "ConsentRecord", "CustomerTag", "Tag", "Lead", "Customer", "LeadStage", "Pipeline", "LeadSource",
   "OrganisationWorkflow", "OrganisationModule", "OrganisationProfile",
   "CustomFieldDefinition", "AutomationRule", "SourceSpend", "ChannelConfig", "WebhookEndpoint", "ApiKey",

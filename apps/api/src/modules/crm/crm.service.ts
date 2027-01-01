@@ -137,7 +137,8 @@ export class CrmService {
     // A form that is switched off looks like one that does not exist.
     if (!(await organisationFeatures(organisation.id, organisation.featureOverrides)).leadCapture) throw new NotFoundException();
     const { featureOverrides: _features, id: _id, ...details } = organisation;
-    return { ...details, purpose: CAPTURE_PURPOSE(organisation.name), consentText: CAPTURE_CONSENT_TEXT(organisation.name), consentTextVersion: CAPTURE_CONSENT_VERSION };
+    const logo = await runAsSystem(() => this.db.client.organisationLogo.findUnique({ where: { organisationId: organisation.id }, select: { version: true } }));
+    return { ...details, logoVersion: logo?.version ?? null, purpose: CAPTURE_PURPOSE(organisation.name), consentText: CAPTURE_CONSENT_TEXT(organisation.name), consentTextVersion: CAPTURE_CONSENT_VERSION };
   }
 
   /** Caller needs the route's permission (see @RequirePermission), enforced by TenantGuard. */

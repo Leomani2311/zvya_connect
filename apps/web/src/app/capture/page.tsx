@@ -1,12 +1,12 @@
 "use client";
 import { FormEvent, useEffect, useState } from "react";
 import { OrgMark } from "@/components/logo";
-import { api } from "@/lib/api";
+import { api, API_URL } from "@/lib/api";
 
-type FormInfo = { name: string; privacyNoticeUrl: string | null; purpose: string; consentText: string };
+type FormInfo = { name: string; privacyNoticeUrl: string | null; purpose: string; consentText: string; logoVersion: number | null };
 
 export default function CapturePage() {
-  // Static export: one page for every clinic, with the form key in the query string (/capture?key=…).
+  // Static export: one page for every organisation, with the form key in the query string (/capture?key=…).
   const [key, setKey] = useState<string | null>(null);
   const [info, setInfo] = useState<FormInfo | null>(null);
   const [name, setName] = useState("");
@@ -45,7 +45,7 @@ export default function CapturePage() {
   }
 
   return <main className="public-capture"><section className="public-card">
-    <div className="public-brand"><OrgMark name={info?.name ?? "Zyva Connect"} size={28} /> {info?.name ?? "Zyva Connect"}</div>
+    <div className="public-brand"><OrgMark name={info?.name ?? "Zyva Connect"} size={28} src={info?.logoVersion ? `${API_URL}/public/lead-capture/${key}/logo?v=${info.logoVersion}` : null} /> {info?.name ?? "Zyva Connect"}</div>
     {done ? <>
       <h1>Thanks for reaching out</h1>
       <p className="muted">Your enquiry has been sent to {info?.name ?? "the organisation"}.</p>

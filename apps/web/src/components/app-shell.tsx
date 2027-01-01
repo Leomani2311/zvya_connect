@@ -5,7 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { Bell, Blocks, BookOpen, Building2, Plus, CalendarClock, ChartNoAxesCombined, Kanban, ListPlus, CheckSquare, ChevronDown, ChevronRight, ContactRound, LayoutDashboard, LogOut, Menu, ScrollText, Search, Settings2, Share2, ShieldCheck, UsersRound, X, Zap, Megaphone, MessageSquare, Plug, Target, CreditCard, FileText } from "lucide-react";
 import { FormEvent, ReactNode, useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
-import { Logo, OrgMark } from "@/components/logo";
+import { Logo, OrgMark, useOrgLogo } from "@/components/logo";
 import { moduleOn, selectOrganisation, useWorkspace } from "@/lib/workspace";
 
 type Me = { user: { id: string; fullName: string; email?: string }; organisations: Array<{ role: string; organisation: { id: string; name: string } }>; platformAccess?: unknown };
@@ -104,6 +104,7 @@ export function AppShell({ children, section = "Overview" }: { children: ReactNo
   const membership = me?.organisations.find((item) => item.organisation.id === orgId) ?? me?.organisations[0];
   const currentOrganisation = membership?.organisation;
   const workspace = useWorkspace(currentOrganisation?.id);
+  const logoUrl = useOrgLogo(currentOrganisation?.id, workspace?.logoVersion);
   const visible = (item: NavItem) => !item.module || moduleOn(workspace, item.module);
   const canCreateOrganisation = Boolean(me && !me.platformAccess);
   const initials = (me?.user.fullName ?? "Z").split(" ").map((part) => part[0]).slice(0, 2).join("").toUpperCase();
@@ -151,7 +152,7 @@ export function AppShell({ children, section = "Overview" }: { children: ReactNo
       </div>
 
       <div className="sidebar-workspace">
-        <OrgMark name={currentOrganisation?.name ?? ""} size={24} />
+        <OrgMark name={currentOrganisation?.name ?? ""} size={24} src={logoUrl} />
         <div className="workspace-text">
           <span className="workspace-label">Workspace</span>
           {me && (me.organisations.length > 1 || canCreateOrganisation)

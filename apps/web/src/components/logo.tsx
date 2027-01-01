@@ -1,3 +1,7 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { API_URL } from "@/lib/api";
 // The Zyva Connect mark: a lowercase "z" drawn as one connecting line, with a lime "ping"
 // stuck on the corner like a sticker. Used by every shell, the sign-in screens and the favicon.
 
@@ -20,7 +24,7 @@ export function Logo({ size = 24, variant = "app" }: { size?: number; variant?: 
   </span>;
 }
 
-// Organisations have no uploaded logo, so each gets a monogram in one of a few fixed colour pairs,
+// Organisations without an uploaded logo get a monogram in one of a few fixed colour pairs,
 // chosen from its name so it is the same everywhere it appears.
 const MONO = [
   ["#1f6feb", "#fff"], ["#c6f24e", "#1c2024"], ["#ff6b4a", "#fff"], ["#7c5cff", "#fff"],
@@ -36,7 +40,27 @@ export function monogram(name: string) {
   return { letters, bg, fg };
 }
 
-export function OrgMark({ name, size = 24 }: { name: string; size?: number }) {
+/** The organisation's uploaded logo when there is one (src), else its monogram. */
+export function OrgMark({ name, size = 24, src }: { name: string; size?: number; src?: string | null }) {
+  if (src) return <img className="org-mark org-logo" src={src} alt="" width={size} height={size} style={{ width: size, height: size, flex: `0 0 ${size}px`, borderRadius: Math.round(size * 0.3) }} />;
   const m = monogram(name || "?");
   return <span className="org-mark" aria-hidden="true" style={{ width: size, height: size, flex: `0 0 ${size}px`, background: m.bg, color: m.fg, fontSize: Math.round(size * 0.4), borderRadius: Math.round(size * 0.3) }}>{m.letters}</span>;
+}
+
+/**
+ * The organisation's logo as an object URL, fetched with the session cookie (the image route is for
+ * members only). Null while loading, or when there is no logo.
+ */
+export function useOrgLogo(organisationId: string | undefined, version: number | null | undefined) {
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    if (!organisationId || !version) { setUrl(null); return; }
+    let live = true, made: string | null = null;
+    fetch(`${API_URL}/organisations/${organisationId}/logo?v=${version}`, { credentials: "include" })
+      .then((r) => (r.ok ? r.blob() : null))
+      .then((blob) => { if (live && blob) { made = URL.createObjectURL(blob); setUrl(made); } })
+      .catch(() => undefined);
+    return () => { live = false; if (made) URL.revokeObjectURL(made); };
+  }, [organisationId, version]);
+  return url;
 }

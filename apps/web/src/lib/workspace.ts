@@ -24,6 +24,8 @@ export type Workspace = {
   };
   modules: WorkspaceModule[];
   workflows: WorkspaceWorkflow[];
+  /** Version of the uploaded logo, or null when there is none. */
+  logoVersion?: number | null;
 };
 
 /** Fired after a module is switched, so the navigation and dashboard follow at once. */

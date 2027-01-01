@@ -42,7 +42,8 @@ export class WorkspaceService {
       // Without a template every module that exists is on (feature switches still apply).
       status: profile ? (m.core ? "ENABLED" : stateOf.get(m.key) ?? "DISABLED") : (m.availability === "AVAILABLE" ? "ENABLED" : "DISABLED"),
     }));
-    return { templated: Boolean(profile), profile, modules, workflows, features: ctx.features ?? null };
+    const logo = await this.db.client.organisationLogo.findUnique({ where: { organisationId }, select: { version: true } });
+    return { templated: Boolean(profile), profile, modules, workflows, features: ctx.features ?? null, logoVersion: logo?.version ?? null };
   }
 
   /** Switches a module on or off, checking dependencies both ways. Modules not built yet can only be requested. */

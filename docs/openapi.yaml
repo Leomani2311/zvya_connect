@@ -1458,6 +1458,50 @@ paths:
       responses:
         "2XX": { description: OK }
         "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/logo:
+    get:
+      summary: "The organisation's logo image (404 LOGO_NOT_FOUND; ?v=version caches for good)"
+      tags: ["logo"]
+      security: 
+        - session: []
+      description: "Requires an active membership."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    put:
+      summary: "Upload the logo: { image: base64 } PNG, JPEG or WebP, 512 KB, 16-4096 px; metadata removed (LOGO_INVALID, LOGO_TOO_LARGE, LOGO_DIMENSIONS)"
+      tags: ["logo"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `settings.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: "Remove the logo"
+      tags: ["logo"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `settings.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /public/lead-capture/{key}/logo:
+    get:
+      summary: "Logo shown on the public enquiry form (404 when none or the form is off)"
+      tags: ["public"]
+      security: []
+      parameters:
+        - { name: key, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
   /organisations/{organisationId}/messaging/templates/preview:
     post:
       summary: "Fill a template for a sample or real customer; nothing is sent"

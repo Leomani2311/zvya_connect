@@ -167,6 +167,7 @@ model Organisation {
   subscriptions        Subscription[]
   paymentOrders        PaymentOrder[]
   billingProfile       BillingProfile?
+  logo                 OrganisationLogo?
   invoices             Invoice[]
   refunds              Refund[]
   creditNotes          CreditNote[]
@@ -2036,3 +2037,19 @@ model KnowledgePublication {
   @@unique([organisationId, version])
 }
 
+
+/// The organisation's own logo, shown in its workspace and on its public enquiry form. Stored in the
+/// database (at most 512 KB, PNG, JPEG or WebP with metadata removed) until file storage exists.
+model OrganisationLogo {
+  organisationId  String       @id @db.Uuid
+  contentType     String       @db.VarChar(20)
+  data            Bytes
+  byteSize        Int
+  sha256          String       @db.Char(64)
+  /// Goes up on every upload, so image URLs can be cached for good.
+  version         Int          @default(1)
+  updatedByUserId String?      @db.Uuid
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+  organisation    Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+}
