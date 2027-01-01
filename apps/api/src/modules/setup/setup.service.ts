@@ -179,8 +179,20 @@ export class SetupService {
 
   // ---------- Lead sources ----------
 
-  listSources(organisationId: string, includeInactive = false) {
-    return this.db.client.leadSource.findMany({ where: { organisationId, ...(includeInactive ? {} : { active: true }) }, orderBy: [{ position: "asc" }, { name: "asc" }] });
+  /**
+   * Lead sources. With counts, each also carries `leadCount` (leads with that source, not deleted) and
+   * `recentCount` (of those, created in the last 90 days); sources are matched by name, as leads store them.
+   */
+  async listSources(organisationId: string, includeInactive = false, withCounts = false) {
+    const sources = await this.db.client.leadSource.findMany({ where: { organisationId, ...(includeInactive ? {} : { active: true }) }, orderBy: [{ position: "asc" }, { name: "asc" }] });
+    if (!withCounts) return sources;
+    const since = new Date(Date.now() - 90 * 86_400_000);
+    const [all, recent] = await Promise.all([
+      this.db.client.lead.groupBy({ by: ["source"], where: { organisationId, deletedAt: null }, _count: { _all: true } }),
+      this.db.client.lead.groupBy({ by: ["source"], where: { organisationId, deletedAt: null, createdAt: { gte: since } }, _count: { _all: true } }),
+    ]);
+    const total = new Map(all.map((r) => [r.source, r._count._all])), last = new Map(recent.map((r) => [r.source, r._count._all]));
+    return sources.map((s) => ({ ...s, leadCount: total.get(s.name) ?? 0, recentCount: last.get(s.name) ?? 0 }));
   }
 
   async createSource(ctx: Ctx, input: unknown) {

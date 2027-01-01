@@ -20,7 +20,7 @@ export class SetupController {
   @Patch("stages/:stageId") @RequirePermission("settings.manage") updateStage(@RequestCtx() ctx: Ctx, @Param("stageId") id: string, @Body() body: unknown) { return this.setup.updateStage(ctx, id, body); }
   @Delete("stages/:stageId") @RequirePermission("settings.manage") deleteStage(@RequestCtx() ctx: Ctx, @Param("stageId") id: string, @Query("moveTo") moveTo?: string) { return this.setup.deleteStage(ctx, id, moveTo); }
 
-  @Get("lead-sources") sources(@RequestCtx() ctx: Ctx, @Query("includeInactive") inactive?: string) { return this.setup.listSources(ctx.organisationId, inactive === "true"); }
+  @Get("lead-sources") sources(@RequestCtx() ctx: Ctx, @Query("includeInactive") inactive?: string, @Query("counts") counts?: string) { return this.setup.listSources(ctx.organisationId, inactive === "true", counts === "true"); }
   @Post("lead-sources") @RequirePermission("settings.manage") createSource(@RequestCtx() ctx: Ctx, @Body() body: unknown) { return this.setup.createSource(ctx, body); }
   @Patch("lead-sources/:sourceId") @RequirePermission("settings.manage") updateSource(@RequestCtx() ctx: Ctx, @Param("sourceId") id: string, @Body() body: unknown) { return this.setup.updateSource(ctx, id, body); }
 

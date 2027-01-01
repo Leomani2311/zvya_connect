@@ -950,7 +950,7 @@ paths:
         "4XX": { $ref: "#/components/responses/Error" }
   /organisations/{organisationId}/lead-sources:
     get:
-      summary: "Lead sources"
+      summary: "Lead sources (?includeInactive=true; ?counts=true adds leadCount and recentCount, the last 90 days, matched by name)"
       tags: ["lead-sources"]
       security: 
         - session: []
