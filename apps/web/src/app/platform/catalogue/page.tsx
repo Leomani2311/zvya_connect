@@ -24,7 +24,7 @@ const HINTS: Record<Kind, string> = {
 export default function CataloguePage() {
   const [tab, setTab] = useState<(typeof TABS)[number][0]>("PLAN");
   return <PlatformShell title="Plans & pricing" eyebrow="Catalogue" permission="plans.manage">
-    <p className="panel-description" style={{ marginBottom: 14 }}>What Zyva will sell. Nothing here reaches an organisation until subscriptions arrive; organisations still use the limits under Plans &amp; settings. Entries marked placeholder are sample data.</p>
+    <p className="panel-description" style={{ marginBottom: 14 }}>What Zyva will sell. An organisation gets these only through a subscription (on its page). Organisations without one still use the limits under Plans &amp; settings. Entries marked placeholder are sample data.</p>
     <nav className="admin-tabs" role="tablist">{TABS.map(([k, l]) => <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? "active" : ""} onClick={() => setTab(k)}>{l}</button>)}</nav>
     {tab === "DISCOUNT" ? <Discounts /> : <Items kind={tab} key={tab} />}
   </PlatformShell>;

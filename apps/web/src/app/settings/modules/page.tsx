@@ -96,10 +96,12 @@ export default function ModulesPage() {
           <span className="onb-option-text"><strong>{m.name}{requested && <span className="badge amber"><Sparkles size={11} /> Requested</span>}</strong><small>{m.description}{m.dependencies.length > 0 && ` Needs ${m.dependencies.map(nameOf).join(", ")}.`}</small></span>
           {m.core ? <Lock size={14} className="onb-lock" aria-label="Always on" />
             : workspace?.templated && canManage
-              ? m.availability === "AVAILABLE"
+              ? m.availability === "AVAILABLE" && !m.inPlan && !on
+                ? <span className="badge amber" title="Ask Zyva support to add it to your subscription">Not in your plan</span>
+              : m.availability === "AVAILABLE"
                 ? <input type="checkbox" className="onb-switch" checked={on} disabled={busy === m.key} onChange={() => toggle(m)} aria-label={`${m.name} ${on ? "on" : "off"}`} />
                 : <button className="button secondary" disabled={busy === m.key} onClick={() => toggle(m)}>{requested ? "Withdraw" : "Request"}</button>
-              : <span className={`badge ${on ? "green" : ""}`}>{on ? "On" : requested ? "Requested" : "Off"}</span>}
+              : <span className={`badge ${on && m.inPlan ? "green" : !m.inPlan ? "amber" : ""}`}>{!m.inPlan ? "Not in your plan" : on ? "On" : requested ? "Requested" : "Off"}</span>}
         </div>;
       })}</div>
     </section>)}

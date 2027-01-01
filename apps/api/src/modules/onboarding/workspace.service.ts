@@ -1,8 +1,9 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from "@nestjs/common";
+import { BadRequestException, ConflictException, HttpException, HttpStatus, Injectable, NotFoundException } from "@nestjs/common";
 import { z } from "zod";
 import { AuditService } from "../core/audit.service.js";
 import { DatabaseService } from "../core/database.service.js";
 import type { Ctx } from "../core/request-context.js";
+import { subscriptionTerms } from "../core/subscription-terms.js";
 import { parse } from "../core/validation.js";
 
 const SetModule = z.object({ enabled: z.boolean() });
@@ -18,7 +19,7 @@ export class WorkspaceService {
 
   async overview(ctx: Ctx) {
     const organisationId = ctx.organisationId;
-    const [profile, catalogue, states, workflows] = await Promise.all([
+    const [profile, catalogue, states, workflows, terms] = await Promise.all([
       this.db.client.organisationProfile.findUnique({
         where: { organisationId },
         select: { industryKey: true, categoryKey: true, businessSize: true, sizeOverridden: true, employeeCount: true, locationCount: true, country: true, currency: true,
@@ -31,10 +32,13 @@ export class WorkspaceService {
         where: { organisationId }, orderBy: [{ kind: "asc" }, { createdAt: "asc" }],
         select: { id: true, kind: true, presetKey: true, name: true, description: true, moduleKey: true, status: true, definition: true, approvedAt: true, automationRuleId: true },
       }),
+      subscriptionTerms(organisationId),
     ]);
     const stateOf = new Map(states.map((s) => [s.moduleKey, s.status]));
     const modules = catalogue.filter((m) => m.availability !== "RETIRED" || stateOf.has(m.key)).map((m) => ({
       ...m,
+      // Whether the subscription includes it (always true without a subscription: legacy rules).
+      inPlan: terms.state === "none" || terms.modules.has(m.key),
       // Without a template every module that exists is on (feature switches still apply).
       status: profile ? (m.core ? "ENABLED" : stateOf.get(m.key) ?? "DISABLED") : (m.availability === "AVAILABLE" ? "ENABLED" : "DISABLED"),
     }));
@@ -58,6 +62,13 @@ export class WorkspaceService {
       const on = new Set([...catalogue.filter((m) => m.core).map((m) => m.key), ...rows.filter((r) => r.status === "ENABLED").map((r) => r.moduleKey)]);
       let status: "ENABLED" | "DISABLED" | "REQUESTED";
       if (enabled) {
+        // A module the subscription does not include stays off, however it is asked for.
+        const terms = await subscriptionTerms(organisationId);
+        if (terms.state !== "none" && !terms.modules.has(moduleKey)) {
+          throw new HttpException({ code: "MODULE_NOT_IN_PLAN", message: terms.state === "lapsed"
+            ? `${module.name} is not available: your subscription has ended. Renew it to switch ${module.name} on.`
+            : `${module.name} is not in your plan. Ask Zyva support to add it.` }, HttpStatus.PAYMENT_REQUIRED);
+        }
         const missing = module.dependencies.filter((d) => !on.has(d));
         if (missing.length) throw new BadRequestException({ code: "MODULE_DEPENDENCY", message: `Switch on ${missing.map(name).join(" and ")} first: ${module.name} needs ${missing.length > 1 ? "them" : "it"}` });
         status = module.availability === "AVAILABLE" ? "ENABLED" : "REQUESTED";

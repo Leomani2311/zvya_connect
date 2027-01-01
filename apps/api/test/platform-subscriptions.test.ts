@@ -173,9 +173,13 @@ describe("starting a subscription", () => {
     assert.equal(t.currentPeriodEnd, t.trialEndsAt);
   });
 
-  test("nothing about entitlements changes yet (5b)", async () => {
+  test("the subscription now decides the organisation's limits (5b)", async () => {
     const entitlements = await entitlementsFor(a.organisationId);
-    assert.equal(entitlements!.limits.users.source, "no_plan");
+    assert.equal(entitlements!.subscription.state, "in_force");
+    assert.deepEqual(entitlements!.limits.users, { max: 15, enforced: true, source: "subscription", planMax: 5, addons: 10, extra: 0 }, "plan 5 + two packs of 5");
+    const detail = ok(await call(superAdmin, "GET", `/platform/tenants/${a.organisationId}`), "detail");
+    assert.equal(detail.entitlements.subscription.state, "in_force", "the admin console is told why");
+    assert.equal(detail.entitlements.limits.users.source, "subscription");
   });
 });
 

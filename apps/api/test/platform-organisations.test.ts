@@ -261,7 +261,7 @@ describe("entitlements and limit overrides", () => {
     trackPlan(plan.id);
     ok(await call(superAdmin, "PATCH", `/platform/tenants/${id}`, { planId: plan.id }), "put on a plan");
     const granted = ok(await call(superAdmin, "POST", base, { limitKey: "users", extra: 5, reason: "Seasonal staff, ticket 77", expiresAt: new Date(Date.now() + 30 * 86_400_000).toISOString() }), "grant");
-    assert.deepEqual(granted.entitlements.limits.users, { max: 7, enforced: true, source: "plan", planMax: 2, extra: 5 });
+    assert.deepEqual(granted.entitlements.limits.users, { max: 7, enforced: true, source: "plan", planMax: 2, addons: 0, extra: 5 });
     const detail = ok(await call(superAdmin, "GET", `/platform/tenants/${id}`), "detail");
     assert.equal(detail.subscription.limits.users.max, 7);
     assert.equal(detail.limitOverrides[0].state, "active");

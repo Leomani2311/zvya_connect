@@ -20,8 +20,9 @@ type Tenant = {
   modules: Array<{ key: string; name: string; category: string; status: string }>;
   statusHistory: Array<{ id: string; from: string; to: string; reason: string; createdAt: string; actor: { fullName: string } | null }>;
   entitlements: {
-    features: Record<string, { on: boolean; source: "platform_default" | "organisation_override" | "module"; modules?: string[] }>;
-    limits: Record<string, { max: number | null; enforced: boolean; source: "plan" | "no_plan" | "not_enforced"; planMax?: number | null; extra?: number }>;
+    subscription: { state: "none" } | { state: "in_force" | "lapsed"; status: string; plan: { code: string; name: string } | null; modules: string[] };
+    features: Record<string, { on: boolean; source: "platform_default" | "organisation_override" | "subscription" | "module"; modules?: string[] }>;
+    limits: Record<string, { max: number | null; enforced: boolean; source: "subscription" | "lapsed" | "plan" | "no_plan" | "not_enforced"; planMax?: number | null; addons?: number; extra?: number }>;
     usage: Record<string, number>;
   };
   limitOverrides: Array<{ id: string; limitKey: string; extra: number; reason: string; expiresAt: string | null; createdAt: string; createdBy: { fullName: string } | null; revokedAt: string | null; revokeReason: string | null; revokedBy: { fullName: string } | null; state: "active" | "expired" | "revoked" }>;
@@ -84,7 +85,7 @@ function Organisation() {
       </div>
       <div className="panel">
         <div className="panel-title">Features</div>
-        <p className="panel-description">"Default" follows the platform setting. Business-template modules can also switch features off.</p>
+        <p className="panel-description">"Default" follows the platform setting. A subscription, and business-template modules, can also switch features off.</p>
         <div className="mod-list">{settings.features.map((f) => {
           const override = tenant.features.overrides[f.key];
           return <div key={f.key} className="mod-row">
@@ -113,7 +114,7 @@ function Organisation() {
       </div>
       <div className="panel">
         <div className="panel-title">Modules</div>
-        <p className="panel-description">From the organisation's business template. Plan entitlements arrive with Billing.</p>
+        <p className="panel-description">{tenant.entitlements.subscription.state === "none" ? "From the organisation's business template. It has no subscription, so its plan doesn't limit modules." : tenant.entitlements.subscription.state === "lapsed" ? "Its subscription has ended, so only core modules work." : "Switched on by the organisation, within what its subscription includes."}</p>
         {tenant.modules.length ? <div className="mod-list">{tenant.modules.map((m) => <div key={m.key} className="mod-row">
           <span className="onb-option-text"><strong>{m.name}</strong><small>{m.category.toLowerCase().replace(/_/g, " ")}</small></span><StatusBadge status={m.status === "ENABLED" ? "active" : m.status} /></div>)}</div>
           : <p className="panel-description">No template modules: this organisation predates templates, so every feature follows its switches above.</p>}
@@ -196,6 +197,10 @@ function featureSource(tenant: Tenant, key: string) {
   const f = tenant.entitlements.features[key];
   if (!f) return "";
   const names = (f.modules ?? []).map((m) => tenant.modules.find((x) => x.key === m)?.name ?? m).join(" or ");
+  if (f.source === "subscription") {
+    if (tenant.entitlements.subscription.state === "lapsed") return "Off because the subscription has ended (core modules only)";
+    return names ? `Off because the subscription doesn't include ${names}` : "Off because the subscription's plan doesn't include it";
+  }
   if (f.source === "module") return `Off because its module (${names}) is not switched on`;
   if (f.source === "organisation_override") return "Set for this organisation";
   return `Platform default${names ? ` · needs ${names}` : ""}`;
@@ -215,7 +220,9 @@ function Limits({ tenant, manage, run, reload }: { tenant: Tenant; manage: boole
   return <div className="panel">
     <div className="panel-heading"><div className="panel-title">Plan and limits</div>
       {manage && tenant.status !== "DELETED" && !adding && <button className="chip-button" onClick={() => setAdding(true)}>Grant extra</button>}</div>
-    <p className="panel-description">{sub.plan ? <>{sub.plan.name}{sub.plan.active ? "" : " (retired)"} · list price {rupees(sub.listPriceMonthlyPaise)}/month.</> : "No plan, so no limits (legacy)."} Billing isn&apos;t set up yet, so nothing is invoiced.</p>
+    <p className="panel-description">{entitlements.subscription.state === "in_force" ? <>From the subscription ({entitlements.subscription.plan?.name ?? "no plan"}).</>
+      : entitlements.subscription.state === "lapsed" ? <>The subscription to {entitlements.subscription.plan?.name ?? "its plan"} has ended: its plan&apos;s limits without add-ons.</>
+      : sub.plan ? <>Legacy plan: {sub.plan.name}{sub.plan.active ? "" : " (retired)"} · list price {rupees(sub.listPriceMonthlyPaise)}/month.</> : "No plan or subscription, so no limits (legacy)."} Nothing is invoiced yet.</p>
     {(registry.length ? registry.map((e) => e.key) : Object.keys(entitlements.limits)).map((key) => {
       const l = entitlements.limits[key];
       if (!l) return null;
@@ -226,7 +233,9 @@ function Limits({ tenant, manage, run, reload }: { tenant: Tenant; manage: boole
       return <div className={`limit-row ${l.enforced ? "" : "muted"}`} key={key}>
         <div className="limit-label"><span>{label(key)}</span><span>{value}</span></div>
         {l.enforced && l.max !== null && <div className="limit-bar" role="meter" aria-label={label(key)} aria-valuemin={0} aria-valuemax={l.max} aria-valuenow={used ?? 0}><span className={share >= 90 ? "high" : ""} style={{ width: `${share}%` }} /></div>}
-        {l.enforced && (l.extra ?? 0) > 0 && <div className="source-note">{l.planMax === null || l.planMax === undefined ? `${l.extra} extra granted (no effect while there is no plan limit)` : `Plan ${l.planMax.toLocaleString()} + ${l.extra} extra granted`}</div>}
+        {l.enforced && ((l.extra ?? 0) > 0 || (l.addons ?? 0) > 0) && <div className="source-note">{l.planMax === null || l.planMax === undefined
+          ? `${[(l.addons ?? 0) > 0 ? `${l.addons} from add-ons` : "", (l.extra ?? 0) > 0 ? `${l.extra} extra granted` : ""].filter(Boolean).join(", ")} (no effect while the plan has no limit)`
+          : [`Plan ${l.planMax.toLocaleString()}`, (l.addons ?? 0) > 0 ? `${l.addons} from add-ons` : "", (l.extra ?? 0) > 0 ? `${l.extra} extra granted` : ""].filter(Boolean).join(" + ")}</div>}
       </div>;
     })}
     {adding && <GrantForm tenant={tenant} registry={registry} run={run} onDone={async (granted) => { setAdding(false); if (granted) await reload(); }} />}

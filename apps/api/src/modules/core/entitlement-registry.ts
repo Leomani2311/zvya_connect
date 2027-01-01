@@ -16,7 +16,8 @@ import { prisma, runAsSystem } from "@zyva/database";
  *
  * No prices or plan amounts here: those belong to the commercial catalogue.
  */
-type Feature = { type: "feature"; label: string; description: string; enforced: true };
+/** keepWhenLapsed: stays on when a subscription has ended (only core modules remain otherwise). */
+type Feature = { type: "feature"; label: string; description: string; enforced: true; keepWhenLapsed?: true };
 type Capacity = { type: "capacity"; label: string; description: string; unit: string; enforced: boolean };
 type Allowance = { type: "allowance"; label: string; description: string; unit: string; period: "month"; enforced: boolean };
 
@@ -27,7 +28,7 @@ export const FEATURE_ENTRIES = {
   automation: { type: "feature", label: "Automation", description: "Rules that act when a lead is created or moves stage", enforced: true },
   reports: { type: "feature", label: "Reports", description: "Funnel, source, team and appointment reports", enforced: true },
   aiInsights: { type: "feature", label: "AI insights", description: "AI summaries on the Reports page", enforced: true },
-  importExport: { type: "feature", label: "Import and export", description: "CSV import and export of customers", enforced: true },
+  importExport: { type: "feature", label: "Import and export", description: "CSV import and export of customers", enforced: true, keepWhenLapsed: true },
   leadCapture: { type: "feature", label: "Website enquiry form", description: "Public lead-capture form and QR code", enforced: true },
   openApi: { type: "feature", label: "Open API", description: "API keys for other systems to create and read leads", enforced: true },
 } as const satisfies Record<string, Feature>;

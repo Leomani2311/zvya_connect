@@ -3,6 +3,7 @@ import { Reflector } from "@nestjs/core";
 import { prisma, runAsSystem } from "@zyva/database";
 import { featuresOffByModules } from "../onboarding/recommend.js";
 import { FEATURE_ENTRIES } from "./entitlement-registry.js";
+import { subscriptionTerms, type SubscriptionTerms } from "./subscription-terms.js";
 
 /**
  * Product areas a platform admin can switch on or off, for every organisation (the default) or for
@@ -63,49 +64,69 @@ async function moduleFeatureMap() {
 /** Drops the cached module catalogue (after an admin changes it in this process). */
 export function forgetModuleCatalogue() { moduleCache = null; }
 
-/** Which layer decided a feature: the platform default, the organisation's own switch, or its modules. */
-export type FeatureSource = "platform_default" | "organisation_override" | "module";
+/**
+ * Which layer decided a feature: the platform default, the organisation's own switch, its
+ * subscription (not included, or lapsed), or its own module switches.
+ */
+export type FeatureSource = "platform_default" | "organisation_override" | "subscription" | "module";
 /** A feature's value and why. `modules`: the modules that govern it (templated organisations only). */
 export type ResolvedFeature = { on: boolean; source: FeatureSource; modules?: string[] };
 export type ResolvedFeatures = Record<FeatureKey, ResolvedFeature>;
 
 /**
- * The one rule for features, in order: the platform default, then the organisation's own switch,
- * then, for organisations created from a template, its modules (a governed feature is on only while
- * one of its modules is enabled). `source` names the layer that decided the result: a module only
- * when it switched off a feature the earlier layers allowed. Pure: every caller goes through it.
+ * The one rule for features, in order:
+ * 1. the platform default, then the organisation's own switch (set by a platform admin);
+ * 2. for organisations with a subscription, what it includes: a feature a module governs needs one
+ *    of those modules in the subscription; any other feature needs to be on the plan's list;
+ * 3. for organisations created from a template, their own module switches (a governed feature is
+ *    on only while one of its modules is enabled).
+ * A later layer can only switch a feature off. `source` names the layer that decided the result.
+ * Pure: every caller goes through it.
  */
 export function composeFeatures(
   defaults: FeatureMap,
   overrides: Partial<FeatureMap>,
   modules: { catalogue: ReadonlyArray<{ key: string; featureKeys: string[] }>; enabled: ReadonlySet<string> } | null,
+  subscription: { catalogue: ReadonlyArray<{ key: string; featureKeys: string[] }>; modules: ReadonlySet<string>; featureKeys: ReadonlySet<string> } | null = null,
 ): ResolvedFeatures {
   const offByModules = modules ? featuresOffByModules(modules.catalogue, modules.enabled) : new Set<string>();
+  const notIncluded = (key: string) => {
+    if (!subscription) return false;
+    const governing = subscription.catalogue.filter((m) => m.featureKeys.includes(key));
+    return governing.length ? !governing.some((m) => subscription.modules.has(m.key)) : !subscription.featureKeys.has(key);
+  };
   return Object.fromEntries(FEATURE_KEYS.map((key) => {
     const overridden = overrides[key] !== undefined;
     const base = overridden ? overrides[key]! : defaults[key];
-    const governing = modules ? modules.catalogue.filter((m) => m.featureKeys.includes(key)).map((m) => m.key) : [];
-    const resolved: ResolvedFeature = base && offByModules.has(key)
-      ? { on: false, source: "module" }
-      : { on: base, source: overridden ? "organisation_override" : "platform_default" };
+    const catalogue = modules?.catalogue ?? subscription?.catalogue;
+    const governing = catalogue ? catalogue.filter((m) => m.featureKeys.includes(key)).map((m) => m.key) : [];
+    const resolved: ResolvedFeature = base && notIncluded(key)
+      ? { on: false, source: "subscription" }
+      : base && offByModules.has(key)
+        ? { on: false, source: "module" }
+        : { on: base, source: overridden ? "organisation_override" : "platform_default" };
     return [key, governing.length ? { ...resolved, modules: governing } : resolved];
   })) as ResolvedFeatures;
 }
 
 /**
  * One organisation's features with their reasons. Read in the system context by id, because the
- * guards call it before (or without) a tenant context.
+ * guards call it before (or without) a tenant context. `terms`: the subscription's, when the caller
+ * has already read them.
  */
-export async function resolveFeatures(organisationId: string, overrides: unknown): Promise<ResolvedFeatures> {
-  const [defaults, organisation] = await Promise.all([
+export async function resolveFeatures(organisationId: string, overrides: unknown, terms?: SubscriptionTerms): Promise<ResolvedFeatures> {
+  const [defaults, subscription, organisation] = await Promise.all([
     featureDefaults(),
+    terms ?? subscriptionTerms(organisationId),
     runAsSystem(() => prisma.organisation.findUnique({
       where: { id: organisationId },
       select: { profile: { select: { id: true } }, modules: { where: { status: "ENABLED" }, select: { moduleKey: true } } },
     })),
   ]);
-  const modules = organisation?.profile ? { catalogue: await moduleFeatureMap(), enabled: new Set(organisation.modules.map((m) => m.moduleKey)) } : null;
-  return composeFeatures(defaults, toFeaturePartial(overrides), modules);
+  const catalogue = organisation?.profile || subscription.state !== "none" ? await moduleFeatureMap() : [];
+  const modules = organisation?.profile ? { catalogue, enabled: new Set(organisation.modules.map((m) => m.moduleKey)) } : null;
+  const included = subscription.state === "none" ? null : { catalogue, modules: subscription.modules, featureKeys: subscription.featureKeys };
+  return composeFeatures(defaults, toFeaturePartial(overrides), modules, included);
 }
 
 /** The features one organisation has (on or off). See resolveFeatures for why. */

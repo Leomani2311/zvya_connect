@@ -517,3 +517,30 @@ marked placeholder plans and prices. Each phase needs its own go-ahead.
   - **Admin console:** a Subscription panel on the organisation page.
   - **Migration:** `20270101090529_subscriptions`, with the rollback script
     `sql/rollback/20270101090529_subscriptions.sql` (tested).
+- **5b. Subscriptions decide entitlements (done).**
+  - **One place reads the terms:** `core/subscription-terms.ts`, in one of three states:
+    - `none`: the organisation never subscribed. The legacy plan and switches apply, unchanged.
+    - `in_force`: a live subscription whose period hasn't run out. Its modules are the plan's,
+      the extras' and the core ones. Features that no module governs must be on the plan's list.
+      Each limit is the plan's value plus add-ons times their quantity.
+    - `lapsed`: the subscription ended, or its period ran out (even before a job expires it).
+      Only core modules remain, plus features marked `keepWhenLapsed` in the registry (today:
+      import and export, so data can be taken away). Limits are the last plan's values without
+      add-ons. Nothing is deleted.
+  - **Admin limit overrides still add on top in every state.** A limit that the plan doesn't state
+    counts as 0, never as unlimited.
+  - **The feature rule (`composeFeatures`)** gains a subscription layer between the
+    organisation's switch and its own module switches. Like the module layer, it can only switch
+    features off. Its source is `subscription`.
+  - **The limit rule (`resolveLimit`):** the sources are subscription, lapsed, plan or no_plan,
+    with `planMax`, `addons` and `extra`. `assertWithinLimit` uses it. The 402 message names any
+    add-ons and, after a lapse, says that the subscription has ended.
+  - **Module switches:** a templated organisation can't switch on a module its subscription
+    doesn't include. The response is 402 with the code `MODULE_NOT_IN_PLAN`. The workspace
+    overview gives `inPlan` for each module, and the Modules settings page shows "Not in your
+    plan".
+  - **Members and customers over a new, lower limit are never removed.** Only adding more is
+    refused.
+  - **Performance:** the terms are read on each guarded request (one query, plus the core-module
+    list). If it becomes a cost, add a short per-process cache, like the feature defaults have.
+  - **Roll back:** deploy the 5a build. No schema change.

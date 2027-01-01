@@ -3,6 +3,8 @@
 import { randomUUID } from "node:crypto";
 import { prisma, runAsSystem, withAppendOnlyLifted, type MembershipRole } from "@zyva/database";
 import { createOrganisationDefaults } from "../src/modules/core/defaults.js";
+import { LIMIT_ENTRIES } from "../src/modules/core/entitlement-registry.js";
+import { FEATURE_KEYS } from "../src/modules/core/features.js";
 import { newToken } from "../src/modules/core/tokens.js";
 
 export type Tenant = {
@@ -96,7 +98,10 @@ export async function populateEveryTable(tenant: Tenant) {
     await tx.apiKey.create({ data: { organisationId: o, name: `Key ${tag}`, prefix: `zk_${tag}`, keyHash: randomUUID(), scopes: [] } });
     await tx.outboxJob.create({ data: { organisationId: o, type: "message.send", payload: { messageId: randomUUID() }, completedAt: new Date() } });
     await tx.organisationLimitOverride.create({ data: { organisationId: o, limitKey: "users", extra: 1, reason: "Fixture override" } });
-    const catalogueItem = await tx.catalogueItem.create({ data: { kind: "PLAN", code: `fx-${tag}`, name: "Fixture plan", versions: { create: { version: 1 } } }, include: { versions: true } });
+    // A subscription that includes everything, unlimited, so a populated organisation keeps all its features.
+    const everyModule = (await tx.platformModule.findMany({ select: { key: true } })).map((m) => m.key);
+    const contents = { moduleKeys: everyModule, featureKeys: FEATURE_KEYS, limits: Object.fromEntries(Object.keys(LIMIT_ENTRIES).map((k) => [k, null])) };
+    const catalogueItem = await tx.catalogueItem.create({ data: { kind: "PLAN", code: `fx-${tag}`, name: "Fixture plan", versions: { create: { version: 1, contents } } }, include: { versions: true } });
     created.catalogueItemIds.add(catalogueItem.id);
     const subscription = await tx.subscription.create({ data: { organisationId: o, status: "ACTIVE", source: "COMPLIMENTARY", currentPeriodStart: new Date() } });
     await tx.subscriptionItem.create({ data: { subscriptionId: subscription.id, organisationId: o, itemId: catalogueItem.id, versionId: catalogueItem.versions[0]!.id, kind: "PLAN", code: catalogueItem.code, name: catalogueItem.name } });

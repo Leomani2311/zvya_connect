@@ -58,8 +58,8 @@ export function OrgSubscription({ tenantId, manage, deleted, run }: { tenantId: 
         {s.cancelAtPeriodEnd && !s.endedAt ? " Set to end then." : ""}
       </p>
       <div className="activity-list">{(s.live ? current : s.items).map((i) => <ItemRow key={i.id} item={i} removable={canChange && !!live && i.kind !== "PLAN" && !i.removedAt} path={path} act={act} />)}</div>
-    </> : <p className="panel-description">None. The limits above come from the legacy plan until one starts.</p>}
-    <p className="panel-description" style={{ marginTop: 12 }}>Recorded only: it doesn&apos;t change features or limits yet. Paid subscriptions start from a confirmed payment, which comes later.</p>
+    </> : <p className="panel-description">None, so the legacy plan and switches apply.</p>}
+    <p className="panel-description" style={{ marginTop: 12 }}>While it is in force, it decides the organisation&apos;s modules, features and limits. When it ends, only core modules remain and no data is deleted. Paid subscriptions start from a confirmed payment, which comes later.</p>
 
     {mode === "start" && <StartForm view={view} path={path} act={act} onCancel={() => setMode("")} />}
     {mode === "add" && live && <AddForm options={view.options.extras.filter((o) => !current.some((i) => i.itemId === o.id))} path={path} act={act} onCancel={() => setMode("")} />}

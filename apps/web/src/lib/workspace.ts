@@ -7,6 +7,8 @@ export type ModuleStatus = "ENABLED" | "DISABLED" | "REQUESTED";
 export type WorkspaceModule = {
   key: string; name: string; description: string; category: string; icon: string | null;
   core: boolean; dependencies: string[]; availability: "AVAILABLE" | "COMING_SOON" | "RETIRED"; status: ModuleStatus;
+  /** Whether the organisation's subscription includes it (always true without a subscription). */
+  inPlan: boolean;
 };
 export type WorkspaceWorkflow = {
   id: string; kind: "AUTOMATION" | "AI_AGENT"; presetKey: string; name: string; description: string;
@@ -41,10 +43,11 @@ export function useWorkspace(organisationId: string | undefined) {
   return workspace;
 }
 
-/** Whether a module is on. Unknown while loading: treated as on, so nothing flickers away. */
+/** Whether a module is on (switched on, and in the plan). Unknown while loading: treated as on, so nothing flickers away. */
 export function moduleOn(workspace: Workspace | null, key: string) {
   if (!workspace) return true;
-  return workspace.modules.find((m) => m.key === key)?.status === "ENABLED";
+  const module = workspace.modules.find((m) => m.key === key);
+  return module?.status === "ENABLED" && module.inPlan !== false;
 }
 
 /** Makes an organisation the active one in this browser. */

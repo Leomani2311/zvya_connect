@@ -281,7 +281,7 @@ export class PlatformService {
         billing: "not_set_up" as const,
       },
       // Every feature and limit with the layer that decided it (the same rules the server enforces).
-      entitlements: { features: entitlements!.features, limits: entitlements!.limits, usage: { users, customers } },
+      entitlements: { subscription: entitlements!.subscription, features: entitlements!.features, limits: entitlements!.limits, usage: { users, customers } },
       limitOverrides: limitOverrides.map((o) => {
         const now = new Date();
         return {
