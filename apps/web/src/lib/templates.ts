@@ -1,5 +1,7 @@
 // Shared by the template list, the template editor and the customer page.
-import { AtSign, Linkedin, Mail, MessageCircle, MessageSquareText, Phone } from "lucide-react";
+import type { ComponentType } from "react";
+import { AtSign, Linkedin, Mail, MessageSquareText, Phone } from "lucide-react";
+import { WhatsAppIcon } from "@/components/brand-icons";
 
 export type TemplateChannel = "WHATSAPP" | "EMAIL" | "SMS" | "LINKEDIN" | "CALL";
 export type TemplateStage = "INTRODUCTION" | "ICEBREAKER" | "FOLLOW_UP" | "CLOSING";
@@ -13,8 +15,8 @@ export type Template = TemplateContent & {
 };
 export type Preview = { subject: string | null; text: string; html: string | null; missing: string[]; customer: { id: string; fullName: string } | null; copyOnly: boolean };
 
-export const CHANNELS: Record<TemplateChannel, { label: string; icon: typeof Mail; hint: string; limit: number }> = {
-  WHATSAPP: { label: "WhatsApp", icon: MessageCircle, hint: "Must match the template Meta approved, with placeholders in the same order. Up to 1,024 characters.", limit: 1024 },
+export const CHANNELS: Record<TemplateChannel, { label: string; icon: ComponentType<{ size?: number | string }>; hint: string; limit: number }> = {
+  WHATSAPP: { label: "WhatsApp", icon: WhatsAppIcon, hint: "Must match the template Meta approved, with placeholders in the same order. Up to 1,024 characters.", limit: 1024 },
   EMAIL: { label: "Email", icon: Mail, hint: "Sent from your verified address. Turn on formatting for bold, italic, links and lists.", limit: 4000 },
   SMS: { label: "SMS", icon: MessageSquareText, hint: "Must match the DLT-approved template. 160 characters make one SMS.", limit: 4000 },
   LINKEDIN: { label: "LinkedIn", icon: Linkedin, hint: "Copied and sent by you on LinkedIn: ZyvaConnect never messages on LinkedIn. Connection notes fit in 300 characters.", limit: 4000 },

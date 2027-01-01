@@ -17,7 +17,7 @@ const lines = (text: string) => text.split("\n").map((l) => l.trim()).filter(Boo
 type ListProps<T, V> = { orgId: string; items: T[]; limit: number; canEdit: boolean; onChanged: (view: V) => void };
 
 /** A right-hand panel (full screen on phones) built on <dialog>: focus stays inside, Esc closes it. */
-function SidePanel({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
+export function SidePanel({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
   // No close() on cleanup: it fires onClose, and React runs effects twice in development. Removing
   // the element takes the dialog out of the top layer anyway.

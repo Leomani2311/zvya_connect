@@ -1,68 +1,179 @@
 "use client";
 
-import { FormEvent, useCallback, useEffect, useState } from "react";
+import { FormEvent, useCallback, useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { MessageSquare } from "lucide-react";
+import { ArrowRight, FileText, Linkedin, Mail, MessageSquareText, Phone } from "lucide-react";
 import { AppShell } from "@/components/app-shell";
+import { BrandIcon } from "@/components/brand-icons";
+import { SidePanel } from "@/components/knowledge-items";
 import { api } from "@/lib/api";
 import { useOrganisationId } from "@/lib/use-organisation";
 
 type ChannelName = "WHATSAPP" | "EMAIL" | "SMS";
 type Channel = { channel: ChannelName; provider: string; configured: boolean; active: boolean; sender: string | null; hasCredentials: boolean };
-type Template = { id: string; status: "DRAFT" | "PUBLISHED"; draft: unknown };
-const INFO: Record<ChannelName, { label: string; sender: string; secret?: string; help: string }> = {
-  WHATSAPP: { label: "WhatsApp (Meta Cloud API)", sender: "Phone number ID", secret: "Permanent access token", help: "From your Meta Business app → WhatsApp → API setup. Templates must be approved by Meta." },
-  SMS: { label: "SMS (MSG91)", sender: "Sender ID (6 letters, DLT registered)", secret: "MSG91 auth key", help: "Indian SMS needs DLT registration; each template needs its DLT/MSG91 template ID." },
-  EMAIL: { label: "Email (AWS SES)", sender: "Verified from-address", help: "The address must be verified in the AWS SES account the server uses." },
+type Template = { id: string; channel: string; status: "DRAFT" | "PUBLISHED"; draft: unknown };
+
+/** Everything the page says about each sending channel: what it is, who provides it, and how to set it up. */
+const INFO: Record<ChannelName, {
+  label: string; provider: string; mark: ReactNode; tile: string; sender: string; senderHint: string;
+  secret?: { label: string; key: "accessToken" | "authKey" }; steps: ReactNode[];
+}> = {
+  WHATSAPP: {
+    label: "WhatsApp", provider: "WhatsApp Business Platform (Meta Cloud API)", tile: "#e7f8ee",
+    mark: <BrandIcon brand="WhatsApp" size={22} />,
+    sender: "Phone number ID", senderHint: "A number, not the phone number itself: WhatsApp → API setup in your Meta app",
+    secret: { label: "Permanent access token", key: "accessToken" },
+    steps: [
+      <>In <strong>Meta for Developers</strong>, create a Business app and add the WhatsApp product.</>,
+      <>Add and verify your business phone number under <strong>WhatsApp → API setup</strong>, then copy its <strong>Phone number ID</strong>.</>,
+      <>In <strong>Meta Business Settings</strong>, create a system user with access to your WhatsApp account and generate a permanent token with the <code>whatsapp_business_messaging</code> permission.</>,
+      <>Get each message approved in <strong>WhatsApp Manager</strong>, and enter the same template name on the ZyvaConnect template.</>,
+    ],
+  },
+  EMAIL: {
+    label: "Email", provider: "Amazon SES", tile: "#fff3e0",
+    mark: <Mail size={20} color="#c46a00" />,
+    sender: "From-address", senderHint: "e.g. hello@yourcompany.com, verified in Amazon SES",
+    steps: [
+      <>Emails go out through the <strong>Amazon SES</strong> account this ZyvaConnect server uses.</>,
+      <>Ask your ZyvaConnect administrator to verify your address or your whole domain in SES, with DKIM set up so emails don&apos;t land in spam.</>,
+      <>Enter that address here. Replies go to it like any other email.</>,
+    ],
+  },
+  SMS: {
+    label: "SMS", provider: "MSG91 (India, DLT)", tile: "#eef3ff",
+    mark: <MessageSquareText size={20} color="#2f5bd3" />,
+    sender: "Sender ID", senderHint: "6 letters, registered on DLT, e.g. ZYVACN",
+    secret: { label: "MSG91 auth key", key: "authKey" },
+    steps: [
+      <>Register your business and a 6-letter <strong>sender ID</strong> on a DLT portal (Jio, Airtel, Vi or BSNL), as Indian rules require.</>,
+      <>Register each SMS text on DLT, add it in <strong>MSG91</strong>, and put MSG91&apos;s template ID on the ZyvaConnect template.</>,
+      <>Copy your <strong>auth key</strong> from MSG91 and enter it here.</>,
+    ],
+  },
 };
+
+function state(c: Channel) {
+  if (!c.configured) return { label: "Not set up", tone: "" };
+  return c.active ? { label: "Connected", tone: "green" } : { label: "Paused", tone: "amber" };
+}
 
 export default function MessagingSettingsPage() {
   const orgId = useOrganisationId();
-  const [channels, setChannels] = useState<Channel[]>([]);
+  const [channels, setChannels] = useState<Channel[] | null>(null);
   const [templates, setTemplates] = useState<Template[]>([]);
-  const [edit, setEdit] = useState<{ channel: ChannelName; sender: string; secret: string; active: boolean } | null>(null);
+  const [canEdit, setCanEdit] = useState(false);
+  const [open, setOpen] = useState<ChannelName | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const base = `/organisations/${orgId}`;
 
   const load = useCallback(async () => {
     if (!orgId) return;
-    const [c, t] = await Promise.all([api<Channel[]>(`/organisations/${orgId}/messaging/channels`), api<Template[]>(`/organisations/${orgId}/messaging/templates`)]);
-    setChannels(c); setTemplates(t);
+    const [c, t, access] = await Promise.all([
+      api<Channel[]>(`/organisations/${orgId}/messaging/channels`),
+      api<Template[]>(`/organisations/${orgId}/messaging/templates`),
+      api<{ permissions: string[] }>(`/organisations/${orgId}/access`).catch(() => ({ permissions: [] as string[] })),
+    ]);
+    setChannels(c); setTemplates(t); setCanEdit(access.permissions.includes("integrations.manage"));
   }, [orgId]);
-  useEffect(() => { void load().catch((e) => setError(e.message)); }, [load]);
-  async function run(action: () => Promise<unknown>, ok?: string) { setError(""); setNotice(""); try { await action(); if (ok) setNotice(ok); await load(); } catch (e) { setError(e instanceof Error ? e.message : "Something went wrong"); } }
+  useEffect(() => { void load().catch((e) => setError(e instanceof Error ? e.message : "Messaging could not be loaded")); }, [load]);
 
-  function saveChannel(e: FormEvent) {
-    e.preventDefault(); if (!edit) return;
-    const credentials = edit.secret ? (edit.channel === "SMS" ? { authKey: edit.secret } : edit.channel === "WHATSAPP" ? { accessToken: edit.secret } : undefined) : undefined;
-    void run(async () => { await api(`${base}/messaging/channels`, { method: "PUT", body: JSON.stringify({ channel: edit.channel, sender: edit.sender, active: edit.active, credentials }) }); setEdit(null); }, "Channel saved");
-  }
+  const count = (channel: string) => templates.filter((t) => t.channel === channel && t.status === "PUBLISHED").length;
+  const connected = channels?.filter((c) => c.configured && c.active).length ?? 0;
+  const editing = channels?.find((c) => c.channel === open) ?? null;
+
   return <AppShell section="Messaging">
-    <div className="page-head"><div><div className="eyebrow">Manage</div><h1>Messaging</h1><p className="subhead">Connect WhatsApp, SMS and email with your own provider accounts. Messages are only sent where consent allows: marketing needs a recorded opt-in on that channel, and any withdrawal blocks sending.</p></div></div>
-    {error && <div className="error-box" role="alert" style={{ marginBottom: 14 }}>{error}</div>}
+    <div className="page-head"><div><h1>Messaging</h1>
+      <p className="subhead">Connect the channels you talk to customers on, with your own provider accounts. Messages go out only where consent allows: marketing needs a recorded opt-in on that channel, and a withdrawal blocks sending.</p></div>
+      <Link className="button secondary" href="/settings/templates"><FileText size={15} /> Templates</Link></div>
+    {error && <div className="error-box" role="alert" style={{ marginBottom: 12 }}>{error}</div>}
     {notice && <div className="form-message success" role="status">{notice}</div>}
-    <section className="panel" style={{ marginBottom: 16 }}>
-      <div className="panel-title" style={{ marginBottom: 10 }}>Channels</div>
-      {channels.map((c) => <div className="task-row" key={c.channel} style={{ alignItems: "center" }}>
-        <MessageSquare size={16} color={c.configured && c.active ? "var(--brand-blue)" : "var(--faint)"} />
-        <div style={{ flex: 1 }}><div className="task-title">{INFO[c.channel].label}</div><div className="task-meta">{c.configured ? `${c.active ? "On" : "Off"} · sender ${c.sender}` : "Not set up"}</div></div>
-        <span className={`badge ${c.configured && c.active ? "green" : "amber"}`}>{c.configured && c.active ? "ready" : "not sending"}</span>
-        <button className="chip-button" onClick={() => setEdit({ channel: c.channel, sender: c.sender ?? "", secret: "", active: c.configured ? c.active : true })}>{c.configured ? "Edit" : "Set up"}</button>
-      </div>)}
-      {edit && <form className="form-grid" style={{ marginTop: 14 }} onSubmit={saveChannel}>
-        <p className="muted" style={{ gridColumn: "1/-1", margin: 0 }}>{INFO[edit.channel].help}</p>
-        <div className="field"><label htmlFor="ch-sender">{INFO[edit.channel].sender}</label><input id="ch-sender" required value={edit.sender} onChange={(e) => setEdit({ ...edit, sender: e.target.value })} /></div>
-        {INFO[edit.channel].secret && <div className="field"><label htmlFor="ch-secret">{INFO[edit.channel].secret}</label><input id="ch-secret" type="password" autoComplete="off" placeholder={channels.find((c) => c.channel === edit.channel)?.hasCredentials ? "Saved — leave blank to keep" : ""} value={edit.secret} onChange={(e) => setEdit({ ...edit, secret: e.target.value })} /></div>}
-        <label className="field" style={{ display: "flex", gap: 8, alignItems: "center" }}><input type="checkbox" style={{ height: "auto" }} checked={edit.active} onChange={(e) => setEdit({ ...edit, active: e.target.checked })} /> <span>Sending on</span></label>
-        <div className="form-actions"><button className="button">Save</button><button type="button" className="button secondary" onClick={() => setEdit(null)}>Cancel</button></div>
-        <p className="form-hint">Keys are stored encrypted and are never shown again. Only owners and admins can change channels.</p>
-      </form>}
+
+    <div className="section-head"><h2>Sending channels</h2><span className="muted">{channels ? `${connected} of ${channels.length} connected` : "Loading…"}</span></div>
+    <div className="channel-grid">
+      {(channels ?? []).map((c) => { const info = INFO[c.channel]; const s = state(c);
+        return <article className="channel-card" key={c.channel}>
+          <div className="channel-card-top">
+            <span className="channel-tile" style={{ background: info.tile }}>{info.mark}</span>
+            <span className={`badge ${s.tone}`}>{s.tone === "green" && <span className="live-dot" aria-hidden />}{s.label}</span>
+          </div>
+          <div className="channel-name">{info.label}</div>
+          <div className="channel-provider">{info.provider}</div>
+          <dl className="channel-facts">
+            <div><dt>{info.sender}</dt><dd>{c.sender ?? "—"}</dd></div>
+            <div><dt>Published templates</dt><dd>{count(c.channel)}</dd></div>
+          </dl>
+          <button type="button" className={c.configured ? "button secondary" : "button"} onClick={() => setOpen(c.channel)}>{c.configured ? (canEdit ? "Manage" : "View") : canEdit ? "Connect" : "View setup"}</button>
+        </article>; })}
+      {!channels && !error && [0, 1, 2].map((i) => <article className="channel-card" key={i} aria-hidden><span className="skeleton" style={{ height: 40, width: 40 }} /><span className="skeleton" style={{ height: 14, width: "60%" }} /><span className="skeleton" style={{ height: 12, width: "80%" }} /></article>)}
+    </div>
+
+    <div className="section-head"><h2>Copied by your team</h2><span className="muted">No setup needed</span></div>
+    <div className="channel-grid">
+      <CopyCard icon={<Linkedin size={20} color="#0a66c2" />} tile="#e8f1fb" name="LinkedIn" text="Connection notes and messages, filled in for each customer for you to send on LinkedIn. LinkedIn doesn't allow automated messaging." count={count("LINKEDIN")} />
+      <CopyCard icon={<Phone size={20} color="#18794e" />} tile="#e9f6ee" name="Call scripts" text="What to say on a call, with the customer's details filled in on their page." count={count("CALL")} />
+    </div>
+
+    <div className="section-head"><h2>Meta lead ads</h2></div>
+    <section className="panel meta-strip">
+      <span className="brand-stack" aria-hidden><BrandIcon brand="Meta" size={22} /><BrandIcon brand="Facebook" size={20} /><BrandIcon brand="Instagram" size={20} /></span>
+      <div className="meta-strip-text"><strong>Facebook and Instagram lead forms</strong>
+        <span>Send enquiries from Meta lead ads straight into Leads through Zapier or Make, with an API key. Repeat enquirers are matched to existing customers.</span></div>
+      <span className="brand-stack small" aria-hidden><BrandIcon brand="Zapier" size={16} /><BrandIcon brand="Make" size={16} /></span>
+      <Link className="button secondary" href="/settings/integrations">Set up <ArrowRight size={14} /></Link>
     </section>
-    <section className="panel">
-      <div className="panel-heading"><div><div className="panel-title">Templates</div>
-        <div className="panel-description">{templates.length ? `${templates.filter((t) => t.status === "PUBLISHED").length} published, ${templates.filter((t) => t.status === "DRAFT" || t.draft).length} with unpublished changes.` : "No templates yet."} Write WhatsApp, email and SMS messages, LinkedIn messages and call scripts in the template editor.</div></div>
-        <Link className="button secondary" href="/settings/templates">Open templates</Link></div>
-    </section>
+
+    {editing && <ChannelPanel organisationId={orgId} channel={editing} canEdit={canEdit} onClose={() => setOpen(null)}
+      onSaved={async (message) => { setOpen(null); setNotice(message); setError(""); await load(); }} />}
   </AppShell>;
+}
+
+function CopyCard({ icon, tile, name, text, count }: { icon: ReactNode; tile: string; name: string; text: string; count: number }) {
+  return <article className="channel-card">
+    <div className="channel-card-top"><span className="channel-tile" style={{ background: tile }}>{icon}</span><span className="badge">Copy and send</span></div>
+    <div className="channel-name">{name}</div>
+    <p className="channel-text">{text}</p>
+    <dl className="channel-facts"><div><dt>Published templates</dt><dd>{count}</dd></div></dl>
+    <Link className="button secondary" href="/settings/templates">Write templates</Link>
+  </article>;
+}
+
+/** Setup steps and the connection form for one channel. Keys are write-only: the API never returns them. */
+function ChannelPanel({ organisationId, channel, canEdit, onClose, onSaved }: { organisationId: string; channel: Channel; canEdit: boolean; onClose: () => void; onSaved: (message: string) => Promise<void> }) {
+  const info = INFO[channel.channel];
+  const [sender, setSender] = useState(channel.sender ?? "");
+  const [secret, setSecret] = useState("");
+  const [active, setActive] = useState(channel.configured ? channel.active : true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  async function save(e: FormEvent) {
+    e.preventDefault(); setBusy(true); setError("");
+    try {
+      const credentials = info.secret && secret ? { [info.secret.key]: secret } : undefined;
+      await api(`/organisations/${organisationId}/messaging/channels`, { method: "PUT", body: JSON.stringify({ channel: channel.channel, sender, active, credentials }) });
+      await onSaved(`${info.label} ${active ? "connected" : "saved, sending paused"}`);
+    } catch (err) { setError(err instanceof Error ? err.message : "Could not save"); }
+    finally { setBusy(false); }
+  }
+
+  return <SidePanel title={`${channel.configured ? "Manage" : "Connect"} ${info.label}`} onClose={onClose}>
+    <form className="side-panel-body" onSubmit={save}>
+      <div className="channel-panel-head"><span className="channel-tile" style={{ background: info.tile }}>{info.mark}</span>
+        <div><strong>{info.label}</strong><span>{info.provider}</span></div></div>
+      <ol className="setup-steps">{info.steps.map((step, i) => <li key={i}>{step}</li>)}</ol>
+      <fieldset className="side-panel-fields" disabled={!canEdit || busy}>
+        <div className="field"><label htmlFor="ch-sender">{info.sender}</label>
+          <input id="ch-sender" required maxLength={200} type={channel.channel === "EMAIL" ? "email" : "text"} value={sender} onChange={(e) => setSender(e.target.value)} />
+          <small className="form-hint">{info.senderHint}</small></div>
+        {info.secret && <div className="field"><label htmlFor="ch-secret">{info.secret.label}</label>
+          <input id="ch-secret" type="password" autoComplete="off" required={!channel.hasCredentials} placeholder={channel.hasCredentials ? "Saved. Leave blank to keep it" : ""} value={secret} onChange={(e) => setSecret(e.target.value)} />
+          <small className="form-hint">Stored encrypted and never shown again.</small></div>}
+        <label className="switch-row"><input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} /><span><strong>Sending on</strong><small>Turn off to pause every message on this channel without losing the settings.</small></span></label>
+      </fieldset>
+      {error && <div className="error-box" role="alert">{error}</div>}
+      {canEdit ? <div className="form-actions"><button className="button" disabled={busy}>{busy ? "Saving…" : channel.configured ? "Save" : "Connect"}</button><button type="button" className="button secondary" onClick={onClose}>Cancel</button></div>
+        : <p className="form-hint">Changing channels needs the "Manage integrations" permission.</p>}
+    </form>
+  </SidePanel>;
 }
