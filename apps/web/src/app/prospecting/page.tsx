@@ -26,7 +26,6 @@ export default function ProspectingPage() {
   const [lists, setLists] = useState<List[]>([]);
   const [view, setView] = useState<"find" | string>("find");
   const [denied, setDenied] = useState("");
-  const [keyPanel, setKeyPanel] = useState(false);
 
   const loadLists = useCallback(async () => { if (orgId) setLists(await api<List[]>(`/organisations/${orgId}/prospecting/lists`)); }, [orgId]);
   const loadConnection = useCallback(async () => {
@@ -39,11 +38,11 @@ export default function ProspectingPage() {
   return <AppShell section="Prospecting">
     <div className="page-head">
       <div><h1>Prospecting</h1><p>Find businesses on Google Maps, save them to lists and work through them. Turn a prospect into a lead once you&apos;ve spoken to them.</p></div>
-      {connection?.connected && <button className="button secondary" onClick={() => setKeyPanel(true)}><KeyRound size={15} /> Maps key ···{connection.keyHint}</button>}
+      {connection?.connected && <Link className="button secondary" href="/settings/integrations/maps"><KeyRound size={15} /> Maps key ···{connection.keyHint}</Link>}
     </div>
     {denied ? <div className="panel"><div className="empty"><strong>Prospecting isn&apos;t available</strong><p>{denied}</p></div></div>
     : connection === null ? <div className="panel"><span className="skeleton" style={{ width: "40%", height: 14 }} /></div>
-    : !connection.connected ? <Setup base={base} onSaved={loadConnection} />
+    : !connection.connected ? <div className="panel"><div className="empty"><div className="empty-icon"><MapPin size={17} /></div><strong>Connect Google Maps to start</strong><p>Prospecting searches Google Maps with your own key, so searches are billed to your Google Cloud account. Add it in Integrations.</p><Link className="button" href="/settings/integrations/maps">Connect Google Maps</Link></div></div>
     : <div className="prospect-layout">
       <nav className="prospect-nav" aria-label="Prospecting">
         <button type="button" className={`prospect-nav-item ${view === "find" ? "on" : ""}`} onClick={() => setView("find")}><Search size={15} /><span>Find businesses</span></button>
@@ -56,57 +55,7 @@ export default function ProspectingPage() {
           : <ListView key={view} base={base} listId={view} onChanged={loadLists} onDeleted={async () => { setView("find"); await loadLists(); }} />}
       </div>
     </div>}
-    {keyPanel && connection?.connected && <SidePanel title="Google Maps key" onClose={() => setKeyPanel(false)}><div className="side-panel-body">
-      <dl className="lead-facts">
-        <div><dt>Key</dt><dd>···{connection.keyHint}</dd></div>
-        <div><dt>Requests to Google</dt><dd>{connection.requestCount?.toLocaleString("en-IN")}</dd></div>
-        <div><dt>Last used</dt><dd>{connection.lastUsedAt ? new Date(connection.lastUsedAt).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" }) : "—"}</dd></div>
-      </dl>
-      <p className="form-hint">Google bills your Google Cloud account for these requests. Compare this count with your Google bill.</p>
-      <KeyForm base={base} label="Replace key" onSaved={async () => { setKeyPanel(false); await loadConnection(); }} />
-      <button className="chip-button danger" style={{ justifySelf: "start" }} onClick={async () => { if (!confirm("Remove the Maps key? Lists stay, but names and search need a key.")) return; await api(`${base}/connection`, { method: "DELETE" }).catch((e) => alert(e.message)); setKeyPanel(false); await loadConnection(); }}>Remove key</button>
-    </div></SidePanel>}
   </AppShell>;
-}
-
-function KeyForm({ base, label, onSaved }: { base: string; label: string; onSaved: () => Promise<void> }) {
-  const [apiKey, setApiKey] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  async function save(e: FormEvent) {
-    e.preventDefault(); setBusy(true); setError("");
-    try { await api(`${base}/connection`, { method: "PUT", body: JSON.stringify({ apiKey }) }); setApiKey(""); await onSaved(); }
-    catch (err) { setError(err instanceof Error ? err.message : "Unable to save the key"); } finally { setBusy(false); }
-  }
-  return <form onSubmit={(e) => void save(e)} style={{ display: "grid", gap: 12 }}>
-    <div className="field"><label htmlFor="maps-key">Google Maps API key</label><input id="maps-key" required autoComplete="off" spellCheck={false} value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder="AIza…" /></div>
-    {error && <div className="error-box" role="alert">{error}</div>}
-    <div className="form-actions"><button className="button" disabled={busy || apiKey.length < 20}>{busy ? "Checking with Google…" : label}</button></div>
-  </form>;
-}
-
-function Setup({ base, onSaved }: { base: string; onSaved: () => Promise<void> }) {
-  return <div className="prospect-setup">
-    <section className="panel">
-      <div className="panel-title">Connect Google Maps</div>
-      <p className="panel-description" style={{ marginBottom: 16 }}>Prospecting uses your own Google Maps key, so searches are billed to your Google Cloud account. Google gives a monthly free allowance.</p>
-      <ol className="setup-steps">
-        <li>In <a className="customer-link" href="https://console.cloud.google.com/" target="_blank" rel="noreferrer">Google Cloud</a>, create a project and turn on billing.</li>
-        <li>Enable <strong>Places API (New)</strong> for the project.</li>
-        <li>Create an API key, restrict it to Places API (New), and paste it below.</li>
-      </ol>
-      <KeyForm base={base} label="Check and save" onSaved={onSaved} />
-      <p className="form-hint">Only someone who can manage integrations can add the key. It&apos;s stored encrypted and never shown again.</p>
-    </section>
-    <section className="panel">
-      <div className="panel-title">How your data is kept</div>
-      <ul className="plain-bullets">
-        <li>Google lets you store a business&apos;s place ID, not its details. Saved prospects keep only that ID, with your status and notes.</li>
-        <li>Names, addresses and phone numbers are looked up live each time you open a list.</li>
-        <li>When you turn a prospect into a lead, you confirm the details, and from then on they&apos;re your own customer record.</li>
-      </ul>
-    </section>
-  </div>;
 }
 
 function Finder({ base, lists, onSaved }: { base: string; lists: List[]; onSaved: () => Promise<void> }) {

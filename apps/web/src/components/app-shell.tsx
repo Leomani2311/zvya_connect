@@ -10,7 +10,8 @@ import { moduleOn, selectOrganisation, useWorkspace } from "@/lib/workspace";
 
 type Me = { user: { id: string; fullName: string; email?: string }; organisations: Array<{ role: string; organisation: { id: string; name: string } }>; platformAccess?: unknown };
 /** Navigation entries that belong to a module (business templates); hidden while the module is off. */
-type NavItem = { label: string; href: string; icon: typeof Bell; module?: string; prefix?: boolean };
+/** `alt`: where the item leads when its own module is off but the alt module is on. */
+type NavItem = { label: string; href: string; icon: typeof Bell; module?: string; prefix?: boolean; alt?: { module: string; href: string } };
 type Counts = { openTasks: number; overdueTasks: number; newFeedback?: { count: number; low: number } };
 
 const nav: NavItem[] = [
@@ -33,8 +34,7 @@ const manage: NavItem[] = [
   { label: "Automation", href: "/settings/automation", icon: Zap, module: "workflows" },
   { label: "Company knowledge", href: "/settings/knowledge", icon: BookOpen, module: "communication" },
   { label: "Templates", href: "/settings/templates", icon: FileText, module: "communication", prefix: true },
-  { label: "Messaging", href: "/settings/messaging", icon: MessageSquare, module: "communication" },
-  { label: "Integrations", href: "/settings/integrations", icon: Plug, module: "integrations" },
+  { label: "Integrations", href: "/settings/integrations", icon: Plug, module: "integrations", prefix: true, alt: { module: "communication", href: "/settings/integrations/messaging" } },
   { label: "Lead capture", href: "/settings/lead-capture", icon: Share2, prefix: true },
   { label: "Customer feedback", href: "/settings/feedback", icon: MessageSquareHeart },
   { label: "Plan & billing", href: "/settings/billing", icon: CreditCard },
@@ -110,7 +110,9 @@ export function AppShell({ children, section = "Overview" }: { children: ReactNo
   const currentOrganisation = membership?.organisation;
   const workspace = useWorkspace(currentOrganisation?.id);
   const logoUrl = useOrgLogo(currentOrganisation?.id, workspace?.logoVersion);
-  const visible = (item: NavItem) => !item.module || moduleOn(workspace, item.module);
+  const visible = (item: NavItem) => !item.module || moduleOn(workspace, item.module) || (!!item.alt && moduleOn(workspace, item.alt.module));
+  /** The item itself, or its alt route when only the alt module is on. */
+  const resolve = (item: NavItem): NavItem => item.module && item.alt && !moduleOn(workspace, item.module) ? { ...item, href: item.alt.href } : item;
   const canCreateOrganisation = Boolean(me && !me.platformAccess);
   const initials = (me?.user.fullName ?? "Z").split(" ").map((part) => part[0]).slice(0, 2).join("").toUpperCase();
 
@@ -160,7 +162,7 @@ export function AppShell({ children, section = "Overview" }: { children: ReactNo
 
       <button className="manage-trigger" title="Manage" aria-expanded={manageOpen} onClick={toggleManage}><Settings2 size={15} /><span className="nav-label">Manage</span><ChevronDown size={13} className={manageOpen ? "manage-chevron open" : "manage-chevron"} /></button>
       {manageOpen && <div className="nav-list manage-list">
-        {manage.filter(visible).map(({ label, href, icon: Icon, prefix }) => {
+        {manage.filter(visible).map(resolve).map(({ label, href, icon: Icon, prefix }) => {
           const active = prefix ? pathname.startsWith(href) : pathname === href;
           return <Link key={href} title={label} aria-current={active ? "page" : undefined} className={`nav-item manage-item ${active ? "active" : ""}`} href={href}><Icon size={16} strokeWidth={1.9} /><span className="nav-label">{label}</span></Link>;
         })}

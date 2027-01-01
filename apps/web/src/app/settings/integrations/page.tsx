@@ -4,6 +4,7 @@ import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { ChevronRight, Code2, KeyRound, MapPinned, MessageSquare, Megaphone, Plus, Send, Trash2, Webhook } from "lucide-react";
 import { AppShell } from "@/components/app-shell";
+import { IntegrationsTabs } from "@/components/integrations-tabs";
 import { SidePanel } from "@/components/knowledge-items";
 import { api, API_URL } from "@/lib/api";
 import { useOrganisationId } from "@/lib/use-organisation";
@@ -51,14 +52,15 @@ export default function IntegrationsPage() {
   const revoked = keys?.filter((k) => k.revokedAt) ?? [];
   const channelsOn = conn.channels?.filter((c) => c.configured && c.active).length ?? 0;
   const cards = [
-    { icon: MessageSquare, name: "Messaging channels", href: "/settings/messaging", state: conn.channels === null ? null : channelsOn ? `${channelsOn} of ${conn.channels.length} connected` : "Not connected", on: channelsOn > 0, hint: "WhatsApp, SMS and email" },
-    { icon: Megaphone, name: "Google Ads lead forms", href: "/settings/messaging", state: conn.googleAds === null ? "Not available" : conn.googleAds ? "Connected" : "Not connected", on: !!conn.googleAds, hint: "Leads from ad forms, straight in" },
-    { icon: MapPinned, name: "Google Maps", href: "/prospecting", state: conn.maps === null ? "Not available" : conn.maps ? "Connected" : "Not connected", on: !!conn.maps, hint: "Find businesses to prospect" },
+    { icon: MessageSquare, name: "Messaging channels", href: "/settings/integrations/messaging", state: conn.channels === null ? null : channelsOn ? `${channelsOn} of ${conn.channels.length} connected` : "Not connected", on: channelsOn > 0, hint: "WhatsApp, SMS and email" },
+    { icon: Megaphone, name: "Google Ads lead forms", href: "/settings/integrations/messaging", state: conn.googleAds === null ? "Not available" : conn.googleAds ? "Connected" : "Not connected", on: !!conn.googleAds, hint: "Leads from ad forms, straight in" },
+    { icon: MapPinned, name: "Google Maps", href: "/settings/integrations/maps", state: conn.maps === null ? "Not available" : conn.maps ? "Connected" : "Not connected", on: !!conn.maps, hint: "Find businesses to prospect" },
     { icon: Code2, name: "Apps and developers", href: "#developers", state: `${liveKeys.length} key${liveKeys.length === 1 ? "" : "s"} · ${hooks?.length ?? 0} webhook${hooks?.length === 1 ? "" : "s"}`, on: liveKeys.length + (hooks?.length ?? 0) > 0, hint: "Zapier, Make or your own code" },
   ];
 
   return <AppShell section="Integrations">
     <div className="page-head"><div><h1>Integrations</h1><p>Connect Zyva Connect to the tools you already use. Only owners and admins can see this page.</p></div></div>
+    <IntegrationsTabs />
     {error && <div className="error-box" role="alert" style={{ marginBottom: 16 }}>{error}</div>}
     {notice && <div className="form-message success" role="status" style={{ marginBottom: 16 }}>{notice}</div>}
 

@@ -65,7 +65,7 @@ export default function CampaignsPage() {
     {error && <div className="error-box" role="alert" style={{ marginBottom: 16 }}>{error}</div>}
 
     {templates === null ? <div className="metric-grid">{[0, 1, 2, 3].map((i) => <div key={i} className="metric-card"><span className="skeleton" style={{ width: "60%", height: 12 }} /><span className="skeleton" style={{ width: 80, height: 28, marginTop: 12 }} /></div>)}</div>
-    : !ready ? <div className="panel"><div className="empty"><div className="empty-icon"><Megaphone size={17} /></div><strong>Add a template first</strong><p>Set up a channel in <Link className="customer-link" href="/settings/messaging">Messaging</Link>, then publish a WhatsApp, email or SMS template in <Link className="customer-link" href="/settings/templates">Templates</Link>.</p></div></div>
+    : !ready ? <div className="panel"><div className="empty"><div className="empty-icon"><Megaphone size={17} /></div><strong>Add a template first</strong><p>Set up a channel in <Link className="customer-link" href="/settings/integrations/messaging">Messaging</Link>, then publish a WhatsApp, email or SMS template in <Link className="customer-link" href="/settings/templates">Templates</Link>.</p></div></div>
     : <>
       <div className="metric-grid">
         <div className="metric-card"><span className="metric-label">Campaigns sent</span><strong className="metric-value">{totals.count}</strong><span className="metric-note">{templates.length} template{templates.length === 1 ? "" : "s"} ready to use</span></div>

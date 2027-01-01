@@ -84,7 +84,7 @@ export default function LeadCapturePage() {
           <div className="track-pick" role="radiogroup" aria-label="Where the link goes">{TRACKED.map(([key, name, hint]) => <button type="button" key={key || "web"} role="radio" aria-checked={tracked === key} className="type-option" onClick={() => setTracked(key)}><Link2 size={16} /><span><strong>{name}</strong><small>{hint}</small></span></button>)}</div>
           <div className="field" style={{ marginTop: 16 }}><label htmlFor="c-campaign">Campaign name <span className="muted">(optional)</span></label><input id="c-campaign" maxLength={100} value={campaign} onChange={(e) => setCampaign(e.target.value)} placeholder="e.g. Diwali offer" /><span className="form-hint">Saved on each lead, so you can tell campaigns apart.</span></div>
           <div className="copy-row"><input readOnly aria-label="Tracked link" value={trackedUrl} onFocus={(e) => e.target.select()} /><CopyButton text={trackedUrl} label="Copy link" /></div>
-          <p className="form-hint" style={{ marginBottom: 0 }}>Google Ads lead forms can also send leads straight in, without the form: set that up in <Link className="customer-link" href="/settings/messaging">Messaging</Link>.</p>
+          <p className="form-hint" style={{ marginBottom: 0 }}>Google Ads lead forms can also send leads straight in, without the form: set that up in <Link className="customer-link" href="/settings/integrations/messaging">Messaging</Link>.</p>
         </section>
 
         <section className="panel">
