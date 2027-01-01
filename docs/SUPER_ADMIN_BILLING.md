@@ -609,7 +609,7 @@ marked placeholder plans and prices. Each phase needs its own go-ahead.
     payment button stays off until 5e (`paymentsAvailable: false`).
   - **No schema change.** To roll back, deploy the 5c build. The setting row is then unused.
 
-### Sprint 5e-1: paying online with Cashfree (in progress)
+### Sprint 5e-1: paying online with Cashfree (done)
 
 - **Model:** pay per period through Cashfree's payment page. Nothing is debited automatically:
   each month or year is a new payment. Plan changes, proration, reminders and recording offline
@@ -650,4 +650,42 @@ marked placeholder plans and prices. Each phase needs its own go-ahead.
 - **Not yet verified against Cashfree itself:** all tests use a simulated Cashfree. Before turning
   payments on: run one sandbox payment end to end, confirm the API version, register the webhook
   URL, whitelist the domain and check the content security policy (docs/DEPLOY_WEB.md).
+
+### Sprint 5e-2: plan changes, reminders and recorded payments (in progress)
+
+- **Rule (decided earlier): upgrade now, everything else at renewal.** `billing/orders.ts` `decide()`:
+  - no paid plan (none, a trial, one that ended): NEW;
+  - paid, in the 15-day renewal window or past due: RENEWAL with any plan, extras and billing period;
+    the new period starts when the paid one ends, and different items switch then;
+  - paid, mid-period, same billing period, worth more per period: CHANGE. The charge is the
+    difference in net price per period × the share of the paid time left (now to the period end,
+    over the latest paid period), plus GST, in whole paise. Current items are valued at the prices
+    they were bought at. The items change as soon as it is paid; the period does not move;
+  - anything smaller, fewer extras or another billing period mid-period: 409 `CHANGE_AT_RENEWAL`,
+    with the date renewing opens. A renewal already paid with other items blocks further changes
+    (409 `ALREADY_RENEWED`).
+- **Migration `20270101125529_payment_changes`:** `PaymentMethod` (CASHFREE, MANUAL), purpose
+  `CHANGE` with its `basis` (what the charge was worked out from), `reference` for manual payments,
+  `switchAt`/`switchedAt` for renewals that switch items. Checks tie each method to its fields; the
+  trigger keeps the new fields unchangeable or set once; a manual reference is unique per
+  organisation (case-insensitive). Rollback: `sql/rollback/20270101125529_payment_changes.sql`
+  (refuses while manual, upgrade or switching payments exist).
+- **Customers:** `POST /organisations/:id/billing/quote` returns what paying would be now (the
+  dialog shows only these server numbers). Plan cards say Change to this plan, Renew or Switch at
+  renewal; extras get Add to my plan mid-period. Plan & billing shows what the next paid period
+  brings. An upgrade paid after the subscription changed is recorded with a `problem`, not applied.
+- **Applying** is shared by Cashfree and recorded payments (`applyOrder`, one transaction, rows
+  locked).
+- **Reminders:** by email, a week and a day before a paid period ends and once in the grace week
+  (docs/WORKER.md).
+- **Recorded payments:** new platform permission `payments.record` (can be limited to
+  organisations). `POST /platform/tenants/:id/subscription/payments` takes plan, period, extras,
+  the amount received, the reference, the date (within 90 days) and a reason. The amount must equal
+  the catalogue total with GST (400 `AMOUNT_MISMATCH` gives the expected amount; no discounts yet).
+  It starts a MANUAL subscription (replacing a trial) or renews the paid one from the end of its
+  period at any time; a complimentary plan must be cancelled first. Items not on the customer page
+  can be sold. Audited as `platform.payment_recorded`. The admin subscription panel lists the
+  organisation's payments, with any that need attention.
+- **Not in 5e-2:** invoices and credit notes, discounts, refunds, and credit for downgrades (a
+  smaller plan simply starts at renewal).
 

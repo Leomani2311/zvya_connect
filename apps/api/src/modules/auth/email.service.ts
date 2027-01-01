@@ -66,6 +66,28 @@ export class EmailService {
     }));
   }
 
+  /** Renewal reminders (pay per period: nothing is charged automatically, so people need telling). */
+  async sendBillingReminder(to: string[], details: { organisationName: string; stage: "week" | "day" | "grace"; periodEnd: Date; graceEnd: Date }) {
+    const from = process.env.EMAIL_FROM;
+    if (!from) throw new ServiceUnavailableException("Email delivery is not configured. Set EMAIL_FROM and AWS credentials.");
+    const date = (d: Date) => d.toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric", timeZone: "Asia/Kolkata" });
+    const url = `${process.env.WEB_ORIGIN ?? "http://localhost:3000"}/settings/billing`;
+    const name = details.organisationName;
+    const [subject, body] = details.stage === "grace"
+      ? [`${name}: your Zyva Connect plan needs renewing`, `The paid period for ${name} ended on ${date(details.periodEnd)}. Everything keeps working until ${date(details.graceEnd)}; after that only the core features stay on (all your data is kept).`]
+      : details.stage === "day"
+        ? [`${name}: your Zyva Connect plan ends tomorrow`, `The paid period for ${name} ends on ${date(details.periodEnd)}. Renew now to keep everything working without a break.`]
+        : [`${name}: your Zyva Connect plan ends on ${date(details.periodEnd)}`, `The paid period for ${name} ends on ${date(details.periodEnd)}. You can renew now; the new period starts when the current one ends.`];
+    await this.ses.send(new SendEmailCommand({
+      FromEmailAddress: from,
+      Destination: { BccAddresses: to },
+      Content: { Simple: {
+        Subject: { Data: subject, Charset: "UTF-8" },
+        Body: { Text: { Data: `${body}\n\nRenew on Plan & billing: ${url}\n\nNothing is charged automatically. You are receiving this because you manage billing for ${name}.`, Charset: "UTF-8" } },
+      } },
+    }));
+  }
+
   async sendPasswordReset(to: string, token: string) {
     const from = process.env.EMAIL_FROM;
     if (!from) throw new ServiceUnavailableException("Email delivery is not configured. Set EMAIL_FROM and AWS credentials.");

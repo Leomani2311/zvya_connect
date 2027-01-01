@@ -1233,6 +1233,18 @@ paths:
       responses:
         "2XX": { description: OK }
         "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/billing/quote:
+    post:
+      summary: "What paying for a plan, period and extras would cost now: NEW, RENEWAL (from the end of the paid period) or CHANGE (an upgrade, charged the difference for the share of the period left); 409 CHANGE_AT_RENEWAL for anything smaller mid-period (60/min)"
+      tags: ["billing"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `billing.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
   /organisations/{organisationId}/billing/checkout:
     post:
       summary: "Start paying online (Cashfree): plan, period, extras and a mobile number; the server works out the amount from the catalogue and returns a Cashfree payment session (10/min)"
@@ -1796,6 +1808,18 @@ paths:
       security: 
         - adminSession: []
       description: "Admin console session (two-step verification, IP allow-list). Platform permission: `tenants.manage`."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/tenants/{id}/subscription/payments:
+    post:
+      summary: "Record a bank transfer or cheque: plan, period, extras, the amount received (must equal the catalogue total with GST), reference (unique per organisation) and date; starts or renews a paid plan; 409 for a complimentary plan or a renewal already waiting"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `payments.record`."
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
       responses:

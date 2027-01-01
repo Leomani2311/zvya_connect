@@ -8,12 +8,19 @@ import { after, before, beforeEach, describe, test } from "node:test";
 import type { INestApplication } from "@nestjs/common";
 import { prisma, runAsSystem } from "@zyva/database";
 import { createApp } from "../src/app.js";
+import { queueRenewalReminders, switchDueRenewals } from "../src/modules/billing/orders.js";
+import { encryptSecret } from "../src/modules/core/crypto.js";
+import { hashPassword } from "../src/modules/core/password.js";
+import { base32Decode, currentStep, hotp, newTotpSecret } from "../src/modules/core/totp.js";
+import { EmailJobs } from "../src/modules/jobs/email-jobs.js";
 import { CashfreeError, rupeesToPaise, useCashfreeClient, type CashfreeClient, type CashfreeOrder, type CreateOrderInput } from "../src/modules/core/cashfree.js";
 import { STOREFRONT_KEY } from "../src/modules/core/storefront.js";
 import { subscriptionTerms } from "../src/modules/core/subscription-terms.js";
-import { cleanupTenants, createMember, createTenant, type Tenant } from "./fixtures.js";
+import { cleanupTenants, createMember, createTenant, trackPlatformRole, trackUser, type Tenant } from "./fixtures.js";
 
 const SECRET = "cf-test-secret-for-signing";
+const ADMIN_DOMAIN = "zyva-admin.test";
+const ADMIN_PASSWORD = "Platform-test-password-1";
 const IP_HEADER = "x-test-client-ip";
 let lastOctet = 0;
 /** Each request from its own address, so the per-client rate limits do not mix tests up. */
@@ -95,6 +102,8 @@ const setPage = (config: unknown) => runAsSystem(async () => {
 
 before(async () => {
   process.env.CLIENT_IP_HEADER = IP_HEADER;
+  process.env.SUPER_ADMIN_EMAIL_DOMAIN = ADMIN_DOMAIN;
+  delete process.env.PLATFORM_ADMIN_IP_ALLOWLIST;
   process.env.CASHFREE_TEST_APP_ID = "cf-test-app";
   process.env.CASHFREE_TEST_SECRET_KEY = SECRET;
   delete process.env.CASHFREE_LIVE_APP_ID;
@@ -330,13 +339,7 @@ describe("renewing and the limits of 5e-1", () => {
     assert.ok(renewed!.currentPeriodEnd!.getTime() - end.getTime() >= 28 * 86_400_000);
   });
 
-  test("a different plan, or a complimentary subscription, is not changed online yet", async () => {
-    const t = await createTenant("PayChange");
-    const { orderId } = ok(await checkout(t), "checkout");
-    pay(orderId);
-    await webhook(success(orderId));
-    assert.equal((await checkout(t, { planItemId: other.id })).body.code, "PLAN_CHANGE_UNAVAILABLE");
-
+  test("a complimentary subscription is not changed online", async () => {
     const comp = await createTenant("PayComp");
     const version = await runAsSystem(() => prisma.catalogueVersion.findFirstOrThrow({ where: { itemId: plan.id } }));
     await runAsSystem(() => prisma.$transaction(async (tx) => {
@@ -357,5 +360,241 @@ describe("renewing and the limits of 5e-1", () => {
     assert.equal(order.appliedAt, null);
     assert.match(order.problem ?? "", /not applied automatically/);
     assert.deepEqual((await subscriptions(t)).map((s) => s.source), ["COMPLIMENTARY"]);
+  });
+});
+
+// ---------- 5e-2: upgrades, changes at renewal, reminders, payments recorded by admins ----------
+
+type AdminWho = { cookie: string; userId: string };
+async function adminWith(options: { superAdmin?: boolean; permissions?: string[]; organisationIds?: string[] }): Promise<AdminWho> {
+  const address = `rls-test+${randomUUID()}@${ADMIN_DOMAIN}`;
+  const secret = newTotpSecret();
+  const user = await runAsSystem(async () => prisma.user.create({ data: {
+    email: address, emailNormalized: address, fullName: "Payments Admin", passwordHash: await hashPassword(ADMIN_PASSWORD), emailVerifiedAt: new Date(),
+    mfaSecretEnc: encryptSecret("mfa-secret", secret), mfaEnabledAt: new Date(),
+  } }));
+  trackUser(user.id);
+  let roleId: string | null = null;
+  if (options.permissions) {
+    const role = await runAsSystem(() => prisma.platformRole.create({ data: { name: `Payments test ${randomUUID().slice(0, 8)}`, permissions: options.permissions! } }));
+    trackPlatformRole(role.id);
+    roleId = role.id;
+  }
+  await runAsSystem(() => prisma.platformAdmin.create({ data: {
+    userId: user.id, superAdmin: options.superAdmin ?? false, roleId,
+    ...(options.organisationIds ? { scopes: { create: options.organisationIds.map((organisationId) => ({ organisationId })) } } : {}),
+  } }));
+  const ip = freshIp();
+  const login = await fetch(`${baseUrl}/platform/auth/login`, { method: "POST", headers: { "content-type": "application/json", [IP_HEADER]: ip }, body: JSON.stringify({ email: address, password: ADMIN_PASSWORD }) });
+  const { mfaToken } = await login.json() as { mfaToken: string };
+  const verify = await fetch(`${baseUrl}/platform/auth/mfa/verify`, { method: "POST", headers: { "content-type": "application/json", [IP_HEADER]: ip }, body: JSON.stringify({ mfaToken, code: hotp(base32Decode(secret), currentStep()) }) });
+  assert.equal(verify.status, 200);
+  return { cookie: verify.headers.getSetCookie().find((c) => c.startsWith("zyva_admin_session="))!.split(";")[0]!, userId: user.id };
+}
+
+const quoteFor = (who: Tenant, body: Record<string, unknown> = {}) => call(who, "POST", `/organisations/${who.organisationId}/billing/quote`, { planItemId: plan.id, interval: "MONTHLY", ...body });
+/** A tenant on the plan, paid online for this month, with `daysLeft` of a 30-day period left. */
+async function paidTenant(label: string, daysLeft = 15, extras: Array<{ itemId: string; quantity: number }> = []) {
+  const t = await createTenant(label);
+  const { orderId } = ok(await checkout(t, { extras }), "checkout");
+  pay(orderId);
+  await webhook(success(orderId));
+  const [s] = await subscriptions(t);
+  const now = Date.now();
+  await runAsSystem(() => prisma.subscription.update({ where: { id: s!.id }, data: { currentPeriodStart: new Date(now - (30 - daysLeft) * 86_400_000), currentPeriodEnd: new Date(now + daysLeft * 86_400_000) } }));
+  return { t, subscriptionId: s!.id };
+}
+const liveItems = async (subscriptionId: string) => (await runAsSystem(() => prisma.subscriptionItem.findMany({ where: { subscriptionId, removedAt: null } }))).map((i) => `${i.itemId === plan.id ? "plan" : i.itemId === other.id ? "other" : i.itemId === addon.id ? "addon" : "?"}:${i.quantity}`).sort();
+
+describe("changing plan online", () => {
+  test("an upgrade mid-period costs the difference for the time left, and applies at once", async () => {
+    const { t, subscriptionId } = await paidTenant("PayUp", 20);
+    const q = ok(await quoteFor(t, { planItemId: other.id }), "quote");
+    assert.equal(q.purpose, "CHANGE");
+    // (2,999 - 999) a month, two thirds of the period left: about ₹1,333.33, plus 18% GST.
+    assert.ok(Math.abs(q.netPaise - 133_333) <= 5, `net ${q.netPaise}`);
+    assert.equal(q.gstPaise, Math.round(q.netPaise * 0.18));
+    assert.ok(Math.abs(q.proration.share - 2 / 3) < 0.001);
+    const { orderId } = ok(await checkout(t, { planItemId: other.id }), "checkout");
+    const order = await runAsSystem(() => prisma.paymentOrder.findUniqueOrThrow({ where: { orderId } }));
+    assert.deepEqual([order.purpose, order.subscriptionId], ["CHANGE", subscriptionId]);
+    assert.equal(created.find((c) => c.orderId === orderId)!.amountRupees, (order.totalPaise / 100).toFixed(2), "Cashfree is asked for the prorated amount");
+    const before = (await subscriptions(t))[0]!;
+    pay(orderId);
+    await webhook(success(orderId));
+    assert.deepEqual(await liveItems(subscriptionId), ["other:1"]);
+    const after = (await subscriptions(t))[0]!;
+    assert.equal(after.currentPeriodEnd!.getTime(), before.currentPeriodEnd!.getTime(), "the period does not move");
+    assert.equal(await runAsSystem(() => prisma.subscriptionChange.count({ where: { subscriptionId, action: "changed" } })), 1);
+  });
+
+  test("adding an extra mid-period is an upgrade too", async () => {
+    const { t, subscriptionId } = await paidTenant("PayAddExtra", 18);
+    const q = ok(await quoteFor(t, { extras: [{ itemId: addon.id, quantity: 2 }] }), "quote");
+    assert.equal(q.purpose, "CHANGE");
+    assert.ok(Math.abs(q.netPaise - 12_000) <= 5, `60% of 2 × ₹100: ${q.netPaise}`);
+    const { orderId } = ok(await checkout(t, { extras: [{ itemId: addon.id, quantity: 2 }] }), "checkout");
+    pay(orderId);
+    await webhook(success(orderId));
+    assert.deepEqual(await liveItems(subscriptionId), ["addon:2", "plan:1"]);
+  });
+
+  test("smaller plans, fewer extras or another billing period wait for renewal", async () => {
+    const { t } = await paidTenant("PayDown2", 20, [{ itemId: addon.id, quantity: 1 }]);
+    assert.equal((await quoteFor(t)).body.code, "CHANGE_AT_RENEWAL", "dropping the extra");
+    assert.equal((await quoteFor(t, { extras: [{ itemId: addon.id, quantity: 1 }], interval: "ANNUAL" })).status, 400, "no yearly price for these items");
+    const { t: t2 } = await paidTenant("PayDown3", 20);
+    await setPage(page({ items: [plan, other, module, addon, hidden].map((i) => ({ itemId: i.id, recommended: false, badge: "", highlights: [] })) }));
+    assert.equal((await quoteFor(t2, { planItemId: hidden.id })).body.code, "CHANGE_AT_RENEWAL", "a cheaper plan");
+  });
+
+  test("an upgrade paid after the subscription changed is recorded and flagged, not applied", async () => {
+    const { t, subscriptionId } = await paidTenant("PayStale", 20);
+    const { orderId } = ok(await checkout(t, { planItemId: other.id }), "checkout");
+    await runAsSystem(() => prisma.subscription.update({ where: { id: subscriptionId }, data: { currentPeriodEnd: new Date(Date.now() + 40 * 86_400_000) } }));
+    pay(orderId);
+    await webhook(success(orderId));
+    const order = await runAsSystem(() => prisma.paymentOrder.findUniqueOrThrow({ where: { orderId } }));
+    assert.equal(order.status, "PAID");
+    assert.equal(order.appliedAt, null);
+    assert.match(order.problem ?? "", /changed after this upgrade was priced/);
+    assert.deepEqual(await liveItems(subscriptionId), ["plan:1"]);
+  });
+});
+
+describe("renewing with other items", () => {
+  test("the new items start with the new period; until then everything stays as it is", async () => {
+    const { t, subscriptionId } = await paidTenant("PayRenewSwitch", 10);
+    const end = (await subscriptions(t))[0]!.currentPeriodEnd!;
+    const q = ok(await quoteFor(t, { planItemId: other.id }), "quote");
+    assert.equal(q.purpose, "RENEWAL");
+    assert.equal(q.totalPaise, 353_882, "a full period of the new plan");
+    assert.equal(new Date(q.startsAt).getTime(), end.getTime());
+    const { orderId } = ok(await checkout(t, { planItemId: other.id }), "checkout");
+    pay(orderId);
+    await webhook(success(orderId));
+
+    assert.deepEqual(await liveItems(subscriptionId), ["plan:1"], "still the plan paid for");
+    const overview = ok(await call(t, "GET", `/organisations/${t.organisationId}/billing`), "overview");
+    assert.equal(new Date(overview.subscription.nextPeriod.from).getTime(), end.getTime());
+    assert.deepEqual(overview.subscription.nextPeriod.items.map((i: any) => i.kind), ["PLAN"]);
+    assert.equal(overview.subscription.id, undefined, "no internal ids");
+    assert.equal((await quoteFor(t)).body.code, "ALREADY_RENEWED");
+
+    assert.equal(await switchDueRenewals(new Date(end.getTime() - 60_000), 100, [t.organisationId]), 0, "not before the new period");
+    assert.equal(await switchDueRenewals(new Date(end.getTime() + 60_000), 100, [t.organisationId]), 1);
+    assert.equal(await switchDueRenewals(new Date(end.getTime() + 120_000), 100, [t.organisationId]), 0, "once");
+    assert.deepEqual(await liveItems(subscriptionId), ["other:1"]);
+    assert.equal(ok(await call(t, "GET", `/organisations/${t.organisationId}/billing`), "after").subscription.nextPeriod, null);
+  });
+
+  test("past due: a renewal with other items switches them straight away", async () => {
+    const { t, subscriptionId } = await paidTenant("PayLateSwitch", 10);
+    await runAsSystem(() => prisma.subscription.update({ where: { id: subscriptionId }, data: { status: "PAST_DUE", currentPeriodEnd: new Date(Date.now() - 86_400_000) } }));
+    const { orderId } = ok(await checkout(t, { planItemId: other.id }), "checkout");
+    pay(orderId);
+    await webhook(success(orderId));
+    assert.deepEqual(await liveItems(subscriptionId), ["other:1"]);
+    assert.equal((await subscriptions(t))[0]!.status, "ACTIVE");
+  });
+});
+
+describe("renewal reminders", () => {
+  test("queued once per stage for paid subscriptions, and sent only while they still apply", async () => {
+    const saved = process.env.EMAIL_FROM;
+    process.env.EMAIL_FROM = "billing@zyva.test";
+    try {
+      const { t, subscriptionId } = await paidTenant("PayRemind", 3);
+      const member = await createMember(t, "SUPPORT_EXECUTIVE");
+      void member;
+      const jobs = () => runAsSystem(() => prisma.outboxJob.findMany({ where: { organisationId: t.organisationId, type: "email.billing_reminder" } }));
+      assert.equal(await queueRenewalReminders(new Date(), [t.organisationId]), 1);
+      assert.equal(await queueRenewalReminders(new Date(), [t.organisationId]), 0, "the same reminder is not queued twice");
+      assert.deepEqual((await jobs()).map((j) => (j.payload as any).stage), ["week"]);
+      const end = (await subscriptions(t))[0]!.currentPeriodEnd!;
+      assert.equal(await queueRenewalReminders(new Date(end.getTime() - 3_600_000), [t.organisationId]), 1, "the day before");
+
+      const sent: Array<{ to: string[]; stage: string }> = [];
+      const emails = new EmailJobs({ client: prisma } as any, { sendBillingReminder: async (to: string[], d: { stage: string }) => { sent.push({ to, stage: d.stage }); } } as any);
+      const week = (await jobs()).find((j) => (j.payload as any).stage === "week")!;
+      await emails.billingReminder(week.payload as any);
+      const owner = await runAsSystem(() => prisma.user.findUniqueOrThrow({ where: { id: t.userId } }));
+      assert.deepEqual(sent, [{ to: [owner.email], stage: "week" }], "only people who manage billing");
+
+      // Renewed meanwhile: the period end moved, so the old reminder is not sent.
+      await runAsSystem(() => prisma.subscription.update({ where: { id: subscriptionId }, data: { currentPeriodEnd: new Date(end.getTime() + 30 * 86_400_000) } }));
+      await emails.billingReminder(week.payload as any);
+      assert.equal(sent.length, 1);
+    } finally {
+      if (saved === undefined) delete process.env.EMAIL_FROM; else process.env.EMAIL_FROM = saved;
+    }
+  });
+
+  test("none without email set up, for trials, or for plans set to end", async () => {
+    const saved = process.env.EMAIL_FROM;
+    delete process.env.EMAIL_FROM;
+    try {
+      const { t } = await paidTenant("PayNoEmail", 3);
+      assert.equal(await queueRenewalReminders(new Date(), [t.organisationId]), 0);
+      process.env.EMAIL_FROM = "billing@zyva.test";
+      const trial = await createTenant("PayTrialRemind");
+      await trialFor(trial);
+      await runAsSystem(() => prisma.subscription.updateMany({ where: { organisationId: trial.organisationId }, data: { currentPeriodEnd: new Date(Date.now() + 2 * 86_400_000) } }));
+      const { t: ending, subscriptionId } = await paidTenant("PayEnding", 3);
+      await runAsSystem(() => prisma.subscription.update({ where: { id: subscriptionId }, data: { cancelAtPeriodEnd: true } }));
+      assert.equal(await queueRenewalReminders(new Date(), [trial.organisationId, ending.organisationId]), 0);
+    } finally {
+      if (saved === undefined) delete process.env.EMAIL_FROM; else process.env.EMAIL_FROM = saved;
+    }
+  });
+});
+
+describe("payments recorded by admins", () => {
+  const record = (who: AdminWho, t: Tenant, body: Record<string, unknown> = {}) => call(who, "POST", `/platform/tenants/${t.organisationId}/subscription/payments`, {
+    planItemId: plan.id, interval: "MONTHLY", amountPaise: 117_882, reference: `UTR-${randomUUID().slice(0, 8)}`, receivedOn: new Date().toISOString(), reason: "Bank transfer received", ...body,
+  });
+
+  test("a bank transfer starts a paid plan, replacing the trial; the amount must match and a reference counts once", async () => {
+    const admin = await adminWith({ permissions: ["tenants.view", "payments.record"] });
+    const t = await createTenant("PayManual");
+    await trialFor(t);
+    const wrong = await record(admin, t, { amountPaise: 99_900 });
+    assert.equal(wrong.status, 400);
+    assert.equal(wrong.body.code, "AMOUNT_MISMATCH");
+    assert.equal(wrong.body.expectedPaise, 117_882);
+
+    const view = ok(await record(admin, t, { reference: "UTR-12345" }), "record");
+    assert.deepEqual((await subscriptions(t)).map((s) => [s.source, s.status]), [["TRIAL", "CANCELLED"], ["MANUAL", "ACTIVE"]]);
+    assert.equal(view.payments[0].method, "MANUAL");
+    assert.equal(view.payments[0].reference, "UTR-12345");
+    assert.equal(view.payments[0].status, "PAID");
+    assert.ok(view.payments[0].appliedAt);
+    assert.equal(await runAsSystem(() => prisma.platformAuditLog.count({ where: { action: "platform.payment_recorded", tenantId: t.organisationId } })), 1);
+    assert.equal((await record(admin, t, { reference: "utr-12345" })).status, 409, "the same reference again");
+  });
+
+  test("a second payment renews from the end of the paid period, at any time; items not on the page can be sold", async () => {
+    const admin = await adminWith({ permissions: ["tenants.view", "payments.record"] });
+    const t = await createTenant("PayManualRenew");
+    ok(await record(admin, t), "first");
+    const first = (await subscriptions(t))[0]!;
+    ok(await record(admin, t, { planItemId: hidden.id, amountPaise: 118 }), "renewal to a plan not on the page");
+    const [s, ...rest] = await subscriptions(t);
+    assert.equal(rest.length, 0);
+    assert.equal(s!.currentPeriodStart.getTime(), first.currentPeriodEnd!.getTime());
+    const pending = await runAsSystem(() => prisma.paymentOrder.findFirstOrThrow({ where: { organisationId: t.organisationId, purpose: "RENEWAL" } }));
+    assert.equal(pending.switchAt!.getTime(), first.currentPeriodEnd!.getTime(), "its items switch when that period starts");
+  });
+
+  test("only admins with payments.record, within their organisations; never over a complimentary plan", async () => {
+    const t = await createTenant("PayManualWho");
+    const manager = await adminWith({ permissions: ["tenants.view", "tenants.manage"] });
+    assert.equal((await record(manager, t)).status, 403);
+    const elsewhere = await adminWith({ permissions: ["tenants.view", "payments.record"], organisationIds: [(await createTenant("PayOtherOrg")).organisationId] });
+    assert.equal((await record(elsewhere, t)).status, 404);
+    const admin = await adminWith({ permissions: ["tenants.view", "payments.record"] });
+    await runAsSystem(() => prisma.subscription.create({ data: { organisationId: t.organisationId, status: "ACTIVE", source: "COMPLIMENTARY", currentPeriodStart: new Date() } }));
+    assert.equal((await record(admin, t)).body.code, "PLAN_CHANGE_UNAVAILABLE");
+    assert.equal((await record(admin, t, { receivedOn: new Date(Date.now() - 100 * 86_400_000).toISOString() })).status, 400, "too long ago");
   });
 });

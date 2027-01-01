@@ -11,7 +11,8 @@ type Quote = { interval: Interval; amountPaise: number; taxInclusive: boolean; n
 type Entry = { itemId: string; kind: "PLAN" | "MODULE" | "BUNDLE" | "ADDON"; code: string; name: string; description: string; recommended: boolean; badge: string; highlights: string[]; quotes: Quote[]; annualSavingsPaise: number | null };
 type Billing = {
   state: "none" | "in_force" | "lapsed";
-  subscription: null | { status: string; source: string; interval: Interval | null; currentPeriodStart: string; currentPeriodEnd: string | null; trialEndsAt: string | null; cancelAtPeriodEnd: boolean; endedAt: string | null; items: Array<{ itemId: string; kind: string; name: string; quantity: number }> };
+  subscription: null | { status: string; source: string; interval: Interval | null; currentPeriodStart: string; currentPeriodEnd: string | null; trialEndsAt: string | null; cancelAtPeriodEnd: boolean; endedAt: string | null; items: Array<{ itemId: string; kind: string; name: string; quantity: number }>;
+    nextPeriod: null | { from: string; interval: Interval; items: Array<{ kind: string; name: string; quantity: number }> } };
   usage: Record<"users" | "customers", { used: number; max: number | null; enforced: boolean }>;
   storefront: null | { headline: string; description: string; termsNote: string; intervals: "MONTHLY" | "ANNUAL" | "BOTH"; annualSavingsLabel: string; checkout: "SELF_SERVE" | "CONTACT_SALES"; contactEmail: string; paymentsAvailable: boolean; paymentMode: "sandbox" | "production"; renewWindowDays: number; items: Entry[] };
 };
@@ -19,8 +20,8 @@ type Billing = {
 /** One money format on this page: rupees with paise, Indian digit grouping. */
 const inr = (paise: number) => `₹${(paise / 100).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const day = (iso: string | null) => iso ? new Date(iso).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" }) : "";
-const per = (interval: Interval) => interval === "MONTHLY" ? "month" : "year";
 const SOURCE: Record<string, string> = { TRIAL: "Free trial", COMPLIMENTARY: "Complimentary", MANUAL: "Paid", ONLINE: "Paid online" };
+const per = (interval: Interval) => interval === "MONTHLY" ? "month" : "year";
 /** What is being paid for: a plan and its extras, for one period. */
 type Basket = { plan: Entry; interval: Interval; extras: Record<string, number>; renewal: boolean };
 type OrderStatus = { orderId: string; status: "CREATED" | "FAILED" | "PAID" | "EXPIRED" | "CANCELLED"; totalPaise: number; purpose: "NEW" | "RENEWAL"; applied: boolean; needsAttention: boolean };
@@ -60,11 +61,31 @@ export default function BillingPage() {
           <Usage label="Customers" {...data.usage.customers} />
         </div>
       </section>
-      {data.storefront ? <Offer store={data.storefront} interval={interval} setInterval={setInterval} onChoose={(plan) => setBasket({ plan, interval, extras: {}, renewal: false })} paidPlan={paidPlan(data)} />
+      {data.storefront ? <Offer store={data.storefront} interval={interval} setInterval={setInterval} paidPlan={paidPlan(data)} renewing={Boolean(renewal)}
+          onChoose={(plan) => setBasket(basketFor(data, plan, interval))} onAdd={(extra) => setBasket(withExtra(data, extra))} />
         : <section className="panel" style={{ marginTop: 16 }}><p className="panel-description">To change your plan, contact Zyva support</p></section>}
     </>}
     {basket && data?.storefront && orgId && <Checkout orgId={orgId} store={data.storefront} basket={basket} setBasket={setBasket} onClose={() => setBasket(null)} />}
   </AppShell>;
+}
+
+/** What a customer with a paid plan would keep when choosing another plan: their extras still on offer and not in it. */
+function basketFor(data: Billing, plan: Entry, interval: Interval): Basket {
+  const s = paidPlan(data);
+  const extras: Record<string, number> = {};
+  for (const i of s?.items.filter((x) => x.kind !== "PLAN") ?? []) {
+    const entry = data.storefront?.items.find((e) => e.itemId === i.itemId);
+    if (entry && entry.quotes.some((q) => q.interval === interval)) extras[i.itemId] = i.quantity;
+  }
+  return { plan, interval, extras, renewal: false };
+}
+
+/** The current paid plan and extras, plus one more extra (an upgrade). */
+function withExtra(data: Billing, extra: Entry): Basket {
+  const s = paidPlan(data)!;
+  const plan = data.storefront!.items.find((e) => e.itemId === s.items.find((i) => i.kind === "PLAN")?.itemId)!;
+  const basket = basketFor(data, plan, s.interval ?? "MONTHLY");
+  return { ...basket, interval: s.interval ?? "MONTHLY", extras: { ...basket.extras, [extra.itemId]: (basket.extras[extra.itemId] ?? 0) + 1 } };
 }
 
 /** A paid subscription (paid online or invoiced by Zyva) that is still running. */
@@ -106,6 +127,7 @@ function Current({ data, onRenew }: { data: Billing; onRenew: (() => void) | nul
         : <>{SOURCE[s.source] ?? ""}, with no end date.</>}
     </p>
     {extras.length > 0 && !ended && <ul className="billing-list">{extras.map((e) => <li key={e.name}><Check size={16} strokeWidth={1.5} /> {e.name}{e.quantity > 1 ? ` × ${e.quantity}` : ""}</li>)}</ul>}
+    {s.nextPeriod && !ended && <p className="panel-description billing-next">From {day(s.nextPeriod.from)}: {s.nextPeriod.items.map((i) => `${i.name}${i.quantity > 1 ? ` × ${i.quantity}` : ""}`).join(", ")}, {s.nextPeriod.interval === "ANNUAL" ? "yearly" : "monthly"}. Already paid.</p>}
     {onRenew && <div className="billing-renew"><button className="button" onClick={onRenew}><RotateCw size={16} strokeWidth={1.5} /> Renew for another {s.interval === "ANNUAL" ? "year" : "month"}</button></div>}
   </div>;
 }
@@ -119,7 +141,15 @@ function Usage({ label, used, max, enforced }: { label: string; used: number; ma
   </div>;
 }
 
-function Offer({ store, interval, setInterval, onChoose, paidPlan }: { store: NonNullable<Billing["storefront"]>; interval: Interval; setInterval: (i: Interval) => void; onChoose: (plan: Entry) => void; paidPlan: Billing["subscription"] }) {
+function Offer({ store, interval, setInterval, onChoose, onAdd, paidPlan, renewing }: {
+  store: NonNullable<Billing["storefront"]>; interval: Interval; setInterval: (i: Interval) => void; onChoose: (plan: Entry) => void; onAdd: (extra: Entry) => void;
+  paidPlan: Billing["subscription"]; renewing: boolean;
+}) {
+  const planOf = paidPlan?.items.find((i) => i.kind === "PLAN")?.itemId;
+  // The current plan's own card, while nothing is due: nothing to pay for it yet.
+  const mine = (e: Entry) => e.itemId === planOf && !renewing && interval === paidPlan?.interval;
+  const canPlanChange = paidPlan && !paidPlan.nextPeriod;
+  const canAdd = paidPlan && !paidPlan.nextPeriod && interval === paidPlan.interval && Boolean(planOf && store.items.some((e) => e.itemId === planOf));
   const plans = store.items.filter((i) => i.kind === "PLAN");
   const extras = store.items.filter((i) => i.kind !== "PLAN");
   // Only the period chosen: never another period's price under this heading.
@@ -134,25 +164,25 @@ function Offer({ store, interval, setInterval, onChoose, paidPlan }: { store: No
       </div>}
     </div>
     <div className="billing-grid">{plans.map((e) => <Card key={e.itemId} entry={e} quote={quoteFor(e)} interval={interval} store={store} onChoose={() => onChoose(e)}
-      current={paidPlan?.items.some((i) => i.kind === "PLAN" && i.itemId === e.itemId) ?? false} locked={Boolean(paidPlan)} />)}</div>
+      current={mine(e)} label={!paidPlan ? "Choose" : e.itemId === planOf ? "Renew" : renewing ? "Switch at renewal" : "Change to this plan"} locked={Boolean(paidPlan) && !canPlanChange} />)}</div>
     {extras.length > 0 && <>
       <h3 className="billing-subhead">Add to your plan</h3>
-      <div className="billing-grid small">{extras.map((e) => <Card key={e.itemId} entry={e} quote={quoteFor(e)} interval={interval} store={store} compact extra />)}</div>
+      <div className="billing-grid small">{extras.map((e) => <Card key={e.itemId} entry={e} quote={quoteFor(e)} interval={interval} store={store} compact extra onChoose={canAdd ? () => onAdd(e) : undefined} />)}</div>
     </>}
     {store.termsNote && <p className="panel-description" style={{ marginTop: 14 }}>{store.termsNote}</p>}
   </section>;
 }
 
-function Card({ entry, quote, interval, store, compact = false, extra = false, onChoose, current = false, locked = false }: {
+function Card({ entry, quote, interval, store, compact = false, extra = false, onChoose, current = false, locked = false, label = "Choose" }: {
   entry: Entry; quote: Quote | undefined; interval: Interval; store: NonNullable<Billing["storefront"]>; compact?: boolean; extra?: boolean;
-  onChoose?: () => void; current?: boolean; locked?: boolean;
+  onChoose?: () => void; current?: boolean; locked?: boolean; label?: string;
 }) {
   const mail = `mailto:${store.contactEmail}?subject=${encodeURIComponent(`Plan change: ${entry.name}`)}`;
-  const label = entry.badge || (entry.recommended ? "Recommended" : "");
+  const badge = entry.badge || (entry.recommended ? "Recommended" : "");
   return <div className={`panel billing-card ${entry.recommended ? "recommended" : ""} ${compact ? "compact" : ""}`}>
     <div className="billing-card-top">
       <strong>{entry.name}</strong>
-      {label && <span className="billing-card-label">{label}</span>}
+      {badge && <span className="billing-card-label">{badge}</span>}
     </div>
     {entry.description && <p className="panel-description">{entry.description}</p>}
     {quote ? <div className="billing-price">
@@ -169,31 +199,51 @@ function Card({ entry, quote, interval, store, compact = false, extra = false, o
       {store.checkout === "CONTACT_SALES"
         ? <a className="button secondary" href={mail}><Mail size={16} strokeWidth={1.5} /> Contact us</a>
         : store.paymentsAvailable
-          ? extra ? <div className="billing-hint">Add it when you choose a plan</div>
+          ? extra ? (onChoose ? <button className="button secondary" onClick={onChoose} disabled={!quote}>Add to my plan</button> : <div className="billing-hint">Add it when you choose a plan</div>)
             : current ? <button className="button secondary" disabled>Your plan</button>
-            : locked ? <><a className="button secondary" href={mail}><Mail size={16} strokeWidth={1.5} /> Contact us to switch</a><div className="billing-hint">Switching plans online is coming soon</div></>
-            : <button className="button" onClick={onChoose} disabled={!quote}><CreditCard size={16} strokeWidth={1.5} /> Choose</button>
+            : locked ? <div className="billing-hint">Your next period is already paid for</div>
+            : <button className="button" onClick={onChoose} disabled={!quote}><CreditCard size={16} strokeWidth={1.5} /> {label}</button>
           : <><button className="button secondary" disabled aria-describedby={`soon-${entry.itemId}`}>Pay online soon</button><div id={`soon-${entry.itemId}`} className="billing-hint">Contact Zyva support to change your plan meanwhile</div></>}
     </div>
   </div>;
 }
 
-/** The confirmation before paying: what is bought, what it costs with GST, and a mobile number for Cashfree. */
+type ServerQuote = {
+  purpose: "NEW" | "RENEWAL" | "CHANGE"; interval: Interval; startsAt: string | null;
+  lines: Array<{ itemId: string; name: string; kind: string; quantity: number; netPaise: number; gstPaise: number; totalPaise: number }>;
+  netPaise: number; gstPaise: number; totalPaise: number;
+  proration: null | { share: number; periodEnd: string; currentNetPaise: number; newNetPaise: number };
+};
+
+/**
+ * The confirmation before paying. Every amount shown comes from the server's quote for this basket
+ * (with an upgrade's share of the period), so what the customer sees is what Cashfree is asked for.
+ */
 function Checkout({ orgId, store, basket, setBasket, onClose }: { orgId: string; store: NonNullable<Billing["storefront"]>; basket: Basket; setBasket: (b: Basket) => void; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [phone, setPhone] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [quote, setQuote] = useState<ServerQuote | null>(null);
+  const [refused, setRefused] = useState("");
   useEffect(() => { dialog.current?.showModal(); }, []);
 
-  const quoteOf = (e: Entry) => e.quotes.find((q) => q.interval === basket.interval);
-  const planQuote = quoteOf(basket.plan);
-  // Extras the plan does not already include, offered for this period.
-  const extras = store.items.filter((e) => e.kind !== "PLAN" && quoteOf(e));
+  const offered = (e: Entry) => e.quotes.find((q) => q.interval === basket.interval);
+  const extras = store.items.filter((e) => e.kind !== "PLAN" && offered(e));
   const chosen = extras.filter((e) => basket.extras[e.itemId]);
-  // The page's own sum of the server's quotes, to show; the server works the charge out again.
-  const sum = (key: "netPaise" | "gstPaise" | "totalPaise") => (planQuote?.[key] ?? 0) + chosen.reduce((n, e) => n + (quoteOf(e)![key] * basket.extras[e.itemId]!), 0);
-  const gstRate = (planQuote?.gstRateBasisPoints ?? 0) / 100;
+  const body = JSON.stringify({ planItemId: basket.plan.itemId, interval: basket.interval, extras: chosen.map((e) => ({ itemId: e.itemId, quantity: basket.extras[e.itemId] })) });
+
+  useEffect(() => {
+    let current = true;
+    setQuote(null); setRefused("");
+    const timer = setTimeout(() => {
+      api<ServerQuote>(`/organisations/${orgId}/billing/quote`, { method: "POST", body })
+        .then((q) => { if (current) setQuote(q); })
+        .catch((e) => { if (current) setRefused(e instanceof Error ? e.message : "This can't be paid for online"); });
+    }, 250);
+    return () => { current = false; clearTimeout(timer); };
+  }, [orgId, body]);
+
   const toggle = (e: Entry, on: boolean) => {
     const next = { ...basket.extras };
     if (on) next[e.itemId] = 1; else delete next[e.itemId];
@@ -206,7 +256,7 @@ function Checkout({ orgId, store, basket, setBasket, onClose }: { orgId: string;
     setBusy(true); setError("");
     try {
       const order = await api<{ orderId: string; mode: "sandbox" | "production"; paymentSessionId: string }>(`/organisations/${orgId}/billing/checkout`, {
-        method: "POST", body: JSON.stringify({ planItemId: basket.plan.itemId, interval: basket.interval, extras: chosen.map((e) => ({ itemId: e.itemId, quantity: basket.extras[e.itemId] })), phone }),
+        method: "POST", body: JSON.stringify({ ...JSON.parse(body), phone }),
       });
       const cashfree = await loadCashfree();
       // Leaves for Cashfree's payment page; it sends the customer back to ?order=<id>.
@@ -217,20 +267,36 @@ function Checkout({ orgId, store, basket, setBasket, onClose }: { orgId: string;
     }
   }
 
+  const title = quote?.purpose === "CHANGE" ? `Upgrade to ${basket.plan.name}` : quote?.purpose === "RENEWAL" ? `Renew with ${basket.plan.name}` : `Pay for ${basket.plan.name}`;
+  const gstRate = (basket.plan.quotes[0]?.gstRateBasisPoints ?? 0) / 100;
   return <dialog ref={dialog} className="billing-dialog" onClose={onClose} aria-labelledby="checkout-title">
     <form onSubmit={pay}>
-      <h2 id="checkout-title">{basket.renewal ? "Renew your plan" : `Pay for ${basket.plan.name}`}</h2>
-      <p className="panel-description">{basket.interval === "MONTHLY" ? "For one month" : "For one year"}. You pay once for the period; nothing is charged automatically.</p>
-      <dl className="billing-receipt billing-dialog-lines">
-        <div><dt>{basket.plan.name}</dt><dd>{inr(planQuote?.netPaise ?? 0)}</dd></div>
-        {chosen.map((e) => <div key={e.itemId}><dt>{e.name}{basket.extras[e.itemId]! > 1 ? ` × ${basket.extras[e.itemId]}` : ""}</dt><dd>{inr(quoteOf(e)!.netPaise * basket.extras[e.itemId]!)}</dd></div>)}
-        <div><dt>GST {gstRate}%</dt><dd>{inr(sum("gstPaise"))}</dd></div>
-        <div className="billing-total"><dt>Total</dt><dd>{inr(sum("totalPaise"))}</dd></div>
-      </dl>
-      {!basket.renewal && extras.length > 0 && <fieldset className="billing-extras">
+      <h2 id="checkout-title">{title}</h2>
+      <p className="panel-description">
+        {quote?.purpose === "CHANGE" && quote.proration
+          ? <>Your plan changes as soon as you pay. You pay the difference for the {Math.round(quote.proration.share * 100)}% of your period left, until {day(quote.proration.periodEnd)}.</>
+          : quote?.purpose === "RENEWAL" && quote.startsAt
+            ? <>{basket.interval === "MONTHLY" ? "One month" : "One year"} from {day(quote.startsAt)}. Any change of plan or extras starts then.</>
+            : <>{basket.interval === "MONTHLY" ? "For one month" : "For one year"}.</>}
+        {" "}Nothing is charged automatically.
+      </p>
+      {refused ? <div className="billing-notice amber" role="status"><span>{refused}</span></div>
+        : !quote ? <p className="panel-description" role="status">Working out the amount…</p>
+        : <dl className="billing-receipt billing-dialog-lines">
+          {quote.purpose === "CHANGE" && quote.proration
+            ? <>
+              <div><dt>{quote.lines.map((l) => `${l.name}${l.quantity > 1 ? ` × ${l.quantity}` : ""}`).join(", ")}, a {per(basket.interval)}</dt><dd>{inr(quote.proration.newNetPaise)}</dd></div>
+              <div><dt>Less what you have now, a {per(basket.interval)}</dt><dd>−{inr(quote.proration.currentNetPaise)}</dd></div>
+              <div><dt>For the {Math.round(quote.proration.share * 100)}% of the period left</dt><dd>{inr(quote.netPaise)}</dd></div>
+            </>
+            : quote.lines.map((l) => <div key={l.itemId}><dt>{l.name}{l.quantity > 1 ? ` × ${l.quantity}` : ""}</dt><dd>{inr(l.netPaise)}</dd></div>)}
+          <div><dt>GST {gstRate}%</dt><dd>{inr(quote.gstPaise)}</dd></div>
+          <div className="billing-total"><dt>Total</dt><dd>{inr(quote.totalPaise)}</dd></div>
+        </dl>}
+      {extras.length > 0 && <fieldset className="billing-extras">
         <legend>Extras</legend>
         {extras.map((e) => <div key={e.itemId} className="billing-extra">
-          <label><input type="checkbox" checked={Boolean(basket.extras[e.itemId])} onChange={(ev) => toggle(e, ev.target.checked)} /> {e.name} <span className="billing-per">{inr(quoteOf(e)!.totalPaise)} a {per(basket.interval)}</span></label>
+          <label><input type="checkbox" checked={Boolean(basket.extras[e.itemId])} onChange={(ev) => toggle(e, ev.target.checked)} /> {e.name} <span className="billing-per">{inr(offered(e)!.totalPaise)} a {per(basket.interval)}</span></label>
           {e.kind === "ADDON" && basket.extras[e.itemId] ? <input type="number" min={1} max={100} aria-label={`How many ${e.name}`} value={basket.extras[e.itemId]} onChange={(ev) => quantity(e, Number(ev.target.value))} /> : null}
         </div>)}
       </fieldset>}
@@ -241,7 +307,7 @@ function Checkout({ orgId, store, basket, setBasket, onClose }: { orgId: string;
       {error && <div className="error-box" role="alert">{error}</div>}
       <div className="billing-dialog-actions">
         <button type="button" className="button secondary" onClick={() => dialog.current?.close()} disabled={busy}>Cancel</button>
-        <button className="button" disabled={busy}><CreditCard size={16} strokeWidth={1.5} /> {busy ? "Opening Cashfree…" : `Pay ${inr(sum("totalPaise"))}`}</button>
+        <button className="button" disabled={busy || !quote}><CreditCard size={16} strokeWidth={1.5} /> {busy ? "Opening Cashfree…" : quote ? `Pay ${inr(quote.totalPaise)}` : "Pay"}</button>
       </div>
       {store.paymentMode === "sandbox" && <p className="billing-hint">Test mode: no real money is taken</p>}
     </form>

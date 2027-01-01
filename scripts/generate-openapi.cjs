@@ -109,6 +109,7 @@ const R = [
   ["get", "/organisations/{organisationId}/audit-logs", "tenant", "audit.view", "Audit log (append-only), newest first"],
 
   ["get", "/organisations/{organisationId}/billing", "tenant", "billing.manage", "Plan & billing: the subscription, usage against limits, and the plans on offer as Zyva set them up, with server-worked totals including GST"],
+  ["post", "/organisations/{organisationId}/billing/quote", "tenant", "billing.manage", "What paying for a plan, period and extras would cost now: NEW, RENEWAL (from the end of the paid period) or CHANGE (an upgrade, charged the difference for the share of the period left); 409 CHANGE_AT_RENEWAL for anything smaller mid-period (60/min)"],
   ["post", "/organisations/{organisationId}/billing/checkout", "tenant", "billing.manage", "Start paying online (Cashfree): plan, period, extras and a mobile number; the server works out the amount from the catalogue and returns a Cashfree payment session (10/min)"],
   ["get", "/organisations/{organisationId}/billing/orders", "tenant", "billing.manage", "The organisation's payments, newest first"],
   ["get", "/organisations/{organisationId}/billing/orders/{orderId}", "tenant", "billing.manage", "A payment's status; while open, asks Cashfree first and applies it once paid"],
@@ -158,6 +159,7 @@ const R = [
   ["get", "/platform/tenants/{id}/subscription", "admin", "tenants.view", "The organisation's subscription (live or latest), items, change history, and the active plans and extras that can be used"],
   ["post", "/platform/tenants/{id}/subscription", "admin", "tenants.manage", "Start a 30-day trial or a complimentary subscription to an active plan, with extras and a reason (20/min)"],
   ["post", "/platform/tenants/{id}/subscription/cancel", "admin", "tenants.manage", "Cancel the live subscription now, or at the end of its period, with a reason"],
+  ["post", "/platform/tenants/{id}/subscription/payments", "admin", "payments.record", "Record a bank transfer or cheque: plan, period, extras, the amount received (must equal the catalogue total with GST), reference (unique per organisation) and date; starts or renews a paid plan; 409 for a complimentary plan or a renewal already waiting"],
   ["post", "/platform/tenants/{id}/subscription/items", "admin", "tenants.manage", "Add a module, bundle or add-on to the live subscription"],
   ["post", "/platform/tenants/{id}/subscription/items/{subscriptionItemId}/remove", "admin", "tenants.manage", "Remove an extra from the live subscription"],
   ["get", "/platform/storefront", "admin", "plans.manage", "The customer subscription page as set up (items, texts, billing options, payment switch), what customers would see, items hidden and why, and whether Cashfree keys are set up for each mode"],

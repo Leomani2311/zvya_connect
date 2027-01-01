@@ -1619,8 +1619,16 @@ model SubscriptionChange {
 enum PaymentOrderPurpose {
   /// Starts a paid subscription (from none, a trial or one that ended).
   NEW
-  /// Pays the next period of the same paid subscription.
+  /// Pays the next period of the paid subscription (its items may change from that period).
   RENEWAL
+  /// An upgrade during the period: the difference for the time left.
+  CHANGE
+}
+
+/// How a payment arrived: Cashfree checkout, or recorded by a Zyva admin (bank transfer, cheque).
+enum PaymentMethod {
+  CASHFREE
+  MANUAL
 }
 
 enum PaymentOrderStatus {
@@ -1647,7 +1655,9 @@ model PaymentOrder {
   orderId            String              @unique @db.VarChar(45)
   purpose            PaymentOrderPurpose
   status             PaymentOrderStatus  @default(CREATED)
-  mode               PaymentMode
+  method             PaymentMethod       @default(CASHFREE)
+  /// Cashfree's test or live mode (Cashfree payments only).
+  mode               PaymentMode?
   interval           PriceInterval
   /// What is bought, copied from the catalogue: [{ itemId, versionId, kind, code, name, quantity,
   /// priceId, unitAmountPaise, taxInclusive, netPaise, gstPaise, totalPaise }].
@@ -1657,10 +1667,18 @@ model PaymentOrder {
   totalPaise         Int
   gstRateBasisPoints Int
   currency           String              @default("INR") @db.VarChar(3)
-  /// For RENEWAL: the subscription paid for. For NEW: the one created when it is applied.
+  /// For RENEWAL and CHANGE: the subscription paid for. For NEW: the one created when it is applied.
   subscriptionId     String?             @db.Uuid
-  /// The phone number Cashfree asked for (needed by its checkout).
-  customerPhone      String              @db.VarChar(16)
+  /// The phone number Cashfree asked for (needed by its checkout). Cashfree payments only.
+  customerPhone      String?             @db.VarChar(16)
+  /// Manual payments: the bank or cheque reference the admin recorded.
+  reference          String?             @db.VarChar(100)
+  /// CHANGE: what the charge was worked out from (items before, period, share of it left).
+  basis              Json?
+  /// RENEWAL with different items: when they replace the current ones (the start of the new
+  /// period), and when that was done.
+  switchAt           DateTime?
+  switchedAt         DateTime?
   cfOrderId          String?             @db.VarChar(64)
   paymentSessionId   String?             @db.VarChar(400)
   cfPaymentId        String?             @db.VarChar(64)

@@ -128,12 +128,15 @@ export async function expireDueSubscriptions(now = new Date(), batch = 200, only
   return moved;
 }
 
-/** Runs expireDueSubscriptions every few minutes in the worker process. */
+/**
+ * Runs expireDueSubscriptions every few minutes in the worker process, then any other subscription
+ * tasks it is given (renewals switching items, renewal reminders: billing/orders.ts).
+ */
 export class SubscriptionSweeper {
   private readonly log = new Logger("SubscriptionSweeper");
   private timer: NodeJS.Timeout | null = null;
   private running: Promise<void> | null = null;
-  constructor(private readonly everyMs = 5 * 60_000) {}
+  constructor(private readonly everyMs = 5 * 60_000, private readonly tasks: Array<{ name: string; run: () => Promise<number> }> = []) {}
 
   start() {
     if (this.timer) return;
@@ -150,9 +153,21 @@ export class SubscriptionSweeper {
 
   private tick() {
     if (this.running) return;
-    this.running = expireDueSubscriptions()
-      .then((moved) => { if (moved.length) this.log.log({ msg: "subscriptions moved at period end", count: moved.length }); })
-      .catch((error: Error) => this.log.error({ msg: "subscription sweep failed", error: error.message }))
-      .finally(() => { this.running = null; });
+    this.running = (async () => {
+      // Items switch before the period-end rules run, so a renewed subscription starts its new period complete.
+      for (const task of this.tasks.filter((t) => t.name === "renewal switches")) await this.runTask(task);
+      try {
+        const moved = await expireDueSubscriptions();
+        if (moved.length) this.log.log({ msg: "subscriptions moved at period end", count: moved.length });
+      } catch (error) { this.log.error({ msg: "subscription sweep failed", error: (error as Error).message }); }
+      for (const task of this.tasks.filter((t) => t.name !== "renewal switches")) await this.runTask(task);
+    })().finally(() => { this.running = null; });
+  }
+
+  private async runTask(task: { name: string; run: () => Promise<number> }) {
+    try {
+      const count = await task.run();
+      if (count) this.log.log({ msg: `${task.name} done`, count });
+    } catch (error) { this.log.error({ msg: `${task.name} failed`, error: (error as Error).message }); }
   }
 }

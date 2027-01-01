@@ -8,25 +8,35 @@ type Run = (a: () => Promise<unknown>, done: string) => Promise<boolean>;
 type Option = { id: string; kind: "PLAN" | "MODULE" | "BUNDLE" | "ADDON"; code: string; name: string };
 type Item = { id: string; itemId: string; kind: Option["kind"]; code: string; name: string; quantity: number; addedAt: string; removedAt: string | null };
 type Subscription = {
-  id: string; status: "TRIALING" | "ACTIVE" | "PAST_DUE" | "CANCELLED" | "EXPIRED"; source: "TRIAL" | "COMPLIMENTARY" | "MANUAL"; live: boolean;
+  id: string; status: "TRIALING" | "ACTIVE" | "PAST_DUE" | "CANCELLED" | "EXPIRED"; source: "TRIAL" | "COMPLIMENTARY" | "MANUAL" | "ONLINE"; live: boolean;
   currentPeriodStart: string; currentPeriodEnd: string | null; trialEndsAt: string | null; cancelAtPeriodEnd: boolean; endedAt: string | null; items: Item[];
 };
 type Change = { id: string; action: string; reason: string; createdAt: string; actor: { fullName: string } | null };
-type View = { subscription: Subscription | null; changes: Change[]; options: { trialDays: number; plans: Option[]; extras: Option[] } };
+type Payment = {
+  orderId: string; method: "CASHFREE" | "MANUAL"; purpose: "NEW" | "RENEWAL" | "CHANGE"; status: "CREATED" | "FAILED" | "PAID" | "EXPIRED" | "CANCELLED";
+  interval: "MONTHLY" | "ANNUAL"; totalPaise: number; reference: string | null; paidAt: string | null; appliedAt: string | null; switchAt: string | null;
+  problem: string | null; createdAt: string; items: Array<{ name: string; quantity: number }>;
+};
+type View = { subscription: Subscription | null; changes: Change[]; options: { trialDays: number; plans: Option[]; extras: Option[] }; payments: Payment[] };
 
 const STATUS: Record<Subscription["status"], string> = { TRIALING: "trial", ACTIVE: "active", PAST_DUE: "past due", CANCELLED: "cancelled", EXPIRED: "expired" };
-const SOURCE: Record<Subscription["source"], string> = { TRIAL: "Trial", COMPLIMENTARY: "Complimentary", MANUAL: "Paid (manual)" };
-const ACTION: Record<string, string> = { created: "Started", cancelled: "Cancelled", cancel_scheduled: "Set to end with its period", item_added: "Added", item_removed: "Removed" };
+const SOURCE: Record<Subscription["source"], string> = { TRIAL: "Trial", COMPLIMENTARY: "Complimentary", MANUAL: "Paid (recorded by Zyva)", ONLINE: "Paid online" };
+const ACTION: Record<string, string> = {
+  created: "Started", cancelled: "Cancelled", cancel_scheduled: "Set to end with its period", item_added: "Added", item_removed: "Removed",
+  renewed: "Renewed", changed: "Upgraded", items_switched: "New period's items started", past_due: "Payment due", expired: "Ended",
+};
+const PURPOSE: Record<Payment["purpose"], string> = { NEW: "New plan", RENEWAL: "Renewal", CHANGE: "Upgrade" };
+const inr = (paise: number) => `₹${(paise / 100).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const KIND: Record<Option["kind"], string> = { PLAN: "Plan", MODULE: "Module", BUNDLE: "Bundle", ADDON: "Add-on" };
 
 /**
  * The organisation's catalogue subscription (Sprint 5). Admins start trials and complimentary
  * subscriptions here; paid ones start from a confirmed payment, which arrives later.
  */
-export function OrgSubscription({ tenantId, manage, deleted, run }: { tenantId: string; manage: boolean; deleted: boolean; run: Run }) {
+export function OrgSubscription({ tenantId, manage, recordPayments = false, deleted, run }: { tenantId: string; manage: boolean; recordPayments?: boolean; deleted: boolean; run: Run }) {
   const [view, setView] = useState<View | null>(null);
   const [failed, setFailed] = useState(false);
-  const [mode, setMode] = useState<"" | "start" | "add" | "cancel">("");
+  const [mode, setMode] = useState<"" | "start" | "add" | "cancel" | "payment">("");
   const path = `/platform/tenants/${tenantId}/subscription`;
   const load = useCallback(async () => {
     try { setView(await api<View>(path)); setFailed(false); } catch { setFailed(true); }
@@ -47,23 +57,42 @@ export function OrgSubscription({ tenantId, manage, deleted, run }: { tenantId: 
 
   return <div className="panel">
     <div className="panel-heading"><div className="panel-title">Subscription</div>
-      {canChange && !mode && (live
-        ? <div className="admin-inline"><button className="chip-button" onClick={() => setMode("add")}>Add extra</button><button className="chip-button danger" onClick={() => setMode("cancel")}>Cancel</button></div>
-        : <button className="chip-button" onClick={() => setMode("start")}>Start</button>)}
+      {!mode && <div className="admin-inline">
+        {recordPayments && !deleted && <button className="chip-button" onClick={() => setMode("payment")}>Record payment</button>}
+        {canChange && (live
+          ? <><button className="chip-button" onClick={() => setMode("add")}>Add extra</button><button className="chip-button danger" onClick={() => setMode("cancel")}>Cancel</button></>
+          : <button className="chip-button" onClick={() => setMode("start")}>Start</button>)}
+      </div>}
     </div>
     {s ? <>
       <p className="panel-description">
         <StatusBadge status={STATUS[s.status]} /> {SOURCE[s.source]} since {day(s.currentPeriodStart)}
-        {s.endedAt ? `, ended ${day(s.endedAt)}` : s.currentPeriodEnd ? `, ${s.cancelAtPeriodEnd || s.source !== "MANUAL" ? "ends" : "renews"} ${day(s.currentPeriodEnd)}` : ", no end date"}.
+        {s.endedAt ? `, ended ${day(s.endedAt)}` : s.currentPeriodEnd ? `, ${s.cancelAtPeriodEnd || (s.source !== "MANUAL" && s.source !== "ONLINE") ? "ends" : "paid until"} ${day(s.currentPeriodEnd)}` : ", no end date"}.
         {s.cancelAtPeriodEnd && !s.endedAt ? " Set to end then." : ""}
       </p>
       <div className="activity-list">{(s.live ? current : s.items).map((i) => <ItemRow key={i.id} item={i} removable={canChange && !!live && i.kind !== "PLAN" && !i.removedAt} path={path} act={act} />)}</div>
     </> : <p className="panel-description">None, so the legacy plan and switches apply.</p>}
-    <p className="panel-description" style={{ marginTop: 12 }}>While it is in force, it decides the organisation&apos;s modules, features and limits. When it ends, only core modules remain and no data is deleted. Paid subscriptions start from a confirmed payment, which comes later.</p>
+    <p className="panel-description" style={{ marginTop: 12 }}>While it is in force, it decides the organisation&apos;s modules, features and limits. When it ends, only core modules remain and no data is deleted. Paid subscriptions start from a confirmed payment: online by the customer, or recorded here.</p>
 
     {mode === "start" && <StartForm view={view} path={path} act={act} onCancel={() => setMode("")} />}
     {mode === "add" && live && <AddForm options={view.options.extras.filter((o) => !current.some((i) => i.itemId === o.id))} path={path} act={act} onCancel={() => setMode("")} />}
+    {mode === "payment" && <PaymentForm view={view} path={path} act={act} onCancel={() => setMode("")} />}
     {mode === "cancel" && live && <CancelForm subscription={live} path={path} act={act} onCancel={() => setMode("")} />}
+
+    {view.payments.length > 0 && <>
+      <div className="panel-title" style={{ marginTop: 16, fontSize: 14 }}>Payments</div>
+      <div className="activity-list">{view.payments.map((p) => <div className="activity-item" key={p.orderId}><div>
+        <div className="activity-text">
+          {PURPOSE[p.purpose]}: {inr(p.totalPaise)}, {p.items.map((i) => `${i.name}${i.quantity > 1 ? ` × ${i.quantity}` : ""}`).join(", ")}
+          {" "}<StatusBadge status={p.problem ? "needs attention" : p.status === "PAID" ? "paid" : p.status.toLowerCase()} />
+        </div>
+        <div className="activity-time">
+          {p.method === "MANUAL" ? `Recorded, reference ${p.reference}` : `Cashfree ${p.orderId}`} · {when(p.paidAt ?? p.createdAt)}
+          {p.switchAt ? ` · items switch ${day(p.switchAt)}` : ""}
+        </div>
+        {p.problem && <div className="activity-time danger-text">{p.problem}</div>}
+      </div></div>)}</div>
+    </>}
 
     {view.changes.length > 0 && <details style={{ marginTop: 12 }}>
       <summary className="panel-description" style={{ cursor: "pointer" }}>History ({view.changes.length})</summary>
@@ -142,5 +171,47 @@ function CancelForm({ subscription, path, act, onCancel }: { subscription: Subsc
     <label className="field"><span>Reason</span><input required minLength={5} maxLength={500} autoFocus value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} /></label>
     <div className="admin-inline"><button className="button danger-text" disabled={form.reason.trim().length < 5}>{form.atPeriodEnd ? "End with period" : "Cancel now"}</button>
       <button type="button" className="button secondary" onClick={onCancel}>Keep it</button></div>
+  </form>;
+}
+
+/**
+ * A bank transfer or cheque received outside Cashfree. The server prices it from the catalogue; the
+ * amount entered must match, and its message says what it should be when it does not.
+ */
+function PaymentForm({ view, path, act, onCancel }: { view: View; path: string; act: Act; onCancel: () => void }) {
+  const today = new Date().toISOString().slice(0, 10);
+  const [form, setForm] = useState({ planItemId: view.options.plans[0]?.id ?? "", interval: "MONTHLY" as "MONTHLY" | "ANNUAL", amount: "", reference: "", receivedOn: today, reason: "" });
+  const [extras, setExtras] = useState<Record<string, number>>({});
+  const [busy, setBusy] = useState(false);
+  if (!view.options.plans.length) return <div className="grant-form"><p className="panel-description">No plan can be sold yet (Plans &amp; pricing).</p><button type="button" className="button secondary" onClick={onCancel}>Close</button></div>;
+  const paise = Math.round(Number(form.amount) * 100);
+  async function submit(event: FormEvent) {
+    event.preventDefault(); setBusy(true);
+    await act(post(`${path}/payments`, {
+      planItemId: form.planItemId, interval: form.interval, extras: Object.entries(extras).map(([itemId, quantity]) => ({ itemId, quantity })),
+      amountPaise: paise, reference: form.reference.trim(), receivedOn: new Date(`${form.receivedOn}T12:00:00`).toISOString(), reason: form.reason.trim(),
+    }), "Payment recorded.");
+    setBusy(false);
+  }
+  return <form className="grant-form" onSubmit={submit}>
+    <p className="panel-description">Record money already received. It starts a paid plan (replacing a trial) or renews the paid one from the end of its period, at catalogue prices with GST.</p>
+    <div className="admin-form">
+      <label className="field"><span>Plan</span><select value={form.planItemId} onChange={(e) => setForm({ ...form, planItemId: e.target.value })}>{view.options.plans.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
+      <label className="field"><span>Period</span><select value={form.interval} onChange={(e) => setForm({ ...form, interval: e.target.value as typeof form.interval })}><option value="MONTHLY">One month</option><option value="ANNUAL">One year</option></select></label>
+    </div>
+    {view.options.extras.length > 0 && <fieldset className="billing-extras"><legend>Extras</legend>
+      {view.options.extras.map((o) => <div key={o.id} className="billing-extra">
+        <label><input type="checkbox" checked={Boolean(extras[o.id])} onChange={(e) => { const next = { ...extras }; if (e.target.checked) next[o.id] = 1; else delete next[o.id]; setExtras(next); }} /> {o.name} ({KIND[o.kind].toLowerCase()})</label>
+        {o.kind === "ADDON" && extras[o.id] ? <input type="number" min={1} max={1000} aria-label={`How many ${o.name}`} value={extras[o.id]} onChange={(e) => setExtras({ ...extras, [o.id]: Math.max(1, Number(e.target.value) || 1) })} /> : null}
+      </div>)}
+    </fieldset>}
+    <div className="admin-form">
+      <label className="field"><span>Amount received (₹, with GST)</span><input required inputMode="decimal" pattern="[0-9]+([.][0-9]{1,2})?" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} /></label>
+      <label className="field"><span>Bank or cheque reference</span><input required minLength={3} maxLength={100} value={form.reference} onChange={(e) => setForm({ ...form, reference: e.target.value })} /></label>
+      <label className="field"><span>Received on</span><input type="date" required max={today} value={form.receivedOn} onChange={(e) => setForm({ ...form, receivedOn: e.target.value })} /></label>
+    </div>
+    <label className="field"><span>Reason</span><input required minLength={5} maxLength={500} placeholder="e.g. NEFT received, invoice 2027-014" value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} /></label>
+    <div className="admin-inline"><button className="button" disabled={busy || !form.planItemId || !(paise >= 100) || form.reference.trim().length < 3 || form.reason.trim().length < 5}>{busy ? "Recording…" : "Record payment"}</button>
+      <button type="button" className="button secondary" onClick={onCancel}>Cancel</button></div>
   </form>;
 }

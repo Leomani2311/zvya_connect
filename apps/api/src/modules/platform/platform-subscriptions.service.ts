@@ -1,5 +1,8 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from "@nestjs/common";
-import { Prisma } from "@zyva/database";
+import { randomBytes } from "node:crypto";
+import { Prisma, prisma, runAsSystem } from "@zyva/database";
+import { applyOrder, decide, liveState, priceBasket } from "../billing/orders.js";
+import { readStorefront, storefrontEntries } from "../core/storefront.js";
 import { z } from "zod";
 import { DatabaseService } from "../core/database.service.js";
 import { parse } from "../core/validation.js";
@@ -45,6 +48,21 @@ const StartInput = z.object({
 const CancelInput = z.object({ reason: Reason, atPeriodEnd: z.boolean().default(false) });
 const AddItemInput = Addon.extend({ reason: Reason });
 const RemoveItemInput = z.object({ reason: Reason });
+/**
+ * A payment received outside Cashfree (bank transfer, cheque). The amount is the catalogue's; the
+ * admin confirms it by entering what was received, which must match (no discounts yet).
+ */
+const PaymentInput = z.object({
+  planItemId: z.uuid(),
+  interval: z.enum(["MONTHLY", "ANNUAL"]),
+  extras: z.array(Addon).max(20).default([]),
+  amountPaise: z.number().int().min(100).max(100_000_000),
+  reference: z.string().trim().min(3, "Give the bank or cheque reference").max(100),
+  receivedOn: z.coerce.date()
+    .refine((d) => d.getTime() <= Date.now() + 86_400_000, "The payment can't be received in the future")
+    .refine((d) => d.getTime() > Date.now() - 90 * 86_400_000, "Record payments within 90 days of receiving them"),
+  reason: Reason,
+}).strict();
 
 type Sellable = { id: string; kind: "PLAN" | "MODULE" | "BUNDLE" | "ADDON"; code: string; name: string; versionId: string; moduleKeys: string[]; price: { id: string; amountPaise: number; interval: string } | null };
 
@@ -61,9 +79,13 @@ export class PlatformSubscriptionsService {
       where: { organisationId }, orderBy: [{ endedAt: { sort: "desc", nulls: "first" } }, { createdAt: "desc" }],
       include: { items: { orderBy: [{ removedAt: { sort: "asc", nulls: "first" } }, { addedAt: "asc" }] } },
     });
-    const [changes, options] = await Promise.all([
+    const [changes, options, payments] = await Promise.all([
       subscription ? db.subscriptionChange.findMany({ where: { organisationId }, orderBy: { createdAt: "desc" }, take: 30 }) : Promise.resolve([]),
       this.sellable(),
+      db.paymentOrder.findMany({
+        where: { organisationId, OR: [{ status: { in: ["PAID", "FAILED", "CREATED"] } }, { NOT: { problem: null } }] }, orderBy: { createdAt: "desc" }, take: 30,
+        select: { orderId: true, method: true, purpose: true, status: true, interval: true, totalPaise: true, reference: true, paidAt: true, appliedAt: true, switchAt: true, problem: true, createdAt: true, lines: true },
+      }),
     ]);
     const ids = [...new Set(changes.map((c) => c.actorUserId).filter((id): id is string => Boolean(id)))];
     const people = new Map((ids.length ? await db.user.findMany({ where: { id: { in: ids } }, select: { id: true, fullName: true } }) : []).map((u) => [u.id, u]));
@@ -71,6 +93,7 @@ export class PlatformSubscriptionsService {
       subscription: subscription ? { ...subscription, live: (LIVE_STATUSES as readonly string[]).includes(subscription.status) } : null,
       changes: changes.map((c) => ({ ...c, actor: c.actorUserId ? people.get(c.actorUserId) ?? null : null })),
       options: { trialDays: TRIAL_DAYS, plans: options.filter((o) => o.kind === "PLAN"), extras: options.filter((o) => o.kind !== "PLAN") },
+      payments: payments.map(({ lines, ...p }) => ({ ...p, items: (lines as Array<{ name: string; quantity: number }>).map((l) => ({ name: l.name, quantity: l.quantity })) })),
     };
   }
 
@@ -104,6 +127,46 @@ export class PlatformSubscriptionsService {
       void created;
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") throw new ConflictException("This organisation already has a live subscription. Cancel it first.");
+      throw error;
+    }
+    return this.get(actor, organisationId);
+  }
+
+  /**
+   * Records a payment received outside Cashfree, and applies it as a paid order would be: it starts
+   * a paid (MANUAL) subscription, replacing a trial, or renews the paid one from the end of its
+   * period (any time; items switch then if they differ). One transaction; the reference is unique
+   * per organisation, so the same transfer cannot be recorded twice.
+   */
+  async recordPayment(actor: Admin, organisationId: string, input: unknown) {
+    await this.inScope(actor, organisationId);
+    const data = parse(PaymentInput, input);
+    const organisation = await this.db.client.organisation.findUniqueOrThrow({ where: { id: organisationId }, select: { status: true } });
+    if (organisation.status === "DELETED") throw new BadRequestException("This organisation has been deleted");
+    // Priced like the subscription page, but from any sellable item (not only those on the page).
+    const { config } = await readStorefront();
+    const wanted = [data.planItemId, ...data.extras.map((e) => e.itemId)].map((itemId) => ({ itemId, recommended: false, badge: "", highlights: [] }));
+    const { entries } = await storefrontEntries({ ...config, intervals: "BOTH", items: wanted });
+    const basket = { planItemId: data.planItemId, interval: data.interval, extras: data.extras };
+    const priced = priceBasket(entries, basket);
+    const now = new Date();
+    const paidAt = data.receivedOn.getTime() > now.getTime() ? now : data.receivedOn;
+    try {
+      await runAsSystem(() => prisma.$transaction(async (tx) => {
+        const decision = decide(await liveState(tx, organisationId), priced, basket, config.gstRateBasisPoints, now, true);
+        if (data.amountPaise !== decision.totalPaise) {
+          throw new BadRequestException({ code: "AMOUNT_MISMATCH", message: `This comes to ₹${(decision.totalPaise / 100).toFixed(2)} with GST at catalogue prices. Record the exact amount received; discounts are not supported yet.`, expectedPaise: decision.totalPaise });
+        }
+        const order = await tx.paymentOrder.create({ data: {
+          organisationId, orderId: `zm_${randomBytes(12).toString("hex")}`, purpose: decision.purpose, method: "MANUAL", status: "PAID", paidAt,
+          interval: data.interval, lines: decision.lines as unknown as Prisma.InputJsonValue, netPaise: decision.netPaise, gstPaise: decision.gstPaise, totalPaise: decision.totalPaise,
+          gstRateBasisPoints: config.gstRateBasisPoints, subscriptionId: decision.subscriptionId, reference: data.reference, createdByUserId: actor.userId,
+        } });
+        const result = await applyOrder(tx, order, "admin", now);
+        await recordPlatformAudit(actor, { action: "platform.payment_recorded", targetType: "PaymentOrder", targetId: order.id, tenantId: organisationId, metadata: { orderId: order.orderId, purpose: decision.purpose, totalPaise: decision.totalPaise, reference: data.reference, receivedOn: paidAt.toISOString(), reason: data.reason, result } }, tx);
+      }));
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") throw new ConflictException("A payment with this reference is already recorded for this organisation");
       throw error;
     }
     return this.get(actor, organisationId);

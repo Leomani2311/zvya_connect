@@ -5,30 +5,21 @@ import { z } from "zod";
 import { cashfree, CashfreeError, cashfreeSecret, paiseToRupees, webhookSignatureValid, type CashfreeMode, type CashfreeOrder } from "../core/cashfree.js";
 import { DatabaseService } from "../core/database.service.js";
 import type { Ctx } from "../core/request-context.js";
-import { cashfreeConfigured, readStorefront, storefrontEntries, type StorefrontEntry } from "../core/storefront.js";
-import { addInterval, isPaidSource } from "../core/subscription-lifecycle.js";
+import { cashfreeConfigured, readStorefront, storefrontEntries } from "../core/storefront.js";
 import { parse } from "../core/validation.js";
+import { applyOrder, decide, liveState, priceBasket, type Decision, type OrderLine, type Priced } from "./orders.js";
 
-type Tx = Prisma.TransactionClient;
-type Interval = "MONTHLY" | "ANNUAL";
-const LIVE = ["TRIALING", "ACTIVE", "PAST_DUE"] as const;
-/** Renewing is offered from this many days before the period ends (and while past due). */
-export const RENEW_WINDOW_DAYS = 15;
+export { RENEW_WINDOW_DAYS, type OrderLine } from "./orders.js";
 const ORDER_TTL_MS = 24 * 3_600_000;
 
 /** Indian mobile numbers, as Cashfree's checkout needs one: 10 digits, or +91 and 10 digits. */
 const Phone = z.string().trim().transform((v) => v.replace(/[\s-]/g, "")).pipe(z.string().regex(/^(\+91)?[6-9][0-9]{9}$/, "Enter a 10-digit Indian mobile number"));
-const CheckoutInput = z.object({
+const BasketInput = z.object({
   planItemId: z.uuid(),
   interval: z.enum(["MONTHLY", "ANNUAL"]),
   extras: z.array(z.object({ itemId: z.uuid(), quantity: z.number().int().min(1).max(100).default(1) }).strict()).max(10).default([]),
-  phone: Phone,
 }).strict();
-
-export type OrderLine = {
-  itemId: string; versionId: string; kind: StorefrontEntry["kind"]; code: string; name: string; quantity: number;
-  priceId: string; unitAmountPaise: number; taxInclusive: boolean; netPaise: number; gstPaise: number; totalPaise: number;
-};
+const CheckoutInput = BasketInput.extend({ phone: Phone }).strict();
 
 /**
  * Online payment with Cashfree (pay per period). The amount is worked out here from the catalogue
@@ -43,50 +34,48 @@ export class PaymentsService {
 
   // ---------- Checkout ----------
 
-  async checkout(ctx: Ctx, input: unknown) {
-    const data = parse(CheckoutInput, input);
-    const organisationId = ctx.organisationId;
+  /**
+   * What paying for this basket would cost now, worked out as checkout would (the dialog shows it
+   * before the customer pays): NEW, RENEWAL, or CHANGE with the upgrade's share of the period.
+   */
+  async quote(ctx: Ctx, input: unknown) {
+    const basket = parse(BasketInput, input);
+    const { decision, priced } = await this.priceFor(ctx.organisationId, basket);
+    return {
+      purpose: decision.purpose, interval: basket.interval,
+      lines: priced.lines.map((l) => ({ itemId: l.itemId, name: l.name, kind: l.kind, quantity: l.quantity, netPaise: l.netPaise, gstPaise: l.gstPaise, totalPaise: l.totalPaise })),
+      netPaise: decision.netPaise, gstPaise: decision.gstPaise, totalPaise: decision.totalPaise,
+      startsAt: decision.startsAt,
+      proration: decision.basis ? { share: decision.basis.share, periodEnd: decision.basis.periodEnd, currentNetPaise: decision.basis.currentNetPaise, newNetPaise: decision.basis.newNetPaise } : null,
+    };
+  }
+
+  /** The subscription page's offer, priced for this basket, and what paying would be now. */
+  private async priceFor(organisationId: string, basket: z.infer<typeof BasketInput>): Promise<{ decision: Decision; priced: Priced; mode: CashfreeMode; gstRateBasisPoints: number }> {
     const { config } = await readStorefront();
     if (!config.enabled || config.checkout !== "SELF_SERVE" || !config.payments.enabled) throw new ConflictException({ code: "PAYMENTS_OFF", message: "Online payment isn't available. Contact Zyva to change your plan." });
     const mode: CashfreeMode = config.payments.mode;
     if (!cashfreeConfigured(mode)) throw new HttpException({ code: "PAYMENTS_OFF", message: "Online payment isn't available right now. Please try again later." }, HttpStatus.SERVICE_UNAVAILABLE);
-
-    // What is bought: only what the subscription page offers, at today's catalogue price.
     const { entries } = await storefrontEntries(config);
-    const plan = entries.find((e) => e.itemId === data.planItemId && e.kind === "PLAN");
-    if (!plan) throw new BadRequestException("Choose a plan from the list");
-    const lines: OrderLine[] = [this.line(plan, data.interval, 1)];
-    const seen = new Set<string>();
-    for (const extra of data.extras) {
-      const entry = entries.find((e) => e.itemId === extra.itemId && e.kind !== "PLAN");
-      if (!entry) throw new BadRequestException("Choose extras from the list");
-      if (seen.has(entry.itemId)) throw new BadRequestException(`${entry.name} is listed twice`);
-      seen.add(entry.itemId);
-      if (entry.kind !== "ADDON" && entry.contents.moduleKeys.every((m) => plan.contents.moduleKeys.includes(m))) throw new BadRequestException(`${entry.name} is already included in ${plan.name}`);
-      lines.push(this.line(entry, data.interval, entry.kind === "ADDON" ? extra.quantity : 1));
-    }
-    const totals = { netPaise: sum(lines, "netPaise"), gstPaise: sum(lines, "gstPaise"), totalPaise: sum(lines, "totalPaise") };
+    const priced = priceBasket(entries, basket);
+    const state = await runAsSystem(() => liveState(prisma, organisationId));
+    return { decision: decide(state, priced, basket, config.gstRateBasisPoints, new Date()), priced, mode, gstRateBasisPoints: config.gstRateBasisPoints };
+  }
 
-    // New, or the next period of the same paid subscription.
-    const live = await this.db.client.subscription.findFirst({ where: { organisationId, status: { in: [...LIVE] } }, include: { items: { where: { removedAt: null } } } });
-    let purpose: "NEW" | "RENEWAL" = "NEW";
-    if (live?.source === "COMPLIMENTARY") throw new ConflictException({ code: "PLAN_CHANGE_UNAVAILABLE", message: "You have a complimentary plan from Zyva. Contact Zyva to change it." });
-    if (live && isPaidSource(live.source)) {
-      const same = live.interval === data.interval && sameItems(live.items.map((i) => ({ itemId: i.itemId, quantity: i.quantity })), lines);
-      if (!same) throw new ConflictException({ code: "PLAN_CHANGE_UNAVAILABLE", message: "Changing your plan online is coming soon. Contact Zyva to change it now." });
-      const opensAt = live.currentPeriodEnd ? live.currentPeriodEnd.getTime() - RENEW_WINDOW_DAYS * 86_400_000 : Infinity;
-      if (live.status === "ACTIVE" && Date.now() < opensAt) throw new ConflictException({ code: "ALREADY_PAID", message: `You have paid until ${live.currentPeriodEnd!.toDateString()}. You can renew from ${RENEW_WINDOW_DAYS} days before then.` });
-      purpose = "RENEWAL";
-    }
-
+  async checkout(ctx: Ctx, input: unknown) {
+    const data = parse(CheckoutInput, input);
+    const organisationId = ctx.organisationId;
     const userId = ctx.userId;
     if (!userId) throw new UnauthorizedException("Sign in to pay");
+    const { decision, priced, mode, gstRateBasisPoints } = await this.priceFor(organisationId, data);
+
     const user = await runAsSystem(() => prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { email: true, fullName: true } }));
-    const fingerprint = JSON.stringify({ purpose, interval: data.interval, mode, phone: data.phone, lines: lines.map((l) => [l.priceId, l.quantity, l.totalPaise]) });
+    const fingerprint = JSON.stringify({ purpose: decision.purpose, interval: data.interval, mode, phone: data.phone, total: decision.totalPaise, lines: decision.lines.map((l) => [l.priceId, l.quantity, l.totalPaise]) });
 
     // The same checkout asked again (double click, back button): the open order, not a new one.
-    const open = await runAsSystem(() => prisma.paymentOrder.findMany({ where: { organisationId, status: { in: ["CREATED", "FAILED"] }, createdAt: { gt: new Date(Date.now() - ORDER_TTL_MS + 3_600_000) }, NOT: { paymentSessionId: null } }, orderBy: { createdAt: "desc" }, take: 10 }));
-    const reuse = open.find((o) => orderFingerprint(o) === fingerprint);
+    const open = await runAsSystem(() => prisma.paymentOrder.findMany({ where: { organisationId, method: "CASHFREE", status: { in: ["CREATED", "FAILED"] }, createdAt: { gt: new Date(Date.now() - ORDER_TTL_MS + 3_600_000) }, NOT: { paymentSessionId: null } }, orderBy: { createdAt: "desc" }, take: 10 }));
+    // An upgrade's price moves with time, so only a very recent one is reused.
+    const reuse = open.find((o) => orderFingerprint(o) === fingerprint && (o.purpose !== "CHANGE" || Date.now() - o.createdAt.getTime() < 10 * 60_000));
     if (reuse) return this.checkoutResult(reuse);
     if (await runAsSystem(() => prisma.paymentOrder.count({ where: { organisationId, createdAt: { gt: new Date(Date.now() - 3_600_000) } } })) >= 10) {
       throw new HttpException("Too many payment attempts. Please wait a while and try again.", HttpStatus.TOO_MANY_REQUESTS);
@@ -94,45 +83,38 @@ export class PaymentsService {
 
     const orderId = `zc_${randomBytes(12).toString("hex")}`;
     const order = await runAsSystem(() => prisma.paymentOrder.create({ data: {
-      organisationId, orderId, purpose, mode, interval: data.interval, lines: lines as unknown as Prisma.InputJsonValue, ...totals,
-      gstRateBasisPoints: config.gstRateBasisPoints, subscriptionId: purpose === "RENEWAL" ? live!.id : null, customerPhone: data.phone, createdByUserId: userId,
+      organisationId, orderId, purpose: decision.purpose, method: "CASHFREE", mode, interval: data.interval, lines: decision.lines as unknown as Prisma.InputJsonValue,
+      netPaise: decision.netPaise, gstPaise: decision.gstPaise, totalPaise: decision.totalPaise, gstRateBasisPoints,
+      basis: decision.basis ? decision.basis as unknown as Prisma.InputJsonValue : Prisma.DbNull,
+      subscriptionId: decision.subscriptionId, customerPhone: data.phone, createdByUserId: userId,
     } }));
     const webOrigin = (process.env.WEB_ORIGIN ?? "http://localhost:3000").replace(/\/$/, "");
     const notify = process.env.CASHFREE_NOTIFY_URL;
+    const what = decision.purpose === "CHANGE" ? `Upgrade to ${priced.plan.name}` : `${priced.plan.name} (${data.interval.toLowerCase()})`;
     let created: CashfreeOrder;
     try {
       created = await cashfree().createOrder(mode, {
-        orderId, amountRupees: paiseToRupees(totals.totalPaise),
+        orderId, amountRupees: paiseToRupees(decision.totalPaise),
         customer: { id: `org_${organisationId.replace(/-/g, "")}`, phone: data.phone, email: user.email, name: user.fullName.padEnd(3, " ").slice(0, 100) },
         returnUrl: `${webOrigin}/settings/billing?order={order_id}`, notifyUrl: notify?.startsWith("https://") ? notify : null,
-        expiresAt: new Date(Date.now() + ORDER_TTL_MS), note: `${plan.name} (${data.interval.toLowerCase()})`.slice(0, 250), idempotencyKey: order.id,
+        expiresAt: new Date(Date.now() + ORDER_TTL_MS), note: what.slice(0, 250), idempotencyKey: order.id,
       });
     } catch (error) {
       await runAsSystem(() => prisma.paymentOrder.update({ where: { id: order.id }, data: { status: "CANCELLED" } }));
       this.log.warn({ msg: "cashfree order not created", orderId, status: (error as CashfreeError).status, code: (error as CashfreeError).code });
       throw new HttpException({ code: "PAYMENT_PROVIDER_ERROR", message: "Payment could not be started. Please try again in a moment." }, HttpStatus.BAD_GATEWAY);
     }
-    if (created.amountPaise !== totals.totalPaise || !created.paymentSessionId) {
+    if (created.amountPaise !== decision.totalPaise || !created.paymentSessionId) {
       await runAsSystem(() => prisma.paymentOrder.update({ where: { id: order.id }, data: { status: "CANCELLED", cfOrderId: created.cfOrderId || null } }));
-      this.log.error({ msg: "cashfree order does not match", orderId, expected: totals.totalPaise, got: created.amountPaise });
+      this.log.error({ msg: "cashfree order does not match", orderId, expected: decision.totalPaise, got: created.amountPaise });
       throw new HttpException({ code: "PAYMENT_PROVIDER_ERROR", message: "Payment could not be started. Please try again in a moment." }, HttpStatus.BAD_GATEWAY);
     }
     const saved = await runAsSystem(() => prisma.paymentOrder.update({ where: { id: order.id }, data: { cfOrderId: created.cfOrderId, paymentSessionId: created.paymentSessionId } }));
-    await runAsSystem(() => prisma.auditLog.create({ data: { organisationId, actorUserId: userId, action: "billing.checkout_started", objectType: "PaymentOrder", objectId: order.id, metadata: { orderId, purpose, interval: data.interval, totalPaise: totals.totalPaise } } }));
+    await runAsSystem(() => prisma.auditLog.create({ data: { organisationId, actorUserId: userId, action: "billing.checkout_started", objectType: "PaymentOrder", objectId: order.id, metadata: { orderId, purpose: decision.purpose, interval: data.interval, totalPaise: decision.totalPaise } } }));
     return this.checkoutResult(saved);
   }
 
-  private line(entry: StorefrontEntry, interval: Interval, quantity: number): OrderLine {
-    const q = entry.quotes.find((x) => x.interval === interval);
-    if (!q) throw new BadRequestException(`${entry.name} isn't offered ${interval === "MONTHLY" ? "monthly" : "yearly"}`);
-    return {
-      itemId: entry.itemId, versionId: entry.versionId, kind: entry.kind, code: entry.code, name: entry.name, quantity,
-      priceId: q.priceId, unitAmountPaise: q.amountPaise, taxInclusive: q.taxInclusive,
-      netPaise: q.netPaise * quantity, gstPaise: q.gstPaise * quantity, totalPaise: q.totalPaise * quantity,
-    };
-  }
-
-  private checkoutResult(o: { orderId: string; mode: string; paymentSessionId: string | null; totalPaise: number }) {
+  private checkoutResult(o: { orderId: string; mode: string | null; paymentSessionId: string | null; totalPaise: number }) {
     return { orderId: o.orderId, mode: o.mode === "LIVE" ? "production" : "sandbox", paymentSessionId: o.paymentSessionId, totalPaise: o.totalPaise };
   }
 
@@ -213,6 +195,7 @@ export class PaymentsService {
   async reconcile(orderId: string, cfPaymentId: string | null, via: "webhook" | "return"): Promise<string> {
     const order = await runAsSystem(() => prisma.paymentOrder.findUniqueOrThrow({ where: { orderId } }));
     if (order.status === "PAID") return "already_paid";
+    if (order.method !== "CASHFREE" || !order.mode) return "not_cashfree";
     let remote: CashfreeOrder;
     try { remote = await cashfree().getOrder(order.mode, orderId); }
     catch (error) {
@@ -233,7 +216,7 @@ export class PaymentsService {
     return this.applyPaid(order.id, cfPaymentId, via);
   }
 
-  /** In one transaction, with the order row locked: mark it paid, then start or extend the subscription. */
+  /** In one transaction, with the order row locked: mark it paid, then apply it (orders.ts). */
   private applyPaid(paymentOrderId: string, cfPaymentId: string | null, via: string) {
     return runAsSystem(() => prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT 1 FROM "PaymentOrder" WHERE "id" = ${paymentOrderId}::uuid FOR UPDATE`;
@@ -246,58 +229,13 @@ export class PaymentsService {
         return "paid_after_close";
       }
       const now = new Date();
-      await tx.paymentOrder.update({ where: { id: order.id }, data: { status: "PAID", paidAt: now, ...(cfPaymentId ? { cfPaymentId } : {}) } });
-      const lines = order.lines as unknown as OrderLine[];
-      // Lock the organisation's live subscription, so two payments cannot both start one.
-      await tx.$queryRaw`SELECT 1 FROM "Subscription" WHERE "organisationId" = ${order.organisationId}::uuid AND "status" IN ('TRIALING', 'ACTIVE', 'PAST_DUE') FOR UPDATE`;
-      const live = await tx.subscription.findFirst({ where: { organisationId: order.organisationId, status: { in: [...LIVE] } } });
-      const reason = `Paid online, order ${order.orderId}`;
-      const meta = { orderId: order.orderId, totalPaise: order.totalPaise, via };
-      let subscriptionId: string;
-
-      if (order.purpose === "RENEWAL" && live && live.id === order.subscriptionId && isPaidSource(live.source)) {
-        const start = live.status === "ACTIVE" && live.currentPeriodEnd && live.currentPeriodEnd > now ? live.currentPeriodEnd : now;
-        const end = addInterval(start, order.interval);
-        await tx.subscription.update({ where: { id: live.id }, data: { status: "ACTIVE", currentPeriodStart: start, currentPeriodEnd: end, cancelAtPeriodEnd: false } });
-        await tx.subscriptionChange.create({ data: { subscriptionId: live.id, organisationId: order.organisationId, action: "renewed", fromStatus: live.status, toStatus: "ACTIVE", reason, actorUserId: order.createdByUserId, metadata: { ...meta, periodEnd: end.toISOString() } } });
-        subscriptionId = live.id;
-      } else {
-        if (live && live.status !== "TRIALING") {
-          // Paid while another subscription started (or the one renewed ended and another began):
-          // the money is recorded; a person decides what it buys.
-          const problem = `Paid while subscription ${live.id} (${live.source.toLowerCase()}, ${live.status.toLowerCase()}) was live: not applied automatically`;
-          await tx.paymentOrder.update({ where: { id: order.id }, data: { problem } });
-          this.log.error({ msg: "paid order not applied", orderId: order.orderId, problem });
-          return "paid_needs_attention";
-        }
-        if (live) {
-          await tx.subscription.update({ where: { id: live.id }, data: { status: "CANCELLED", endedAt: now } });
-          await tx.subscriptionChange.create({ data: { subscriptionId: live.id, organisationId: order.organisationId, action: "cancelled", fromStatus: "TRIALING", toStatus: "CANCELLED", reason: "Replaced by a paid subscription", actorUserId: order.createdByUserId, metadata: meta } });
-        }
-        const end = addInterval(now, order.interval);
-        const created = await tx.subscription.create({ data: { organisationId: order.organisationId, status: "ACTIVE", source: "ONLINE", interval: order.interval, currentPeriodStart: now, currentPeriodEnd: end, createdByUserId: order.createdByUserId } });
-        for (const l of lines) {
-          await tx.subscriptionItem.create({ data: { subscriptionId: created.id, organisationId: order.organisationId, itemId: l.itemId, versionId: l.versionId, kind: l.kind, code: l.code, name: l.name, quantity: l.quantity, priceId: l.priceId, unitAmountPaise: l.unitAmountPaise, taxInclusive: l.taxInclusive } });
-        }
-        await tx.subscriptionChange.create({ data: { subscriptionId: created.id, organisationId: order.organisationId, action: "created", toStatus: "ACTIVE", reason, actorUserId: order.createdByUserId, metadata: { ...meta, periodEnd: end.toISOString() } } });
-        subscriptionId = created.id;
-      }
-      await tx.paymentOrder.update({ where: { id: order.id }, data: { appliedAt: now, ...(order.subscriptionId ? {} : { subscriptionId }) } });
-      await tx.auditLog.create({ data: { organisationId: order.organisationId, actorUserId: order.createdByUserId, action: order.purpose === "RENEWAL" ? "billing.subscription_renewed" : "billing.subscription_paid", objectType: "Subscription", objectId: subscriptionId, metadata: meta } });
-      return "applied";
+      const paid = await tx.paymentOrder.update({ where: { id: order.id }, data: { status: "PAID", paidAt: now, ...(cfPaymentId ? { cfPaymentId } : {}) } });
+      return applyOrder(tx, paid, via, now);
     }));
   }
 }
 
-const sum = (lines: OrderLine[], key: "netPaise" | "gstPaise" | "totalPaise") => lines.reduce((n, l) => n + l[key], 0);
-
-function sameItems(current: Array<{ itemId: string; quantity: number }>, lines: OrderLine[]) {
-  const a = current.map((i) => `${i.itemId}:${i.quantity}`).sort();
-  const b = lines.map((l) => `${l.itemId}:${l.quantity}`).sort();
-  return a.length === b.length && a.every((x, i) => x === b[i]);
-}
-
-function orderFingerprint(o: { purpose: string; interval: string; mode: string; customerPhone: string; lines: unknown }) {
+function orderFingerprint(o: { purpose: string; interval: string; mode: string | null; customerPhone: string | null; totalPaise: number; lines: unknown }) {
   const lines = o.lines as OrderLine[];
-  return JSON.stringify({ purpose: o.purpose, interval: o.interval, mode: o.mode, phone: o.customerPhone, lines: lines.map((l) => [l.priceId, l.quantity, l.totalPaise]) });
+  return JSON.stringify({ purpose: o.purpose, interval: o.interval, mode: o.mode, phone: o.customerPhone, total: o.totalPaise, lines: lines.map((l) => [l.priceId, l.quantity, l.totalPaise]) });
 }

@@ -1,4 +1,5 @@
 import { SubscriptionSweeper } from "../core/subscription-lifecycle.js";
+import { queueRenewalReminders, switchDueRenewals } from "../billing/orders.js";
 import { Inject, Injectable, Logger, Module, type BeforeApplicationShutdown } from "@nestjs/common";
 import { EmailService } from "../auth/email.service.js";
 import { CoreModule } from "../core/core.module.js";
@@ -16,8 +17,12 @@ export class WorkerRunner implements BeforeApplicationShutdown {
   private readonly log = new Logger("WorkerRunner");
   private readonly relayStop = new AbortController();
   private relay: Promise<void> | null = null;
-  /** Subscriptions whose period has ended move on (trials expire); safe with several workers. */
-  private readonly sweeper = new SubscriptionSweeper();
+  /** Subscriptions whose period has ended move on (trials expire), renewals switch items, reminders are
+   *  queued; all safe with several workers. */
+  private readonly sweeper = new SubscriptionSweeper(5 * 60_000, [
+    { name: "renewal switches", run: () => switchDueRenewals() },
+    { name: "renewal reminders", run: () => queueRenewalReminders() },
+  ]);
   constructor(private readonly worker: JobWorker, private readonly outbox: OutboxRelay, @Inject(JOB_QUEUE) private readonly queue: { name: string }) {}
 
   start() {
