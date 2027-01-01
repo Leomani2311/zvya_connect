@@ -45,7 +45,7 @@ export default function PlatformInvitePage() {
   ] : [];
 
   return <main className="login-screen">
-    <AuthAside title={<>Join the <em>admin</em> team.</>} text="The admin console is separate from clinic workspaces. Everything you do there is recorded in the platform audit log." points={["Two-step verification is required", "Access can be limited or temporary", "This link works once"]} />
+    <AuthAside title={<>Join the <em>admin</em> team.</>} text="The admin console is separate from organisation workspaces. Everything you do there is recorded in the platform audit log." points={["Two-step verification is required", "Access can be limited or temporary", "This link works once"]} />
     <section className="login-main"><div className="login-card">
       {done ? <>
         <div className="eyebrow">Invitation accepted</div><h2>You're on the admin team</h2>

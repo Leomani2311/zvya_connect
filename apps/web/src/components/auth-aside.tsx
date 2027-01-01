@@ -10,6 +10,6 @@ export function AuthAside({ title, text, points }: { title: ReactNode; text: str
       <p>{text}</p>
       {points && <ul className="login-points">{points.map((point) => <li key={point}>{point}</li>)}</ul>}
     </div>
-    <div className="login-tagline">A ZyvaCare product · Built for healthcare teams</div>
+    <div className="login-tagline">A ZyvaCare product · Built for growing businesses</div>
   </aside>;
 }
