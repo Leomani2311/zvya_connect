@@ -1,0 +1,219 @@
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from "@nestjs/common";
+import { Prisma } from "@zyva/database";
+import { z } from "zod";
+import { DatabaseService } from "../core/database.service.js";
+import { parse } from "../core/validation.js";
+import { recordPlatformAudit } from "./platform-audit.js";
+import { Contents } from "./platform-catalogue.service.js";
+import type { Admin } from "./platform.service.js";
+
+type Status = "TRIALING" | "ACTIVE" | "PAST_DUE" | "CANCELLED" | "EXPIRED";
+type Tx = Prisma.TransactionClient;
+
+/** Trials last 30 days, with no card (decided 2027-01-01). */
+export const TRIAL_DAYS = 30;
+export const LIVE_STATUSES = ["TRIALING", "ACTIVE", "PAST_DUE"] as const satisfies readonly Status[];
+
+/** The state machine; the database checks the same transitions (zyva_subscription_rules). */
+const TRANSITIONS: Record<Status, readonly Status[]> = {
+  TRIALING: ["ACTIVE", "EXPIRED", "CANCELLED"],
+  ACTIVE: ["PAST_DUE", "EXPIRED", "CANCELLED"],
+  PAST_DUE: ["ACTIVE", "EXPIRED", "CANCELLED"],
+  CANCELLED: [],
+  EXPIRED: [],
+};
+export const canTransition = (from: Status, to: Status) => TRANSITIONS[from].includes(to);
+
+const assertId = (id: string) => { if (!z.uuid().safeParse(id).success) throw new NotFoundException(); };
+const Reason = z.string().trim().min(5, "Give a reason (at least 5 characters)").max(500);
+const Addon = z.object({ itemId: z.uuid(), quantity: z.number().int().min(1).max(1000).default(1) });
+
+/**
+ * Paid subscriptions start only with a confirmed payment (5d), so an admin can start only a trial
+ * or a complimentary subscription here.
+ */
+const StartInput = z.object({
+  source: z.enum(["TRIAL", "COMPLIMENTARY"]),
+  planItemId: z.uuid(),
+  addons: z.array(Addon).max(20).default([]),
+  /** Complimentary only: when it ends (left out: until cancelled). At most 5 years ahead. */
+  endsAt: z.coerce.date().nullable().optional()
+    .refine((d) => !d || d.getTime() > Date.now(), "The end must be in the future")
+    .refine((d) => !d || d.getTime() < Date.now() + 5 * 365 * 86_400_000, "The end must be within 5 years"),
+  reason: Reason,
+}).refine((d) => d.source === "COMPLIMENTARY" || !d.endsAt, { message: `A trial always lasts ${TRIAL_DAYS} days`, path: ["endsAt"] });
+const CancelInput = z.object({ reason: Reason, atPeriodEnd: z.boolean().default(false) });
+const AddItemInput = Addon.extend({ reason: Reason });
+const RemoveItemInput = z.object({ reason: Reason });
+
+type Sellable = { id: string; kind: "PLAN" | "MODULE" | "BUNDLE" | "ADDON"; code: string; name: string; versionId: string; moduleKeys: string[]; price: { id: string; amountPaise: number; interval: string } | null };
+
+/** Subscriptions as admins manage them, before payments: trials and complimentary plans. */
+@Injectable()
+export class PlatformSubscriptionsService {
+  constructor(private readonly db: DatabaseService) {}
+
+  /** The live subscription (or the latest ended one), its items, history and what can be added. */
+  async get(actor: Admin, organisationId: string) {
+    await this.inScope(actor, organisationId);
+    const db = this.db.client;
+    const subscription = await db.subscription.findFirst({
+      where: { organisationId }, orderBy: [{ endedAt: { sort: "desc", nulls: "first" } }, { createdAt: "desc" }],
+      include: { items: { orderBy: [{ removedAt: { sort: "asc", nulls: "first" } }, { addedAt: "asc" }] } },
+    });
+    const [changes, options] = await Promise.all([
+      subscription ? db.subscriptionChange.findMany({ where: { organisationId }, orderBy: { createdAt: "desc" }, take: 30 }) : Promise.resolve([]),
+      this.sellable(),
+    ]);
+    const ids = [...new Set(changes.map((c) => c.actorUserId).filter((id): id is string => Boolean(id)))];
+    const people = new Map((ids.length ? await db.user.findMany({ where: { id: { in: ids } }, select: { id: true, fullName: true } }) : []).map((u) => [u.id, u]));
+    return {
+      subscription: subscription ? { ...subscription, live: (LIVE_STATUSES as readonly string[]).includes(subscription.status) } : null,
+      changes: changes.map((c) => ({ ...c, actor: c.actorUserId ? people.get(c.actorUserId) ?? null : null })),
+      options: { trialDays: TRIAL_DAYS, plans: options.filter((o) => o.kind === "PLAN"), extras: options.filter((o) => o.kind !== "PLAN") },
+    };
+  }
+
+  async start(actor: Admin, organisationId: string, input: unknown) {
+    await this.inScope(actor, organisationId);
+    const data = parse(StartInput, input);
+    const organisation = await this.db.client.organisation.findUniqueOrThrow({ where: { id: organisationId }, select: { status: true } });
+    if (organisation.status === "DELETED") throw new BadRequestException("This organisation has been deleted");
+    const plan = await this.sellableItem(data.planItemId, ["PLAN"]);
+    const extras = await Promise.all(data.addons.map(async (a) => ({ ...a, item: await this.sellableItem(a.itemId, ["MODULE", "BUNDLE", "ADDON"]) })));
+    const seen = new Set<string>();
+    for (const e of extras) {
+      if (seen.has(e.item.id)) throw new BadRequestException(`${e.item.name} is listed twice: use the quantity instead`);
+      seen.add(e.item.id);
+      this.assertNotIncluded(e.item, plan.moduleKeys);
+    }
+    const now = new Date();
+    const end = data.source === "TRIAL" ? new Date(now.getTime() + TRIAL_DAYS * 86_400_000) : data.endsAt ?? null;
+    try {
+      const created = await this.db.client.$transaction(async (tx) => {
+        const subscription = await tx.subscription.create({ data: {
+          organisationId, status: data.source === "TRIAL" ? "TRIALING" : "ACTIVE", source: data.source,
+          currentPeriodStart: now, currentPeriodEnd: end, trialEndsAt: data.source === "TRIAL" ? end : null, createdByUserId: actor.userId,
+        } });
+        for (const { item, quantity } of [{ item: plan, quantity: 1 }, ...extras]) await this.addItemRow(tx, subscription.id, organisationId, item, quantity);
+        const metadata = { plan: plan.code, extras: extras.map((e) => ({ code: e.item.code, quantity: e.quantity })), endsAt: end?.toISOString() ?? null, listPricePaise: plan.price?.amountPaise ?? null };
+        await tx.subscriptionChange.create({ data: { subscriptionId: subscription.id, organisationId, action: "created", toStatus: subscription.status, reason: data.reason, actorUserId: actor.userId, metadata } });
+        await recordPlatformAudit(actor, { action: data.source === "TRIAL" ? "platform.subscription_trial_started" : "platform.subscription_complimentary_started", targetType: "Subscription", targetId: subscription.id, tenantId: organisationId, metadata: { ...metadata, reason: data.reason } }, tx);
+        return subscription;
+      });
+      void created;
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") throw new ConflictException("This organisation already has a live subscription. Cancel it first.");
+      throw error;
+    }
+    return this.get(actor, organisationId);
+  }
+
+  /** Ends the live subscription now, or at the end of its period (when it has one). */
+  async cancel(actor: Admin, organisationId: string, input: unknown) {
+    await this.inScope(actor, organisationId);
+    const data = parse(CancelInput, input);
+    const live = await this.live(organisationId);
+    await this.db.client.$transaction(async (tx) => {
+      if (data.atPeriodEnd) {
+        if (!live.currentPeriodEnd) throw new BadRequestException("This subscription has no end date: cancel it now instead");
+        if (live.cancelAtPeriodEnd) throw new BadRequestException("It is already set to end with its period");
+        const updated = await tx.subscription.updateMany({ where: { id: live.id, status: live.status, cancelAtPeriodEnd: false }, data: { cancelAtPeriodEnd: true } });
+        if (!updated.count) throw new ConflictException("The subscription changed meanwhile: reload and try again");
+      } else {
+        if (!canTransition(live.status, "CANCELLED")) throw new BadRequestException(`A ${live.status.toLowerCase()} subscription cannot be cancelled`);
+        const updated = await tx.subscription.updateMany({ where: { id: live.id, status: live.status }, data: { status: "CANCELLED", endedAt: new Date() } });
+        if (!updated.count) throw new ConflictException("The subscription changed meanwhile: reload and try again");
+      }
+      const action = data.atPeriodEnd ? "cancel_scheduled" : "cancelled";
+      await tx.subscriptionChange.create({ data: { subscriptionId: live.id, organisationId, action, fromStatus: live.status, toStatus: data.atPeriodEnd ? live.status : "CANCELLED", reason: data.reason, actorUserId: actor.userId, metadata: data.atPeriodEnd ? { endsAt: live.currentPeriodEnd!.toISOString() } : {} } });
+      await recordPlatformAudit(actor, { action: `platform.subscription_${action}`, targetType: "Subscription", targetId: live.id, tenantId: organisationId, metadata: { reason: data.reason, from: live.status } }, tx);
+    });
+    return this.get(actor, organisationId);
+  }
+
+  /** Adds a module, bundle or add-on to the live subscription. */
+  async addItem(actor: Admin, organisationId: string, input: unknown) {
+    await this.inScope(actor, organisationId);
+    const data = parse(AddItemInput, input);
+    const live = await this.live(organisationId);
+    const item = await this.sellableItem(data.itemId, ["MODULE", "BUNDLE", "ADDON"]);
+    const current = await this.db.client.subscriptionItem.findMany({ where: { subscriptionId: live.id, removedAt: null }, include: { version: { select: { contents: true } } } });
+    if (current.some((c) => c.itemId === item.id)) throw new BadRequestException(`${item.name} is already on this subscription`);
+    const plan = current.find((c) => c.kind === "PLAN");
+    this.assertNotIncluded(item, plan ? Contents.parse(plan.version.contents).moduleKeys : []);
+    await this.db.client.$transaction(async (tx) => {
+      const row = await this.addItemRow(tx, live.id, organisationId, item, data.quantity);
+      await tx.subscriptionChange.create({ data: { subscriptionId: live.id, organisationId, action: "item_added", reason: data.reason, actorUserId: actor.userId, metadata: { code: item.code, quantity: data.quantity, subscriptionItemId: row.id } } });
+      await recordPlatformAudit(actor, { action: "platform.subscription_item_added", targetType: "Subscription", targetId: live.id, tenantId: organisationId, metadata: { code: item.code, quantity: data.quantity, reason: data.reason } }, tx);
+    });
+    return this.get(actor, organisationId);
+  }
+
+  /** Removes an extra from the live subscription (the plan itself is changed, not removed). */
+  async removeItem(actor: Admin, organisationId: string, subscriptionItemId: string, input: unknown) {
+    await this.inScope(actor, organisationId);
+    assertId(subscriptionItemId);
+    const data = parse(RemoveItemInput, input);
+    const live = await this.live(organisationId);
+    const row = await this.db.client.subscriptionItem.findFirst({ where: { id: subscriptionItemId, subscriptionId: live.id } });
+    if (!row) throw new NotFoundException();
+    if (row.kind === "PLAN") throw new BadRequestException("The plan cannot be removed: change the plan or cancel the subscription");
+    if (row.removedAt) throw new BadRequestException("Already removed");
+    await this.db.client.$transaction(async (tx) => {
+      const updated = await tx.subscriptionItem.updateMany({ where: { id: row.id, removedAt: null }, data: { removedAt: new Date() } });
+      if (!updated.count) throw new BadRequestException("Already removed");
+      await tx.subscriptionChange.create({ data: { subscriptionId: live.id, organisationId, action: "item_removed", reason: data.reason, actorUserId: actor.userId, metadata: { code: row.code, subscriptionItemId: row.id } } });
+      await recordPlatformAudit(actor, { action: "platform.subscription_item_removed", targetType: "Subscription", targetId: live.id, tenantId: organisationId, metadata: { code: row.code, reason: data.reason } }, tx);
+    });
+    return this.get(actor, organisationId);
+  }
+
+  // ---------- Helpers ----------
+
+  private async live(organisationId: string) {
+    const live = await this.db.client.subscription.findFirst({ where: { organisationId, status: { in: [...LIVE_STATUSES] } } });
+    if (!live) throw new BadRequestException("This organisation has no live subscription");
+    return live;
+  }
+
+  /** Active catalogue items with a published version (and their current price, for reference). */
+  private async sellable(where: Prisma.CatalogueItemWhereInput = {}): Promise<Sellable[]> {
+    const now = new Date();
+    const items = await this.db.client.catalogueItem.findMany({
+      where: { status: "ACTIVE", placeholder: false, versions: { some: { status: "PUBLISHED" } }, ...where },
+      orderBy: [{ kind: "asc" }, { position: "asc" }],
+      include: {
+        versions: { where: { status: "PUBLISHED" }, select: { id: true, contents: true } },
+        prices: { where: { effectiveFrom: { lte: now }, OR: [{ effectiveTo: null }, { effectiveTo: { gt: now } }] }, orderBy: { interval: "asc" }, take: 1 },
+      },
+    });
+    return items.map((i) => ({
+      id: i.id, kind: i.kind, code: i.code, name: i.name, versionId: i.versions[0]!.id,
+      moduleKeys: Contents.parse(i.versions[0]!.contents).moduleKeys,
+      price: i.prices[0] ? { id: i.prices[0].id, amountPaise: i.prices[0].amountPaise, interval: i.prices[0].interval } : null,
+    }));
+  }
+
+  private async sellableItem(id: string, kinds: Sellable["kind"][]) {
+    const [item] = await this.sellable({ id });
+    if (!item || !kinds.includes(item.kind)) throw new BadRequestException(`Choose an active ${kinds.length === 1 ? "plan" : "module, bundle or add-on"} with a published version`);
+    return item;
+  }
+
+  /** A module or bundle whose modules the plan already has would be paid for twice. */
+  private assertNotIncluded(item: Sellable, planModules: string[]) {
+    if (item.kind !== "ADDON" && item.moduleKeys.every((m) => planModules.includes(m))) throw new BadRequestException(`${item.name} is already included in the plan`);
+  }
+
+  /** Trials and complimentary subscriptions charge nothing: the amount is 0 and no price is pinned. */
+  private addItemRow(tx: Tx, subscriptionId: string, organisationId: string, item: Sellable, quantity: number) {
+    return tx.subscriptionItem.create({ data: { subscriptionId, organisationId, itemId: item.id, versionId: item.versionId, kind: item.kind, code: item.code, name: item.name, quantity, unitAmountPaise: 0 } });
+  }
+
+  private async inScope(actor: Admin, organisationId: string) {
+    assertId(organisationId);
+    if (actor.organisationIds && !actor.organisationIds.includes(organisationId)) throw new NotFoundException();
+    if (!await this.db.client.organisation.count({ where: { id: organisationId } })) throw new NotFoundException();
+  }
+}

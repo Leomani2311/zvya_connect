@@ -14,6 +14,7 @@ import { PlatformService, type Admin } from "./platform.service.js";
 import { PlatformTemplatesService } from "./platform-templates.service.js";
 import { PlatformOrganisationsService } from "./platform-organisations.service.js";
 import { PlatformCatalogueService } from "./platform-catalogue.service.js";
+import { PlatformSubscriptionsService } from "./platform-subscriptions.service.js";
 
 const secure = () => process.env.NODE_ENV === "production";
 /** Browser-session cookie (no maxAge): closing the browser ends it; the server also expires it. */
@@ -104,7 +105,7 @@ export class PlatformAuthController {
 @UseGuards(PlatformGuard)
 @Throttle({ default: { limit: 120, ttl: 60_000 } })
 export class PlatformController {
-  constructor(private readonly platform: PlatformService, private readonly admins: PlatformAdminsService, private readonly templates: PlatformTemplatesService, private readonly organisations: PlatformOrganisationsService, private readonly catalogue: PlatformCatalogueService) {}
+  constructor(private readonly platform: PlatformService, private readonly admins: PlatformAdminsService, private readonly templates: PlatformTemplatesService, private readonly organisations: PlatformOrganisationsService, private readonly catalogue: PlatformCatalogueService, private readonly subscriptions: PlatformSubscriptionsService) {}
 
   @Get("dashboard") dashboard(@Req() r: PlatformRequest) { return this.platform.dashboard(admin(r)); }
   @Get("health") @RequirePlatform("system.view") health() { return this.platform.health(); }
@@ -122,6 +123,11 @@ export class PlatformController {
     return csv;
   }
   @Post("tenants/bulk") @HttpCode(HttpStatus.OK) @RequirePlatform("tenants.manage") @Throttle({ default: { limit: 10, ttl: 60_000 } }) bulkTenants(@Req() r: PlatformRequest, @Body() body: unknown) { return this.organisations.bulk(admin(r), body); }
+  @Get("tenants/:id/subscription") @RequirePlatform("tenants.view") subscription(@Req() r: PlatformRequest, @Param("id") id: string) { return this.subscriptions.get(admin(r), id); }
+  @Post("tenants/:id/subscription") @RequirePlatform("tenants.manage") @Throttle({ default: { limit: 20, ttl: 60_000 } }) startSubscription(@Req() r: PlatformRequest, @Param("id") id: string, @Body() body: unknown) { return this.subscriptions.start(admin(r), id, body); }
+  @Post("tenants/:id/subscription/cancel") @HttpCode(HttpStatus.OK) @RequirePlatform("tenants.manage") cancelSubscription(@Req() r: PlatformRequest, @Param("id") id: string, @Body() body: unknown) { return this.subscriptions.cancel(admin(r), id, body); }
+  @Post("tenants/:id/subscription/items") @RequirePlatform("tenants.manage") addSubscriptionItem(@Req() r: PlatformRequest, @Param("id") id: string, @Body() body: unknown) { return this.subscriptions.addItem(admin(r), id, body); }
+  @Post("tenants/:id/subscription/items/:subscriptionItemId/remove") @HttpCode(HttpStatus.OK) @RequirePlatform("tenants.manage") removeSubscriptionItem(@Req() r: PlatformRequest, @Param("id") id: string, @Param("subscriptionItemId") itemId: string, @Body() body: unknown) { return this.subscriptions.removeItem(admin(r), id, itemId, body); }
   @Get("entitlements/registry") @RequirePlatform("tenants.view") entitlementRegistry() { return this.organisations.registry(); }
   @Post("tenants/:id/limit-overrides") @RequirePlatform("tenants.manage") @Throttle({ default: { limit: 20, ttl: 60_000 } }) addLimitOverride(@Req() r: PlatformRequest, @Param("id") id: string, @Body() body: unknown) { return this.organisations.addLimitOverride(admin(r), id, body); }
   @Post("tenants/:id/limit-overrides/:overrideId/revoke") @HttpCode(HttpStatus.OK) @RequirePlatform("tenants.manage") revokeLimitOverride(@Req() r: PlatformRequest, @Param("id") id: string, @Param("overrideId") overrideId: string, @Body() body: unknown) { return this.organisations.revokeLimitOverride(admin(r), id, overrideId, body); }
@@ -202,6 +208,6 @@ export class PlatformController {
 @Module({
   imports: [AuthModule],
   controllers: [PlatformAuthController, PlatformController],
-  providers: [PlatformService, PlatformAdminsService, PlatformTemplatesService, PlatformOrganisationsService, PlatformCatalogueService, PlatformGuard],
+  providers: [PlatformService, PlatformAdminsService, PlatformTemplatesService, PlatformOrganisationsService, PlatformCatalogueService, PlatformSubscriptionsService, PlatformGuard],
 })
 export class PlatformModule {}

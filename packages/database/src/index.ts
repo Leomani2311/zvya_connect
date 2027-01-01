@@ -275,7 +275,7 @@ export async function rowLevelSecurityProblem(): Promise<string | null> {
 }
 
 /** Evidence tables: rows can be added and read, never changed or removed (zyva_append_only trigger). */
-export const APPEND_ONLY_TABLES = ["AuditLog", "ConsentRecord", "PlatformAuditLog", "LoginEvent", "OrganisationStatusChange"] as const;
+export const APPEND_ONLY_TABLES = ["AuditLog", "ConsentRecord", "PlatformAuditLog", "LoginEvent", "OrganisationStatusChange", "SubscriptionChange"] as const;
 
 /**
  * Runs `fn` with the append-only triggers on the evidence tables switched off, inside the

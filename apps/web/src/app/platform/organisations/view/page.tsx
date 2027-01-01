@@ -4,6 +4,7 @@ import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { ArrowLeft, LogIn, Pin, PinOff, Trash2 } from "lucide-react";
 import { Metric, PlatformShell, StatusBadge, actionLabel, can, day, rupees, usePlatformAdmin, useNotice, when } from "@/components/platform-shell";
+import { OrgSubscription } from "@/components/org-subscription";
 import { api } from "@/lib/api";
 
 type Tenant = {
@@ -100,6 +101,7 @@ function Organisation() {
     <section className="content-grid">
       <div className="org-stack">
         <Limits tenant={tenant} manage={manage} run={run} reload={load} />
+        <OrgSubscription tenantId={tenant.id} manage={manage} deleted={tenant.status === "DELETED"} run={run} />
         <SupportOwner tenant={tenant} manage={manage} onSave={(supportOwnerUserId) => update({ supportOwnerUserId }, supportOwnerUserId ? "Support owner assigned." : "Support owner removed.")} />
         <div className="panel">
           <div className="panel-title">Status history</div>

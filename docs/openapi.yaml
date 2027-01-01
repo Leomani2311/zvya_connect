@@ -1716,6 +1716,66 @@ paths:
       responses:
         "2XX": { description: OK }
         "4XX": { $ref: "#/components/responses/Error" }
+  /platform/tenants/{id}/subscription:
+    get:
+      summary: "The organisation's subscription (live or latest), items, change history, and the active plans and extras that can be used"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `tenants.view`."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    post:
+      summary: "Start a 30-day trial or a complimentary subscription to an active plan, with extras and a reason (20/min)"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `tenants.manage`."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/tenants/{id}/subscription/cancel:
+    post:
+      summary: "Cancel the live subscription now, or at the end of its period, with a reason"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `tenants.manage`."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/tenants/{id}/subscription/items:
+    post:
+      summary: "Add a module, bundle or add-on to the live subscription"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `tenants.manage`."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /platform/tenants/{id}/subscription/items/{subscriptionItemId}/remove:
+    post:
+      summary: "Remove an extra from the live subscription"
+      tags: ["platform"]
+      security: 
+        - adminSession: []
+      description: "Admin console session (two-step verification, IP allow-list). Platform permission: `tenants.manage`."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: subscriptionItemId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
   /platform/entitlements/registry:
     get:
       summary: "The entitlement registry: every feature, capacity and allowance key, its type and whether it is enforced"

@@ -164,6 +164,7 @@ model Organisation {
   supportOwner         User?                      @relation("OrganisationSupportOwner", fields: [supportOwnerUserId], references: [id], onDelete: SetNull)
   statusChanges        OrganisationStatusChange[]
   limitOverrides       OrganisationLimitOverride[]
+  subscriptions        Subscription[]
   adminNotes           OrganisationNote[]
   accessGrants         TenantAccessGrant[]
   platformAdminScopes  PlatformAdminScope[]
@@ -1458,6 +1459,7 @@ model CatalogueItem {
   updatedAt   DateTime           @updatedAt
   versions    CatalogueVersion[]
   prices      CataloguePrice[]
+  subscribed  SubscriptionItem[]
 
   @@index([kind, status, position])
 }
@@ -1475,6 +1477,7 @@ model CatalogueVersion {
   createdAt     DateTime               @default(now())
   updatedAt     DateTime               @updatedAt
   item          CatalogueItem          @relation(fields: [itemId], references: [id], onDelete: Restrict)
+  subscribed    SubscriptionItem[]
 
   @@unique([itemId, version])
 }
@@ -1516,4 +1519,93 @@ model CatalogueDiscount {
   placeholder    Boolean         @default(false)
   createdAt      DateTime        @default(now())
   updatedAt      DateTime        @updatedAt
+}
+
+// ---------- Subscriptions (Sprint 5) ----------
+
+enum SubscriptionStatus {
+  TRIALING
+  ACTIVE
+  PAST_DUE
+  CANCELLED
+  EXPIRED
+}
+
+/// How a subscription came about. MANUAL and online payment arrive with payments (5d, Sprint 6).
+enum SubscriptionSource {
+  TRIAL
+  COMPLIMENTARY
+  MANUAL
+}
+
+/// An organisation's subscription to a catalogue plan (and add-ons). At most one is live (trial,
+/// active or past due) per organisation. Status changes follow a fixed set of transitions, checked
+/// by the database too, and each is logged in SubscriptionChange.
+model Subscription {
+  id                 String               @id @default(uuid()) @db.Uuid
+  organisationId     String               @db.Uuid
+  status             SubscriptionStatus
+  source             SubscriptionSource
+  /// Billing interval for paid subscriptions; null for trials and complimentary ones.
+  interval           PriceInterval?
+  currentPeriodStart DateTime
+  /// Null: no end (complimentary until cancelled).
+  currentPeriodEnd   DateTime?
+  trialEndsAt        DateTime?
+  cancelAtPeriodEnd  Boolean              @default(false)
+  endedAt            DateTime?
+  createdByUserId    String?              @db.Uuid
+  createdAt          DateTime             @default(now())
+  updatedAt          DateTime             @updatedAt
+  organisation       Organisation         @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  items              SubscriptionItem[]
+  changes            SubscriptionChange[]
+
+  @@index([organisationId, status])
+}
+
+/// One thing subscribed to: the plan, or an add-on, module or bundle. Pins the catalogue version
+/// (frozen) and copies the price it was sold at, so later catalogue changes never alter it.
+model SubscriptionItem {
+  id              String           @id @default(uuid()) @db.Uuid
+  subscriptionId  String           @db.Uuid
+  organisationId  String           @db.Uuid
+  itemId          String           @db.Uuid
+  versionId       String           @db.Uuid
+  kind            CatalogueKind
+  /// Copies of the item's code and name when it was added.
+  code            String           @db.VarChar(40)
+  name            String           @db.VarChar(80)
+  quantity        Int              @default(1)
+  /// The catalogue price it was sold at (null: complimentary or trial).
+  priceId         String?          @db.Uuid
+  unitAmountPaise Int              @default(0)
+  taxInclusive    Boolean          @default(false)
+  addedAt         DateTime         @default(now())
+  removedAt       DateTime?
+  subscription    Subscription     @relation(fields: [subscriptionId], references: [id], onDelete: Restrict)
+  item            CatalogueItem    @relation(fields: [itemId], references: [id], onDelete: Restrict)
+  version         CatalogueVersion @relation(fields: [versionId], references: [id], onDelete: Restrict)
+
+  @@index([subscriptionId])
+  @@index([organisationId])
+}
+
+/// What happened to a subscription, who did it and why. Append-only.
+model SubscriptionChange {
+  id             String              @id @default(uuid()) @db.Uuid
+  subscriptionId String              @db.Uuid
+  organisationId String              @db.Uuid
+  action         String              @db.VarChar(40)
+  fromStatus     SubscriptionStatus?
+  toStatus       SubscriptionStatus?
+  reason         String              @db.VarChar(500)
+  /// The admin, or null for the system (e.g. a trial running out).
+  actorUserId    String?             @db.Uuid
+  metadata       Json                @default("{}")
+  createdAt      DateTime            @default(now())
+  subscription   Subscription        @relation(fields: [subscriptionId], references: [id], onDelete: Restrict)
+
+  @@index([subscriptionId, createdAt])
+  @@index([organisationId, createdAt])
 }

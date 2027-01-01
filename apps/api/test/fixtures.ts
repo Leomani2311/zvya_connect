@@ -14,9 +14,11 @@ export type Tenant = {
   cookie: string;
 };
 
-const created = { organisationIds: new Set<string>(), userIds: new Set<string>(), planIds: new Set<string>(), roleIds: new Set<string>() };
+const created = { organisationIds: new Set<string>(), userIds: new Set<string>(), planIds: new Set<string>(), roleIds: new Set<string>(), catalogueItemIds: new Set<string>() };
 export function trackPlan(planId: string) { created.planIds.add(planId); }
 export function trackPlatformRole(roleId: string) { created.roleIds.add(roleId); }
+/** A catalogue item a test made; removed (with its versions and prices) after subscriptions. */
+export function trackCatalogueItem(itemId: string) { created.catalogueItemIds.add(itemId); }
 
 /** An organisation with an owner who has a signed-in session, plus default pipeline, stages and sources. */
 export async function createTenant(label: string): Promise<Tenant> {
@@ -94,6 +96,11 @@ export async function populateEveryTable(tenant: Tenant) {
     await tx.apiKey.create({ data: { organisationId: o, name: `Key ${tag}`, prefix: `zk_${tag}`, keyHash: randomUUID(), scopes: [] } });
     await tx.outboxJob.create({ data: { organisationId: o, type: "message.send", payload: { messageId: randomUUID() }, completedAt: new Date() } });
     await tx.organisationLimitOverride.create({ data: { organisationId: o, limitKey: "users", extra: 1, reason: "Fixture override" } });
+    const catalogueItem = await tx.catalogueItem.create({ data: { kind: "PLAN", code: `fx-${tag}`, name: "Fixture plan", versions: { create: { version: 1 } } }, include: { versions: true } });
+    created.catalogueItemIds.add(catalogueItem.id);
+    const subscription = await tx.subscription.create({ data: { organisationId: o, status: "ACTIVE", source: "COMPLIMENTARY", currentPeriodStart: new Date() } });
+    await tx.subscriptionItem.create({ data: { subscriptionId: subscription.id, organisationId: o, itemId: catalogueItem.id, versionId: catalogueItem.versions[0]!.id, kind: "PLAN", code: catalogueItem.code, name: catalogueItem.name } });
+    await tx.subscriptionChange.create({ data: { subscriptionId: subscription.id, organisationId: o, action: "created", toStatus: "ACTIVE", reason: "Fixture subscription" } });
     await tx.tenantAccessGrant.create({ data: { organisationId: o, userId: tenant.userId, reason: "Test access (fixture)", expiresAt: new Date(Date.now() + 60_000), endedAt: new Date() } });
     return customer;
   }));
@@ -101,7 +108,7 @@ export async function populateEveryTable(tenant: Tenant) {
 
 // Children before parents (foreign keys are ON DELETE RESTRICT).
 const TENANT_TABLES = [
-  "OrganisationStatusChange", "OrganisationNote", "OrganisationLimitOverride", "TenantAccessGrant", "OutboxJob", "AuditLog", "LeadEvent", "Message", "Campaign", "MessageTemplate", "Appointment", "FollowUpTask",
+  "SubscriptionChange", "SubscriptionItem", "Subscription", "OrganisationStatusChange", "OrganisationNote", "OrganisationLimitOverride", "TenantAccessGrant", "OutboxJob", "AuditLog", "LeadEvent", "Message", "Campaign", "MessageTemplate", "Appointment", "FollowUpTask",
   "ConsentRecord", "CustomerTag", "Tag", "Lead", "Customer", "LeadStage", "Pipeline", "LeadSource",
   "OrganisationWorkflow", "OrganisationModule", "OrganisationProfile",
   "CustomFieldDefinition", "AutomationRule", "SourceSpend", "ChannelConfig", "WebhookEndpoint", "ApiKey",
@@ -111,12 +118,16 @@ const TENANT_TABLES = [
 /** Deletes everything the tests created, so they can run against a development database. */
 export async function cleanupTenants() {
   const userIds = [...created.userIds];
-  if (!created.organisationIds.size && !userIds.length && !created.planIds.size) return;
+  if (!created.organisationIds.size && !userIds.length && !created.planIds.size && !created.catalogueItemIds.size) return;
   await runAsSystem(() => prisma.$transaction(async (tx) => {
     // Also organisations a test user created through the API, even if the test failed before tracking them.
     const memberships = await tx.membership.findMany({ where: { userId: { in: userIds }, role: "OWNER" }, select: { organisationId: true } });
     const organisationIds = [...new Set([...created.organisationIds, ...memberships.map((m) => m.organisationId)])];
     // Audit and consent rows are append-only; the tests' role owns the tables, so it may lift that here.
+    // Subscriptions and their items are records of sales: never deleted (triggers). The tests'
+    // role owns the tables, so it lifts those triggers here, inside this one transaction.
+    await tx.$executeRawUnsafe(`ALTER TABLE "Subscription" DISABLE TRIGGER zyva_subscription_rules`);
+    await tx.$executeRawUnsafe(`ALTER TABLE "SubscriptionItem" DISABLE TRIGGER zyva_subscription_item_rules`);
     await withAppendOnlyLifted(tx, async () => {
       for (const table of TENANT_TABLES) {
         await tx.$executeRawUnsafe(`DELETE FROM "${table}" WHERE "organisationId" = ANY($1::uuid[])`, organisationIds);
@@ -133,6 +144,12 @@ export async function cleanupTenants() {
     await tx.$executeRawUnsafe(`DELETE FROM "PlatformRole" WHERE "id" = ANY($1::uuid[])`, [...created.roleIds]);
     await tx.$executeRawUnsafe(`DELETE FROM "Organisation" WHERE "id" = ANY($1::uuid[])`, organisationIds);
     await tx.$executeRawUnsafe(`DELETE FROM "Plan" WHERE "id" = ANY($1::uuid[])`, [...created.planIds]);
+    await tx.$executeRawUnsafe(`ALTER TABLE "Subscription" ENABLE TRIGGER zyva_subscription_rules`);
+    await tx.$executeRawUnsafe(`ALTER TABLE "SubscriptionItem" ENABLE TRIGGER zyva_subscription_item_rules`);
+    // Catalogue items the tests made (drafts only, so their versions can go).
+    await tx.$executeRawUnsafe(`DELETE FROM "CataloguePrice" WHERE "itemId" = ANY($1::uuid[]) AND "effectiveFrom" > now()`, [...created.catalogueItemIds]);
+    await tx.$executeRawUnsafe(`DELETE FROM "CatalogueVersion" WHERE "itemId" = ANY($1::uuid[]) AND "status" = 'DRAFT'`, [...created.catalogueItemIds]);
+    await tx.$executeRawUnsafe(`DELETE FROM "CatalogueItem" WHERE "id" = ANY($1::uuid[]) AND NOT EXISTS (SELECT 1 FROM "CatalogueVersion" v WHERE v."itemId" = "CatalogueItem"."id")`, [...created.catalogueItemIds]);
     // Account-email jobs belong to no organisation: they name the user in their payload.
     await tx.$executeRawUnsafe(`DELETE FROM "OutboxJob" WHERE "organisationId" IS NULL AND payload->>'userId' = ANY($1::text[])`, userIds);
     await tx.$executeRawUnsafe(`DELETE FROM "User" WHERE "id" = ANY($1::uuid[])`, userIds);
@@ -141,4 +158,5 @@ export async function cleanupTenants() {
   created.userIds.clear();
   created.planIds.clear();
   created.roleIds.clear();
+  created.catalogueItemIds.clear();
 }

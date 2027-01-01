@@ -479,3 +479,41 @@ marked placeholder plans and prices. Each phase needs its own go-ahead.
   - **Migration:** `20270101083613_commercial_catalogue`, with the rollback script
     `sql/rollback/20270101083613_commercial_catalogue.sql`. Rolling back drops the whole
     catalogue; nothing is sold from it yet.
+- **Sprint 5 decisions (2027-01-01).**
+  - Trials last 30 days and need no card.
+  - Payments are manual at first: trials, complimentary subscriptions, and manual payments that
+    an admin confirms. Online payment comes in Sprint 6.
+  - Existing organisations keep their limits until an admin assigns a catalogue plan.
+  - When a trial or subscription lapses, the organisation keeps its core modules and its data.
+- **5a. Subscription records (done).**
+  - **Tables:**
+    - `Subscription`: status, source, interval, period, trial end, whether to cancel at period
+      end, and the end date.
+    - `SubscriptionItem`: the plan or an extra. Each item pins the frozen catalogue version and
+      copies the code, name and price it was sold at.
+    - `SubscriptionChange`: an append-only log of who did what, and why.
+  - **State machine:**
+    - Trial can become active, expired or cancelled.
+    - Active can become past due, expired or cancelled.
+    - Past due can become active, expired or cancelled.
+    - Cancelled and expired are final.
+    - The same rules are enforced by `canTransition()` and by the trigger `zyva_subscription_rules`.
+  - **Other database rules:**
+    - At most one live subscription per organisation (partial unique index) and one current plan
+      per subscription.
+    - Subscriptions and their items are never deleted. An item can only be marked removed, once.
+    - An item's organisation must match its subscription's.
+  - **Admins (`tenants.manage`, within their scope)** can start a 30-day trial or a
+    complimentary subscription (optionally with an end date) on an active, non-placeholder plan
+    with a published version. They can add or remove modules, bundles and add-ons, and cancel
+    now or at the end of the period. Every action needs a reason and is audited.
+    - Paid (manual) subscriptions can't be started here: they start from a confirmed payment
+      (5d). The API refuses `source: MANUAL`.
+    - Extras that the plan already includes are refused, so nothing is paid for twice.
+  - **Row-level security:** an organisation can read its own subscription and items. The change
+    log, with admins' reasons, is platform-only.
+  - **Entitlements are unchanged in 5a.** Subscriptions are recorded only; 5b makes them decide
+    entitlements.
+  - **Admin console:** a Subscription panel on the organisation page.
+  - **Migration:** `20270101090529_subscriptions`, with the rollback script
+    `sql/rollback/20270101090529_subscriptions.sql` (tested).
