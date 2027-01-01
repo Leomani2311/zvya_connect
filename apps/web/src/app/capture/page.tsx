@@ -74,7 +74,7 @@ export default function CapturePage() {
       </form>
       {error && <p className="error-text">{error}</p>}
       <p className="public-note">
-        Enter a phone number or email. Please do not include medical or other sensitive health details.
+        Enter a phone number or email. Please don&apos;t include sensitive personal details, such as health, financial or identity information.
         {" "}Sending this form does not sign you up for marketing messages unless you tick the box above.
         {info?.privacyNoticeUrl && <> Read how your details are used in the <a href={info.privacyNoticeUrl} target="_blank" rel="noopener noreferrer">privacy notice</a>.</>}
       </p>

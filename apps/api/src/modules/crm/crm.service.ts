@@ -90,7 +90,7 @@ export const TRACKED_SOURCES: Record<string, string> = {
   "google-ads": "Google Ads",
   "meta-ads": "Meta Ads",
 };
-export const CAPTURE_PURPOSE = (organisation: string) => `${organisation} uses these details only to reply to your enquiry and arrange your visit.`;
+export const CAPTURE_PURPOSE = (organisation: string) => `${organisation} uses these details only to reply to your enquiry and follow up on it.`;
 export const CAPTURE_CONSENT_TEXT = (organisation: string) => `I would also like to receive offers and reminders from ${organisation} by WhatsApp, SMS or email at the details above. I can stop at any time by replying STOP.`;
 
 export async function lockContact(tx: Prisma.TransactionClient, organisationId: string, phoneNormalized: string | null, email: string | null) {
