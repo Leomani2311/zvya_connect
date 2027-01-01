@@ -44,7 +44,7 @@ export default function DashboardPage() {
       .finally(() => setLoading(false));
   }, [orgId]);
 
-  return <AppShell><div className="page-head"><div><div className="eyebrow">Workspace snapshot</div><h1>Good to have you here</h1><p className="subhead">A clear view of your customer relationships and the next steps for your team.</p></div><Link className="button" href="/customers"><Plus size={15} /> Add customer</Link></div>
+  return <AppShell><div className="page-head"><div><div className="eyebrow">Workspace snapshot</div><h1>Overview</h1><p className="subhead">A clear view of your customer relationships and the next steps for your team.</p></div><Link className="button" href="/customers"><Plus size={15} /> Add customer</Link></div>
     {error && <div className="error-box" role="alert">{error}</div>}
     {templated && waiting > 0 && <div className="panel setup-strip">
       <span className="onb-option-icon"><Zap size={16} /></span>
