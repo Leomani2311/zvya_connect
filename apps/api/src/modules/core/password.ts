@@ -32,7 +32,18 @@ async function limited<T>(work: () => Promise<T>): Promise<T> {
 }
 
 export const hashPassword = (password: string) => limited(() => argon2.hash(password, OPTIONS));
-export const verifyPassword = (hash: string, password: string) => limited(() => argon2.verify(hash, password));
+/**
+ * A stored value that isn't an Argon2 hash (an account with no usable password, or bad data) fails
+ * the check instead of throwing. It still costs one real verify, so timing doesn't reveal it.
+ */
+let decoy: Promise<string> | undefined;
+export async function verifyPassword(hash: string, password: string): Promise<boolean> {
+  // argon2 throws TypeError for a value it can't parse; that is a failed check, not a server error.
+  if (typeof hash === "string" && hash.startsWith("$argon2")) return limited(() => argon2.verify(hash, password)).catch((e) => { if (e instanceof TypeError) return false; throw e; });
+  const stand = await (decoy ??= hashPassword(`decoy-${Math.random()}`));
+  await limited(() => argon2.verify(stand, password));
+  return false;
+}
 
 /** For tests and the memory measurement: how many hashes are running and waiting right now. */
 export const passwordHashLoad = () => ({ running, waiting: waiting.length, limit });

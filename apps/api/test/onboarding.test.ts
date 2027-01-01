@@ -188,7 +188,14 @@ describe("wizard: catalogue, autosave and resume", () => {
     assert.equal(catalogue.modules.length, 15);
     const healthcare = catalogue.industries.find((i: any) => i.key === "healthcare");
     assert.deepEqual(healthcare.categories.find((c: any) => c.key === "healthcare_clinic").template, { key: "healthcare_clinic", name: "Clinic", tailored: true });
-    assert.equal(healthcare.categories.find((c: any) => c.key === "healthcare_hospital").template.key, "general_business");
+    // Admins can link categories to templates, so compare with what's stored rather than assuming the seed.
+    const linked = await runAsSystem(() => prisma.businessCategory.findMany({ where: { industry: { key: "healthcare" }, active: true }, select: { key: true, template: { select: { key: true, active: true } } } }));
+    for (const stored of linked) {
+      const shown = healthcare.categories.find((c: any) => c.key === stored.key).template;
+      if (stored.template?.active) assert.deepEqual([shown.key, shown.tailored], [stored.template.key, true], stored.key);
+      else assert.deepEqual([shown.key, shown.tailored], ["general_business", false], `${stored.key} falls back to the default`);
+    }
+    assert.ok(linked.some((c) => !c.template), "at least one category uses the default template");
   });
 
   test("answers are saved as the user goes and come back on the next visit; only to their owner", async () => {
