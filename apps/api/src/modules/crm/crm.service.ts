@@ -16,6 +16,7 @@ const CustomerInput = z.object({
   phone: z.string().trim().max(32).optional().nullable(),
   email: z.email().trim().max(320).optional().nullable(),
   city: z.string().trim().max(100).optional().nullable(),
+  companyName: z.string().trim().max(200).optional().nullable().transform((v) => (v === "" ? null : v)),
   source: z.string().trim().max(80).optional().nullable(),
   preferredChannel: z.enum(["WHATSAPP", "EMAIL", "SMS", "PHONE"]).optional().nullable(),
   branchId: z.uuid().optional().nullable(),

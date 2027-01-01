@@ -199,6 +199,7 @@ export class KnowledgeService {
     const data = parse(DraftInput, input);
     const k = await readPublished(this.db.client, ctx.organisationId);
     if (!k || (!k.about.trim() && !k.products.length)) throw new BadRequestException({ code: "KNOWLEDGE_EMPTY", message: k ? "Add what your business does, or what it offers, in Company knowledge and publish it first" : "Publish Company knowledge first: AI drafts use only what is published" });
+    if (data.productId && !k.products.some((p) => p.id === data.productId)) throw new BadRequestException({ code: "KNOWLEDGE_MISSING", message: "That product isn't in your published Company knowledge" });
     await this.claimDraft(ctx, data);
     let draft: Draft;
     try { draft = await drafter(DRAFT_SYSTEM, draftPrompt(k, data)); }
@@ -213,7 +214,8 @@ export class KnowledgeService {
     const body = draft.body.trim();
     const unknown = unknownPlaceholders(body, subject);
     const needs = { booking_link: k.bookingLink, website: k.website, phone: k.phone } as Record<string, string | null>;
-    const empty = ["booking_link", "website", "phone"].filter((p) => !needs[p] && new RegExp(`\\{\\{\\s*${p}\\s*\\}\\}`).test(body + subject));
+    needs.product_name = data.productId ?? null;
+    const empty = ["booking_link", "website", "phone", "product_name"].filter((p) => !needs[p] && new RegExp(`\\{\\{\\s*${p}\\s*\\}\\}`).test(body + subject));
     if (!body || body.length > BODY_LIMIT[data.channel] || unknown.length || empty.length || /\[[^\]]{1,40}\]/.test(body)) {
       this.log.warn({ msg: "unusable AI draft", organisationId: ctx.organisationId, length: body.length, unknown, empty });
       throw new BadGatewayException({ code: "DRAFT_UNUSABLE", message: "The draft didn't follow the rules for templates. Try again, or rephrase what the message is for." });

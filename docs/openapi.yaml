@@ -1437,7 +1437,7 @@ paths:
         "4XX": { $ref: "#/components/responses/Error" }
   /organisations/{organisationId}/messaging/templates:
     get:
-      summary: "Message templates"
+      summary: "Message templates (?sendable=true: published WhatsApp, email and SMS only)"
       tags: ["messaging"]
       security: 
         - session: []
@@ -1448,7 +1448,7 @@ paths:
         "2XX": { description: OK }
         "4XX": { $ref: "#/components/responses/Error" }
     post:
-      summary: "Create a template"
+      summary: "Create a template (published at once unless publish: false)"
       tags: ["messaging"]
       security: 
         - session: []
@@ -1458,9 +1458,84 @@ paths:
       responses:
         "2XX": { description: OK }
         "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/messaging/templates/preview:
+    post:
+      summary: "Fill a template for a sample or real customer; nothing is sent"
+      tags: ["messaging"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Read-only roles are refused."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
   /organisations/{organisationId}/messaging/templates/{templateId}:
+    get:
+      summary: "One template, with its unpublished edits (draft)"
+      tags: ["messaging"]
+      security: 
+        - session: []
+      description: "Requires an active membership."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: templateId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    put:
+      summary: "Save edits (basedOn: its revision; 409 TEMPLATE_CHANGED)"
+      tags: ["messaging"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `campaigns.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: templateId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
     delete:
-      summary: "Archive a template"
+      summary: "Delete (archive) a template; its name can be used again"
+      tags: ["messaging"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `campaigns.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: templateId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/messaging/templates/{templateId}/publish:
+    post:
+      summary: "Publish (basedOn; 409 TEMPLATE_PUBLISHED, TEMPLATE_IN_USE)"
+      tags: ["messaging"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `campaigns.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: templateId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/messaging/templates/{templateId}/discard:
+    post:
+      summary: "Drop unpublished edits (basedOn)"
+      tags: ["messaging"]
+      security: 
+        - session: []
+      description: "Requires an active membership. Permission: `campaigns.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+        - { name: templateId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/messaging/templates/{templateId}/duplicate:
+    post:
+      summary: "Copy as a new draft"
       tags: ["messaging"]
       security: 
         - session: []

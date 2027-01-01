@@ -1,6 +1,7 @@
 import { SESv2Client, SendEmailCommand } from "@aws-sdk/client-sesv2";
 
-export type SendRequest = { to: string; subject?: string | null; body: string; providerTemplate?: string | null; language: string; params: string[] };
+/** `html`: the HTML part of a rich-text email (body is then its plain-text part). */
+export type SendRequest = { to: string; subject?: string | null; body: string; html?: string; providerTemplate?: string | null; language: string; params: string[] };
 export type SendResult = { providerMessageId: string };
 export class ProviderError extends Error {}
 
@@ -9,7 +10,7 @@ export async function sendSesEmail(sender: string, req: SendRequest): Promise<Se
   const ses = new SESv2Client({ region: process.env.AWS_REGION ?? "ap-south-1" });
   const out = await ses.send(new SendEmailCommand({
     FromEmailAddress: sender, Destination: { ToAddresses: [req.to] },
-    Content: { Simple: { Subject: { Data: req.subject || "Message from your clinic", Charset: "UTF-8" }, Body: { Text: { Data: req.body, Charset: "UTF-8" } } } },
+    Content: { Simple: { Subject: { Data: req.subject || "Message from your clinic", Charset: "UTF-8" }, Body: { Text: { Data: req.body, Charset: "UTF-8" }, ...(req.html ? { Html: { Data: req.html, Charset: "UTF-8" } } : {}) } } },
   })).catch((e: Error) => { throw new ProviderError(`SES: ${e.message}`); });
   return { providerMessageId: out.MessageId ?? "" };
 }

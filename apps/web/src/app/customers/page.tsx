@@ -19,7 +19,7 @@ export default function CustomersPage() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [showForm, setShowForm] = useState(false);
-  const [form, setForm] = useState({ fullName: "", phone: "", email: "", city: "", source: "Manual entry" });
+  const [form, setForm] = useState({ fullName: "", phone: "", email: "", city: "", companyName: "", source: "Manual entry" });
   const [fieldDefs, setFieldDefs] = useState<FieldDef[]>([]);
   const [fieldValues, setFieldValues] = useState<FieldValues>({});
   useEffect(() => { if (orgId) api<FieldDef[]>(`/organisations/${orgId}/custom-fields?entity=CUSTOMER`).then(setFieldDefs).catch(() => undefined); }, [orgId]);
@@ -54,8 +54,8 @@ export default function CustomersPage() {
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); setBusy(true); setError("");
     try {
-      await api(`/organisations/${orgId}/customers`, { method: "POST", body: JSON.stringify({ ...form, phone: form.phone || null, email: form.email || null, city: form.city || null, customFields: fieldValues }) }); setFieldValues({});
-      setForm({ fullName: "", phone: "", email: "", city: "", source: "Manual entry" }); setShowForm(false); await load();
+      await api(`/organisations/${orgId}/customers`, { method: "POST", body: JSON.stringify({ ...form, phone: form.phone || null, email: form.email || null, city: form.city || null, companyName: form.companyName || null, customFields: fieldValues }) }); setFieldValues({});
+      setForm({ fullName: "", phone: "", email: "", city: "", companyName: "", source: "Manual entry" }); setShowForm(false); await load();
     } catch (e) { setError(e instanceof Error ? e.message : "Unable to add customer"); }
     finally { setBusy(false); }
   }
@@ -73,6 +73,7 @@ export default function CustomersPage() {
       <Field label="Phone" value={form.phone} onChange={(value) => setForm({ ...form, phone: value })} />
       <Field label="Email" value={form.email} type="email" onChange={(value) => setForm({ ...form, email: value })} />
       <Field label="City" value={form.city} onChange={(value) => setForm({ ...form, city: value })} />
+      <Field label="Company (optional)" value={form.companyName} onChange={(value) => setForm({ ...form, companyName: value })} />
       <CustomFieldInputs defs={fieldDefs} values={fieldValues} onChange={setFieldValues} />
       <div className="form-actions"><button className="button" disabled={busy}>{busy ? "Saving…" : "Save customer"}</button><button type="button" className="button secondary" onClick={() => setShowForm(false)}>Cancel</button></div>
       <p className="form-hint">A new enquiry does not automatically mean the customer has consented to marketing.</p>

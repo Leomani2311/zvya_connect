@@ -25,7 +25,7 @@ export default function CampaignsPage() {
 
   const load = useCallback(async () => {
     if (!orgId) return;
-    const [t, s, c] = await Promise.all([api<Template[]>(`/organisations/${orgId}/messaging/templates`), api<Source[]>(`/organisations/${orgId}/lead-sources`), api<Campaign[]>(`/organisations/${orgId}/campaigns`)]);
+    const [t, s, c] = await Promise.all([api<Template[]>(`/organisations/${orgId}/messaging/templates?sendable=true`), api<Source[]>(`/organisations/${orgId}/lead-sources`), api<Campaign[]>(`/organisations/${orgId}/campaigns`)]);
     setTemplates(t); setSources(s); setCampaigns(c); setForm((f) => ({ ...f, templateId: f.templateId || t[0]?.id || "" }));
   }, [orgId]);
   useEffect(() => { void load().catch((e) => setError(e.message)); }, [load]);
@@ -52,7 +52,7 @@ export default function CampaignsPage() {
   return <AppShell section="Campaigns">
     <div className="page-head"><div><div className="eyebrow">Marketing</div><h1>Campaigns</h1><p className="subhead">Send a template to a group of customers. Everyone is checked against their consent first; people who have not opted in, or who opted out, are skipped automatically.</p></div></div>
     {error && <div className="error-box" role="alert" style={{ marginBottom: 14 }}>{error}</div>}
-    {!templates.length ? <div className="panel"><div className="empty"><div className="empty-icon"><Megaphone size={17} /></div><strong>Add a template first</strong><p>Set up a channel and a message template in <Link className="customer-link" href="/settings/messaging">Messaging settings</Link>.</p></div></div> :
+    {!templates.length ? <div className="panel"><div className="empty"><div className="empty-icon"><Megaphone size={17} /></div><strong>Add a template first</strong><p>Set up a channel in <Link className="customer-link" href="/settings/messaging">Messaging</Link> and publish a WhatsApp, email or SMS template in <Link className="customer-link" href="/settings/templates">Templates</Link>.</p></div></div> :
     <form className="panel" style={{ marginBottom: 16 }} onSubmit={start}>
       <div className="form-grid">
         <div className="field"><label htmlFor="c-name">Campaign name</label><input id="c-name" required maxLength={120} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="e.g. December check-up camp" /></div>

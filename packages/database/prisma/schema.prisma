@@ -459,6 +459,8 @@ model Customer {
   email             String?         @db.VarChar(320)
   emailNormalized   String?         @db.VarChar(320)
   city              String?         @db.VarChar(100)
+  /// The company the customer works for, when they buy for a business ({{company_name}}).
+  companyName       String?         @db.VarChar(200)
   preferredChannel  ConsentChannel?
   source            String?         @db.VarChar(80)
   status            CustomerStatus  @default(PROSPECT)
@@ -806,16 +808,54 @@ model ChannelConfig {
   @@unique([organisationId, channel])
 }
 
+/// Where a template is used. WhatsApp, email and SMS are sent by ZyvaConnect; LinkedIn messages
+/// and call scripts are copied out by a person (LinkedIn does not allow automated messaging).
+enum TemplateChannel {
+  WHATSAPP
+  EMAIL
+  SMS
+  LINKEDIN
+  CALL
+}
+
+enum TemplateStage {
+  INTRODUCTION
+  ICEBREAKER
+  FOLLOW_UP
+  CLOSING
+}
+
+enum TemplateStatus {
+  /// Never published: cannot be sent or used in a campaign.
+  DRAFT
+  /// The columns hold the published text; unpublished edits wait in `draft`.
+  PUBLISHED
+}
+
 model MessageTemplate {
   id               String         @id @default(uuid()) @db.Uuid
   organisationId   String         @db.Uuid
   name             String         @db.VarChar(120)
-  channel          ConsentChannel
+  channel          TemplateChannel
   purpose          MessagePurpose
+  stage            TemplateStage?
   subject          String?        @db.VarChar(200)
-  /// Text with {{first_name}}, {{full_name}}, {{business_name}}, {{booking_link}}, {{website}},
-  /// {{phone}} placeholders ({{clinic_name}} is kept as an older name for {{business_name}}).
+  /// Text with placeholders (PLACEHOLDERS in apps/api knowledge.ts); {{clinic_name}} is kept as an
+  /// older name for {{business_name}}. With richText (email only), a small markdown subset.
   body             String         @db.Text
+  richText         Boolean        @default(false)
+  /// How AI should write or adapt messages from this template.
+  aiInstructions   String         @default("") @db.VarChar(1000)
+  /// The Company knowledge product that {{product_name}} names (looked up in the published knowledge).
+  productId        String?        @db.Uuid
+  status           TemplateStatus @default(PUBLISHED)
+  /// Unpublished edits to a published template (TemplateContent in apps/api templates.ts).
+  draft            Json?
+  /// Increases with every save, so two people cannot overwrite each other.
+  revision         Int            @default(1)
+  /// 1, 2, 3 ... with each publish; 0 while never published.
+  publishedVersion Int            @default(1)
+  publishedAt      DateTime?
   /// Approved WhatsApp template name (required to start WhatsApp conversations)
   providerTemplate String?        @db.VarChar(120)
   language         String         @default("en") @db.VarChar(10)

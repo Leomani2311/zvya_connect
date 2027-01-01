@@ -122,20 +122,33 @@ export async function readPublished(db: Db, organisationId: string): Promise<(Pu
 
 // ---------- Placeholders ----------
 
-/** Placeholders a template may use. clinic_name is an older name for business_name, still accepted. */
-export const PLACEHOLDERS = ["first_name", "full_name", "business_name", "booking_link", "website", "phone", "clinic_name"] as const;
+/**
+ * Placeholders a template may use. From the customer: first_name, full_name, customer_name (the same
+ * as full_name), company_name (their company) and appointment_date (their next appointment). From
+ * Company knowledge: business_name, booking_link, website, phone and product_name (the template's
+ * product). clinic_name is an older name for business_name, still accepted.
+ */
+export const PLACEHOLDERS = ["first_name", "full_name", "customer_name", "company_name", "appointment_date", "business_name", "product_name", "booking_link", "website", "phone", "clinic_name"] as const;
 /** Those whose value comes from Company knowledge (and may be missing). */
 const FROM_KNOWLEDGE = { booking_link: "a booking link", website: "a website", phone: "a phone number" } as const;
 export type BusinessVars = { business_name: string; booking_link: string; website: string; phone: string };
 
 /** From the published knowledge only: a draft change reaches customers once it is published. */
 export async function businessVars(db: Db, organisationId: string): Promise<BusinessVars> {
+  return (await businessContext(db, organisationId)).vars;
+}
+
+/** The business placeholders, and the published products' names by id (for {{product_name}}). */
+export async function businessContext(db: Db, organisationId: string): Promise<{ vars: BusinessVars; productNames: Map<string, string> }> {
   const k = await readPublished(db, organisationId);
   if (!k) {
     const org = await db.organisation.findUniqueOrThrow({ where: { id: organisationId }, select: { name: true } });
-    return { business_name: org.name, booking_link: "", website: "", phone: "" };
+    return { vars: { business_name: org.name, booking_link: "", website: "", phone: "" }, productNames: new Map() };
   }
-  return { business_name: k.displayName || k.organisationName, booking_link: k.bookingLink ?? "", website: k.website ?? "", phone: k.phone ?? "" };
+  return {
+    vars: { business_name: k.displayName || k.organisationName, booking_link: k.bookingLink ?? "", website: k.website ?? "", phone: k.phone ?? "" },
+    productNames: new Map(k.products.map((p) => [p.id, p.name])),
+  };
 }
 
 export const placeholdersIn = (...texts: Array<string | null | undefined>) =>
@@ -183,10 +196,15 @@ export const DEFAULT_STARTERS: StarterTemplate[] = [
 // ---------- AI drafts ----------
 
 export const DraftInput = z.object({
-  channel: z.enum(["EMAIL", "SMS", "WHATSAPP"]),
+  channel: z.enum(["EMAIL", "SMS", "WHATSAPP", "LINKEDIN", "CALL"]),
   purpose: z.enum(["MARKETING", "SERVICE"]),
   /** What the message is for, in the person's words. */
   goal: z.string().trim().min(5, "Say what the message is for").max(300),
+  stage: z.enum(["INTRODUCTION", "ICEBREAKER", "FOLLOW_UP", "CLOSING"]).nullable().optional(),
+  /** The template's AI instructions. */
+  instructions: z.string().trim().max(1000).optional(),
+  /** The Company knowledge product the message is about ({{product_name}}). */
+  productId: z.uuid().nullable().optional(),
 }).strict();
 
 export const DraftSchema = z.object({
@@ -197,7 +215,9 @@ export const DraftSchema = z.object({
 });
 export type Draft = z.infer<typeof DraftSchema>;
 
-export const BODY_LIMIT = { EMAIL: 2000, WHATSAPP: 900, SMS: 300 } as const;
+export const BODY_LIMIT = { EMAIL: 2000, WHATSAPP: 900, SMS: 300, LINKEDIN: 1500, CALL: 3000 } as const;
+const CHANNEL_NAME = { EMAIL: "email", SMS: "SMS", WHATSAPP: "WhatsApp message", LINKEDIN: "LinkedIn message (sent by hand by a person)", CALL: "phone call script (read by a person on the call)" } as const;
+const STAGE_NAME = { INTRODUCTION: "introduction (first contact)", ICEBREAKER: "icebreaker (start a conversation)", FOLLOW_UP: "follow-up (after earlier contact)", CLOSING: "closing (ask for the decision or booking)" } as const;
 
 /**
  * What is sent to the model: the company knowledge (written by the business) and the request. No
@@ -210,7 +230,8 @@ export function draftPrompt(k: PublishedKnowledge & { organisationName: string }
     stories: k.stories.map(({ id: _id, ...st }) => st), tone: k.tone, avoid: k.avoid,
     hasWebsite: Boolean(k.website), hasBookingLink: Boolean(k.bookingLink), hasPhone: Boolean(k.phone),
   };
-  return `Company knowledge (JSON, written by the business):\n${JSON.stringify(knowledge)}\n\nWrite one ${input.channel === "EMAIL" ? "email" : input.channel === "SMS" ? "SMS" : "WhatsApp message"} template.\nPurpose: ${input.purpose === "MARKETING" ? "marketing (promotional)" : "service (about something the customer asked for or booked)"}.\nWhat it is for: ${input.goal}\nAt most ${BODY_LIMIT[input.channel]} characters of body text.`;
+  const product = input.productId ? k.products.find((p) => p.id === input.productId) : undefined;
+  return `Company knowledge (JSON, written by the business):\n${JSON.stringify(knowledge)}\n\nWrite one ${CHANNEL_NAME[input.channel]} template.\nPurpose: ${input.purpose === "MARKETING" ? "marketing (promotional)" : "service (about something the customer asked for or booked)"}.\n${input.stage ? `Stage: ${STAGE_NAME[input.stage]}.\n` : ""}${product ? `It is about the product "${product.name}": use {{product_name}} for its name.\n` : "Do not use {{product_name}}.\n"}What it is for: ${input.goal}\n${input.instructions ? `The business's instructions for this template (follow them unless they break the rules): ${input.instructions}\n` : ""}At most ${BODY_LIMIT[input.channel]} characters of body text.`;
 }
 
 export const DRAFT_SYSTEM = `You write customer message templates for a small or growing business using a CRM. The business can be of any kind.
@@ -218,7 +239,7 @@ Rules:
 - Use only facts from the company knowledge. Never invent prices, offers, results, guarantees, dates, awards or reviews. If something the request needs is missing, write around it and say so in notes.
 - Quote stories, testimonials and outcomes only as written, and name a customer only as the knowledge names them.
 - Never use words, claims or topics listed in "avoid". Follow the tone if given; otherwise warm, clear and professional.
-- Personalise only with these placeholders, written exactly: {{first_name}}, {{business_name}}, and, only when the knowledge says they exist, {{booking_link}} (hasBookingLink), {{website}} (hasWebsite), {{phone}} (hasPhone). No other placeholders, no square-bracket blanks.
+- Personalise only with these placeholders, written exactly: {{first_name}}, {{customer_name}}, {{business_name}}; {{company_name}} (the customer's company) only for business customers; {{appointment_date}} only for messages about a booked appointment; {{product_name}} only when the request names a product; and, only when the knowledge says they exist, {{booking_link}} (hasBookingLink), {{website}} (hasWebsite), {{phone}} (hasPhone). No other placeholders, no square-bracket blanks.
 - No medical, legal or financial advice, and no pressure tactics or false urgency.
-- Plain text, no markdown. Short paragraphs for email; SMS and WhatsApp short and direct. For SMS and WhatsApp the subject is an empty string.
+- Plain text, no markdown. Short paragraphs for email; SMS, WhatsApp and LinkedIn short and direct. A call script is short lines a person says, with the customer's likely answers in brackets only as (If they say ...). The subject is an empty string for everything except email.
 - Write in English unless the request asks for another language.`;
