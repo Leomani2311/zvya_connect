@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Bell, Blocks, BookOpen, Building2, Plus, CalendarClock, ChartNoAxesCombined, Kanban, ListPlus, CheckSquare, Check, ChevronDown, ChevronRight, ChevronsUpDown, ContactRound, LayoutDashboard, LogOut, Menu, ScrollText, Search, Settings2, Share2, ShieldCheck, UsersRound, X, Zap, Megaphone, MapPinned, MessageSquare, Plug, Target, CreditCard, FileText } from "lucide-react";
+import { Bell, Blocks, BookOpen, Building2, Plus, CalendarClock, ChartNoAxesCombined, Kanban, ListPlus, CheckSquare, Check, ChevronDown, ChevronRight, ChevronsUpDown, ContactRound, LayoutDashboard, LogOut, Menu, ScrollText, Search, Settings2, Share2, ShieldCheck, UsersRound, X, Zap, Megaphone, MapPinned, MessageSquare, MessageSquareHeart, Plug, Target, CreditCard, FileText } from "lucide-react";
 import { FormEvent, ReactNode, useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { Logo, OrgMark, useOrgLogo } from "@/components/logo";
@@ -11,7 +11,7 @@ import { moduleOn, selectOrganisation, useWorkspace } from "@/lib/workspace";
 type Me = { user: { id: string; fullName: string; email?: string }; organisations: Array<{ role: string; organisation: { id: string; name: string } }>; platformAccess?: unknown };
 /** Navigation entries that belong to a module (business templates); hidden while the module is off. */
 type NavItem = { label: string; href: string; icon: typeof Bell; module?: string; prefix?: boolean };
-type Counts = { openTasks: number; overdueTasks: number };
+type Counts = { openTasks: number; overdueTasks: number; newFeedback?: { count: number; low: number } };
 
 const nav: NavItem[] = [
   { label: "Overview", href: "/dashboard", icon: LayoutDashboard },
@@ -36,6 +36,7 @@ const manage: NavItem[] = [
   { label: "Messaging", href: "/settings/messaging", icon: MessageSquare, module: "communication" },
   { label: "Integrations", href: "/settings/integrations", icon: Plug, module: "integrations" },
   { label: "Lead capture", href: "/settings/lead-capture", icon: Share2, prefix: true },
+  { label: "Customer feedback", href: "/settings/feedback", icon: MessageSquareHeart },
   { label: "Plan & billing", href: "/settings/billing", icon: CreditCard },
   { label: "Audit log", href: "/audit", icon: ScrollText },
   { label: "Settings", href: "/settings", icon: Settings2 },
@@ -145,7 +146,7 @@ export function AppShell({ children, section = "Overview" }: { children: ReactNo
   }
 
   const crumbs = crumbsFor(pathname, section);
-  const alerts = counts?.overdueTasks ?? 0;
+  const alerts = (counts?.overdueTasks ?? 0) + (counts?.newFeedback?.low ?? 0);
 
   return <div className={`app-frame ${sidebarOpen ? "sidebar-open" : ""}`}>
     <div className="sidebar-backdrop" onClick={() => setSidebarOpen(false)} aria-hidden="true" />
@@ -209,7 +210,8 @@ export function AppShell({ children, section = "Overview" }: { children: ReactNo
             {menu === "notifications" && <div className="dropdown" role="menu">
               <div className="dropdown-head">Notifications</div>
               {counts === null ? <div className="dropdown-empty">Loading…</div>
-                : counts.overdueTasks || counts.openTasks ? <>
+                : counts.overdueTasks || counts.openTasks || counts.newFeedback?.count ? <>
+                  {(counts.newFeedback?.count ?? 0) > 0 && <Link role="menuitem" className="dropdown-item" href="/settings/feedback"><span className={`dot ${counts.newFeedback!.low ? "amber" : "blue"}`} /><span><strong>{counts.newFeedback!.count} new feedback answer{counts.newFeedback!.count === 1 ? "" : "s"}</strong><small>{counts.newFeedback!.low ? `${counts.newFeedback!.low} low rating${counts.newFeedback!.low === 1 ? "" : "s"} this week` : "This week"}</small></span></Link>}
                   {counts.overdueTasks > 0 && <Link role="menuitem" className="dropdown-item" href="/tasks"><span className="dot amber" /><span><strong>{counts.overdueTasks} overdue follow-up{counts.overdueTasks === 1 ? "" : "s"}</strong><small>Past their due time</small></span></Link>}
                   <Link role="menuitem" className="dropdown-item" href="/tasks"><span className="dot blue" /><span><strong>{counts.openTasks} open follow-up{counts.openTasks === 1 ? "" : "s"}</strong><small>Waiting for your team</small></span></Link>
                 </>

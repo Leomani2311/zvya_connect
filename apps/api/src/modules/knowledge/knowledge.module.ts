@@ -14,7 +14,7 @@ import { TenantGuard } from "../core/tenant.guard.js";
 import { parse } from "../core/validation.js";
 import { TemplateDefinition } from "../onboarding/template-definition.js";
 import {
-  BODY_LIMIT, COMPANY_SIZES, DEFAULT_STARTERS, DRAFT_SYSTEM, DraftInput, DraftSchema, draftPrompt, KNOWLEDGE_LIMITS, KnowledgeInput, PLACEHOLDERS,
+  BODY_LIMIT, COMPANY_SIZES, DEFAULT_STARTERS, FEEDBACK_STARTER, DRAFT_SYSTEM, DraftInput, DraftSchema, draftPrompt, KNOWLEDGE_LIMITS, KnowledgeInput, PLACEHOLDERS,
   ProductInput, ProductUpdate, PublishInput, readDraft, readPublished, snapshot, StoryInput, StoryUpdate, unknownPlaceholders,
   type Draft, type StarterTemplate,
 } from "./knowledge.js";
@@ -271,7 +271,8 @@ export class KnowledgeService {
     if (profile) {
       const version = await runAsSystem(() => prisma.businessTemplateVersion.findUnique({ where: { id: profile.templateVersionId }, select: { definition: true } }));
       const parsed = TemplateDefinition.safeParse(version?.definition);
-      if (parsed.success && parsed.data.messageTemplates.length) return parsed.data.messageTemplates;
+      // The feedback request is offered with every business template's starters.
+      if (parsed.success && parsed.data.messageTemplates.length) return parsed.data.messageTemplates.some((t) => t.key === FEEDBACK_STARTER.key) ? parsed.data.messageTemplates : [...parsed.data.messageTemplates, FEEDBACK_STARTER];
     }
     return DEFAULT_STARTERS;
   }

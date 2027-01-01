@@ -1,6 +1,6 @@
 import { markFirstContact } from "../crm/first-contact.js";
 import { BadRequestException, ConflictException, Inject, Injectable, Logger, NotFoundException, Optional } from "@nestjs/common";
-import { randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { hostname } from "node:os";
 import { z } from "zod";
 import { Prisma, runAsSystem, type ChannelConfig, type ConsentChannel, type MessagePurpose, type MessageStatus } from "@zyva/database";
@@ -28,7 +28,13 @@ type Template = { id: string; purpose: MessagePurpose; subject: string | null; b
 /** What Company knowledge gives a template: business placeholders and published product names. */
 type Business = { vars: BusinessVars; productNames: Map<string, string> };
 /** Per customer: their company and next appointment, when the template uses them. */
-type CustomerVars = { company_name?: string; appointment_date?: string };
+type CustomerVars = { company_name?: string; appointment_date?: string; feedback_link?: string };
+/** What the stored copy of a message shows instead of a live feedback link. */
+const FEEDBACK_LINK_STORED = "[feedback link]";
+/** How long a feedback link works. */
+export const FEEDBACK_LINK_DAYS = 30;
+export const feedbackLink = (requestId: string, token: string) => `${process.env.WEB_ORIGIN ?? "http://localhost:3000"}/feedback?id=${requestId}&t=${encodeURIComponent(token)}`;
+class FeedbackRace extends Error {}
 const PAGE = 1000;
 const campaignLeaseSeconds = () => Number(process.env.CAMPAIGN_LEASE_SECONDS ?? 120);
 const campaignSendGapMs = () => Number(process.env.CAMPAIGN_SEND_GAP_MS ?? 100);
@@ -238,7 +244,7 @@ export class MessagingService {
     const person = customer ?? { id: "", fullName: SAMPLE_CUSTOMER.fullName, companyName: SAMPLE_CUSTOMER.companyName };
     const personVars = customer
       ? (await this.customerVars(ctx.organisationId, [customer], needs)).get(customer.id) ?? {}
-      : { company_name: SAMPLE_CUSTOMER.companyName, appointment_date: formatAppointment(new Date(Date.now() + 2 * 86_400_000), await this.orgTimeZone(ctx.organisationId)) };
+      : { company_name: SAMPLE_CUSTOMER.companyName, appointment_date: formatAppointment(new Date(Date.now() + 2 * 86_400_000), await this.orgTimeZone(ctx.organisationId)), feedback_link: `${process.env.WEB_ORIGIN ?? "http://localhost:3000"}/feedback?id=sample` };
     const vars = this.vars(person, business, template, personVars);
     const missing = [
       ...missingKnowledge(business.vars, template.body, template.subject).map((m) => `Company knowledge has no ${m.replace(/^an? /, "")}`),
@@ -308,7 +314,7 @@ export class MessagingService {
     first_name: customer.fullName.split(/\s+/)[0] ?? customer.fullName, full_name: customer.fullName, customer_name: customer.fullName,
     ...business.vars, clinic_name: business.vars.business_name,
     product_name: template.productId ? business.productNames.get(template.productId) ?? "" : "",
-    company_name: extra.company_name ?? customer.companyName ?? "", appointment_date: extra.appointment_date ?? "",
+    company_name: extra.company_name ?? customer.companyName ?? "", appointment_date: extra.appointment_date ?? "", feedback_link: extra.feedback_link ?? "",
   });
 
   private business = (organisationId: string): Promise<Business> => businessContext(this.db.client, organisationId);
@@ -397,8 +403,45 @@ export class MessagingService {
       this.db.client.channelConfig.findUnique({ where: { organisationId_channel: { organisationId, channel: message.channel } } }),
     ]);
     const consent = customer ? (await this.latestConsent(organisationId, message.channel, [customer.id])).get(customer.id) : undefined;
-    const personVars = customer && message.template ? (await this.customerVars(organisationId, [customer], customerNeeds(message.template.body, message.template.subject))).get(customer.id) : undefined;
-    await this.sendMessage(message, message.template, customer, org, consent, config, personVars);
+    const needs = message.template ? customerNeeds(message.template.body, message.template.subject) : null;
+    let personVars = customer && needs ? (await this.customerVars(organisationId, [customer], needs)).get(customer.id) : undefined;
+    // A feedback request's link carries a one-time token, sealed on the request until this send.
+    const feedback = needs?.feedback ? await this.db.client.feedbackRequest.findFirst({ where: { organisationId, messageId }, select: { id: true, tokenEnc: true } }) : null;
+    if (feedback?.tokenEnc) personVars = { ...personVars, feedback_link: feedbackLink(feedback.id, decryptSecret("feedback-token", feedback.tokenEnc)) };
+    try { await this.sendMessage(message, message.template, customer, org, consent, config, personVars); }
+    finally { if (feedback) await this.db.client.feedbackRequest.updateMany({ where: { id: feedback.id }, data: { tokenEnc: null } }); }
+  }
+
+  /**
+   * Feedback sweep: queues the email for one due request, or says why it was skipped. The link token is
+   * made here; only its hash stays once the email has gone. Returns the request's new status.
+   */
+  async queueFeedback(organisationId: string, requestId: string, templateId: string): Promise<{ status: "SENT" } | { status: "SKIPPED"; reason: string }> {
+    const request = await this.db.client.feedbackRequest.findFirst({ where: { organisationId, id: requestId, status: "SCHEDULED" } });
+    if (!request) return { status: "SKIPPED", reason: "Already handled" };
+    const [template, customer, biz] = await Promise.all([
+      this.db.client.messageTemplate.findFirst({ where: { organisationId, id: templateId, archivedAt: null } }),
+      this.db.client.customer.findFirst({ where: { organisationId, id: request.customerId, deletedAt: null }, select: RECIPIENT }),
+      this.business(organisationId),
+    ]);
+    if (!template || template.status !== "PUBLISHED" || template.channel !== "EMAIL" || !customerNeeds(template.body, template.subject).feedback) return { status: "SKIPPED", reason: "The feedback email template is missing, unpublished or has no {{feedback_link}}" };
+    if (!customer) return { status: "SKIPPED", reason: "Customer was deleted" };
+    const consent = (await this.latestConsent(organisationId, "EMAIL", [customer.id])).get(customer.id);
+    const check = this.eligibility(customer, "EMAIL", template.purpose, consent);
+    if (!check.eligible) return { status: "SKIPPED", reason: check.reason };
+    const config = await this.db.client.channelConfig.findUnique({ where: { organisationId_channel: { organisationId, channel: "EMAIL" } } });
+    if (!config?.active) return { status: "SKIPPED", reason: this.notSetUp("EMAIL") };
+    const token = randomBytes(32).toString("base64url");
+    const vars = this.vars(customer, biz, template, { feedback_link: FEEDBACK_LINK_STORED });
+    await this.db.client.$transaction(async (tx) => {
+      const message = await tx.message.create({ data: { organisationId, customerId: customer.id, templateId: template.id, channel: "EMAIL", purpose: template.purpose, toAddress: check.to, body: this.bodyText(template, vars), sentByUserId: null } });
+      const claimed = await tx.feedbackRequest.updateMany({ where: { id: requestId, status: "SCHEDULED" }, data: {
+        status: "SENT", sentAt: new Date(), messageId: message.id, tokenHash: createHash("sha256").update(token).digest("hex"), tokenEnc: encryptSecret("feedback-token", token), expiresAt: new Date(Date.now() + FEEDBACK_LINK_DAYS * 86_400_000),
+      } });
+      if (!claimed.count) throw new FeedbackRace();
+      await enqueue(tx, [{ type: "message.send", organisationId, payload: { messageId: message.id } }]);
+    }).catch((e) => { if (!(e instanceof FeedbackRace)) throw e; });
+    return { status: "SENT" };
   }
 
   /**
@@ -429,7 +472,9 @@ export class MessagingService {
     const { text, params } = render(template.body, vars);
     const rich = message.channel === "EMAIL" && template.richText;
     const plain = rich ? emailText(text) : text;
-    const claimed = await this.db.client.message.updateMany({ where: { id: message.id, status: "QUEUED", sendStartedAt: null }, data: { sendStartedAt: new Date(), toAddress: check.to, body: plain } });
+    // The stored copy never holds a live feedback link.
+    const stored = personVars.feedback_link ? (rich ? emailText : (t: string) => t)(render(template.body, { ...vars, feedback_link: FEEDBACK_LINK_STORED }).text) : plain;
+    const claimed = await this.db.client.message.updateMany({ where: { id: message.id, status: "QUEUED", sendStartedAt: null }, data: { sendStartedAt: new Date(), toAddress: check.to, body: stored } });
     if (!claimed.count) return null;
     const req: SendRequest = { to: check.to, subject: template.subject ? render(template.subject, vars).text : null, body: plain, ...(rich ? { html: emailHtml(text) } : {}), providerTemplate: template.providerTemplate, language: template.language, params };
     try {

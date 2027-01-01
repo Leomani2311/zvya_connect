@@ -172,6 +172,8 @@ model Organisation {
   placesConnection     PlacesConnection?
   prospectLists        ProspectList[]
   prospects            Prospect[]
+  feedbackSettings     FeedbackSettings?
+  feedbackRequests     FeedbackRequest[]
   invoices             Invoice[]
   refunds              Refund[]
   creditNotes          CreditNote[]
@@ -2185,4 +2187,80 @@ model Prospect {
   @@unique([listId, placeId])
   @@index([organisationId, placeId])
   @@index([organisationId, listId, status])
+}
+
+enum FeedbackTrigger {
+  LEAD_WON
+  LEAD_LOST
+  APPOINTMENT_COMPLETED
+  FOLLOW_UP_DONE
+}
+
+enum FeedbackStatus {
+  /// Waiting for its send time.
+  SCHEDULED
+  /// The email was queued; waiting for the customer.
+  SENT
+  /// Not sent: no email, opted out, asked recently, or the close was undone. See skipReason.
+  SKIPPED
+  ANSWERED
+}
+
+/// How a business asks customers for feedback after something closes. Off until turned on.
+model FeedbackSettings {
+  organisationId          String       @id @db.Uuid
+  enabled                 Boolean      @default(false)
+  /// The SERVICE email template sent; it must contain {{feedback_link}}.
+  templateId              String?      @db.Uuid
+  leadWon                 Boolean      @default(true)
+  leadWonDelayHours       Int          @default(24)
+  appointmentCompleted    Boolean      @default(true)
+  appointmentDelayHours   Int          @default(2)
+  leadLost                Boolean      @default(false)
+  leadLostDelayHours      Int          @default(24)
+  followUpDone            Boolean      @default(false)
+  followUpDelayHours      Int          @default(24)
+  /// A customer is asked at most once in this many days.
+  cooldownDays            Int          @default(30)
+  /// Ratings at or below this create a follow-up to call the customer.
+  lowRatingMax            Int          @default(3)
+  /// Shown to customers who rate 4 or 5 (e.g. the Google review link).
+  reviewUrl               String?      @db.VarChar(500)
+  updatedAt               DateTime     @updatedAt
+  organisation            Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+}
+
+/// One request for feedback, from the close that caused it to the customer's answer.
+model FeedbackRequest {
+  id             String          @id @default(uuid()) @db.Uuid
+  organisationId String          @db.Uuid
+  customerId     String          @db.Uuid
+  trigger        FeedbackTrigger
+  leadId         String?         @db.Uuid
+  appointmentId  String?         @db.Uuid
+  taskId         String?         @db.Uuid
+  status         FeedbackStatus  @default(SCHEDULED)
+  sendAt         DateTime
+  sentAt         DateTime?
+  skipReason     String?         @db.VarChar(200)
+  messageId      String?         @db.Uuid
+  /// SHA-256 of the link token. The token itself is sealed in tokenEnc only until the email is sent.
+  tokenHash      String?         @unique @db.Char(64)
+  tokenEnc       String?         @db.Text
+  expiresAt      DateTime?
+  rating         Int?
+  comment        String?         @db.VarChar(2000)
+  answeredAt     DateTime?
+  /// The follow-up created for a low rating.
+  followUpTaskId String?         @db.Uuid
+  createdAt      DateTime        @default(now())
+  organisation   Organisation    @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+
+  @@unique([organisationId, id])
+  @@unique([trigger, leadId])
+  @@unique([appointmentId])
+  @@unique([taskId])
+  @@index([status, sendAt])
+  @@index([organisationId, customerId, createdAt])
+  @@index([organisationId, answeredAt])
 }

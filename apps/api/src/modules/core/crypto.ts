@@ -18,8 +18,10 @@ import { createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes } f
  */
 // "job-token": one-time links (verification, reset, invitation) inside queued email jobs. They expire
 // within 7 days, so secrets:reencrypt skips them: keep a retired key in ENCRYPTION_KEYS_PREVIOUS that long.
+// "feedback-token": a feedback link token, kept only until its email is sent (FeedbackRequest.tokenEnc);
+// secrets:reencrypt skips it, like job-token.
 // "maps-api-key": a business's own Google Maps Platform key, for prospecting (PlacesConnection.keyEnc).
-export type SecretPurpose = "mfa-secret" | "webhook-secret" | "channel-credentials" | "job-token" | "maps-api-key";
+export type SecretPurpose = "mfa-secret" | "webhook-secret" | "channel-credentials" | "job-token" | "maps-api-key" | "feedback-token";
 
 const VERSION = "v2";
 const KEY_ID = /^[a-z0-9-]{1,16}$/;

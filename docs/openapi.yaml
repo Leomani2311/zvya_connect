@@ -1696,6 +1696,74 @@ paths:
       responses:
         "2XX": { description: OK }
         "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/feedback:
+    get:
+      summary: "Customer feedback answers, newest first (?days, ?rating=low|high, ?customerId, ?cursor), with totals: sent, answered, response rate, average and 1-5 distribution"
+      tags: ["feedback"]
+      security: 
+        - session: []
+      description: "Requires an active membership and the `customerFeedback` feature."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/feedback/settings:
+    get:
+      summary: "Feedback request settings (defaults until saved)"
+      tags: ["feedback"]
+      security: 
+        - session: []
+      description: "Requires an active membership and the `customerFeedback` feature."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    put:
+      summary: "Save feedback settings: enabled, templateId (a published email template with {{feedback_link}}; FEEDBACK_TEMPLATE_INVALID), each trigger and its delay in hours, cooldownDays, lowRatingMax, reviewUrl (https)"
+      tags: ["feedback"]
+      security: 
+        - session: []
+      description: "Requires an active membership and the `customerFeedback` feature. Permission: `settings.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /organisations/{organisationId}/feedback/template:
+    post:
+      summary: "Add and publish the \"How did we do?\" email template, or return it if present (FEEDBACK_TEMPLATE_DRAFT, TEMPLATE_NAME_TAKEN)"
+      tags: ["feedback"]
+      security: 
+        - session: []
+      description: "Requires an active membership and the `customerFeedback` feature. Permission: `settings.manage`."
+      parameters:
+        - { name: organisationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /public/feedback/{requestId}:
+    get:
+      summary: "The customer's feedback page: business name, first name, state OPEN | ANSWERED | EXPIRED (?t=token; FEEDBACK_LINK_INVALID)"
+      tags: ["feedback"]
+      security: []
+      description: "Public: the one-time token in the emailed link identifies the request."
+      parameters:
+        - { name: requestId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+    post:
+      summary: "Answer { t, rating 1-5, comment? }; a low rating creates a follow-up; a 4-5 rating returns the review link (FEEDBACK_ALREADY_ANSWERED, FEEDBACK_LINK_EXPIRED)"
+      tags: ["feedback"]
+      security: []
+      description: "Public: the one-time token in the emailed link identifies the request."
+      parameters:
+        - { name: requestId, in: path, required: true, schema: { type: string } }
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
   /organisations/{organisationId}/ad-leads:
     get:
       summary: "Ad platform connections (Google Ads): status, lead count, last lead and test; never the key"

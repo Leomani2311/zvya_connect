@@ -39,7 +39,7 @@ export class ReportsService {
     const created = { gte: from, lt: to };
     const leadWhere = { organisationId, deletedAt: null, createdAt: created };
 
-    const [bySourceStatus, byOwnerStatus, spends, apptByStatus, taskStats, funnelRows, daily, firstContact, lostReasons] = await Promise.all([
+    const [bySourceStatus, byOwnerStatus, spends, apptByStatus, taskStats, funnelRows, daily, firstContact, lostReasons, feedbackSent, feedbackRatings] = await Promise.all([
       this.db.client.lead.groupBy({ by: ["source", "status"], where: leadWhere, _count: { _all: true } }),
       this.db.client.lead.groupBy({ by: ["assignedUserId", "status"], where: leadWhere, _count: { _all: true } }),
       this.db.client.sourceSpend.findMany({ where: { organisationId, month: { gte: new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth(), 1)), lt: to } } }),
@@ -83,6 +83,8 @@ export class ReportsService {
         WHERE l."organisationId" = ${organisationId}::uuid AND l."deletedAt" IS NULL AND l."createdAt" >= ${from} AND l."createdAt" < ${to}
         GROUP BY l.id, l."createdAt"`,
       this.db.client.lead.groupBy({ by: ["lostReasonCode"], where: { ...leadWhere, status: "LOST" }, _count: { _all: true } }),
+      this.db.client.feedbackRequest.count({ where: { organisationId, status: { in: ["SENT", "ANSWERED"] }, sentAt: created } }),
+      this.db.client.feedbackRequest.groupBy({ by: ["rating"], where: { organisationId, status: "ANSWERED", answeredAt: created }, _count: { _all: true } }),
     ]);
 
     // ---- Totals and per-source performance (one pass over grouped rows)
@@ -155,6 +157,13 @@ export class ReportsService {
       followUps: { completed: Number(tasks.completed), completedOnTime: pct(Number(tasks.on_time), Number(tasks.completed)), overdueNow: Number(tasks.overdue_open) },
       // Why leads of the period were lost; "NOT_RECORDED" covers leads lost before reasons were asked.
       lostReasons: lostReasons.map((r) => ({ reason: r.lostReasonCode ?? "NOT_RECORDED", leads: r._count._all })).sort((a, b) => b.leads - a.leads),
+      // Customer feedback requested and answered in the period (1-5 stars).
+      feedback: (() => {
+        const answered = feedbackRatings.reduce((n, r) => n + r._count._all, 0);
+        const stars = feedbackRatings.reduce((n, r) => n + (r.rating ?? 0) * r._count._all, 0);
+        return { sent: feedbackSent, answered, responseRate: pct(answered, feedbackSent), average: answered ? Math.round((stars / answered) * 10) / 10 : null,
+          distribution: [1, 2, 3, 4, 5].map((s) => ({ stars: s, count: feedbackRatings.find((r) => r.rating === s)?._count._all ?? 0 })) };
+      })(),
     };
   }
 

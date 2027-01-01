@@ -1,5 +1,6 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from "@nestjs/common";
 import { z } from "zod";
+import { cancelFeedback, scheduleFeedback } from "../feedback/feedback.js";
 import { runAsSystem, setDbContext, type LeadStatus, type Prisma, type StageOutcome } from "@zyva/database";
 import { organisationFeatures } from "../core/features.js";
 import { assertWithinLimit } from "../core/limits.js";
@@ -371,7 +372,8 @@ export class CrmService {
 
   async dashboard(organisationId: string) {
     const waitingWhere = { organisationId, deletedAt: null, status: "OPEN" as const, firstContactAt: null };
-    const [customers, openLeads, openTasks, overdueTasks, waitingFirstContact, waiting] = await Promise.all([
+    const week = new Date(Date.now() - 7 * 86_400_000);
+    const [customers, openLeads, openTasks, overdueTasks, waitingFirstContact, waiting, feedback, lowMax] = await Promise.all([
       this.db.client.customer.count({ where: { organisationId, deletedAt: null } }),
       this.db.client.lead.count({ where: { organisationId, deletedAt: null, status: "OPEN" } }),
       this.db.client.followUpTask.count({ where: { organisationId, status: "OPEN" } }),
@@ -380,8 +382,13 @@ export class CrmService {
       // The longest-waiting recent enquiries (last 30 days), so the oldest forgotten ones don't crowd the list.
       this.db.client.lead.findMany({ where: { ...waitingWhere, createdAt: { gte: new Date(Date.now() - 30 * 24 * 3600_000) } }, orderBy: { createdAt: "asc" }, take: 6,
         select: { id: true, source: true, createdAt: true, customer: { select: { id: true, fullName: true } }, assignedUser: { select: { fullName: true } } } }),
+      // Customer feedback answered in the last 7 days, for the notification bell.
+      this.db.client.feedbackRequest.groupBy({ by: ["rating"], where: { organisationId, status: "ANSWERED", answeredAt: { gte: week } }, _count: { _all: true } }),
+      this.db.client.feedbackSettings.findUnique({ where: { organisationId }, select: { lowRatingMax: true } }),
     ]);
-    return { customers, openLeads, openTasks, overdueTasks, waitingFirstContact, waiting, attribution: "Counts are current records; conversion attribution is not included." };
+    const low = lowMax?.lowRatingMax ?? 3;
+    const newFeedback = { count: feedback.reduce((n, r) => n + r._count._all, 0), low: feedback.filter((r) => (r.rating ?? 0) <= low).reduce((n, r) => n + r._count._all, 0) };
+    return { customers, openLeads, openTasks, overdueTasks, waitingFirstContact, waiting, newFeedback, attribution: "Counts are current records; conversion attribution is not included." };
   }
 
   async listCustomers(organisationId: string, query: Record<string, string | undefined>) {
@@ -642,6 +649,11 @@ export class CrmService {
       if (data.assignedUserId !== undefined && data.assignedUserId !== current.assignedUserId) events.push({ organisationId, leadId: id, actorUserId, eventType: "ASSIGNED", fromValue: current.assignedUserId, toValue: data.assignedUserId });
       if (status !== current.status) events.push({ organisationId, leadId: id, actorUserId, eventType: "STATUS_CHANGED", fromValue: current.status, toValue: status });
       if (events.length) await tx.leadEvent.createMany({ data: events });
+      if (status !== current.status) {
+        if (status === "CONVERTED") await scheduleFeedback(tx, organisationId, "LEAD_WON", updated.customerId, { leadId: id });
+        else if (status === "LOST") await scheduleFeedback(tx, organisationId, "LEAD_LOST", updated.customerId, { leadId: id });
+        if (current.status !== "OPEN") await cancelFeedback(tx, organisationId, { leadId: id }, status === "OPEN" ? "The lead was reopened" : "The lead's outcome changed");
+      }
       if (stage.id !== current.stageId) {
         const after = await this.automation.run(tx, ctx, "LEAD_STAGE_CHANGED", { ...updated, pipelineId: stage.pipelineId }, { toStageId: stage.id });
         Object.assign(updated, { assignedUserId: after.assignedUserId, priority: after.priority, teamCategoryId: after.teamCategoryId });
@@ -708,7 +720,15 @@ export class CrmService {
     ]);
     if (!existing) throw new NotFoundException();
     return this.db.client.$transaction(async (tx) => {
+      const before = await tx.followUpTask.findUniqueOrThrow({ where: { id }, select: { status: true } });
       const task = await tx.followUpTask.update({ where: { id }, data: { ...data, ...(data.status === "COMPLETED" ? { completedAt: new Date() } : data.status ? { completedAt: null } : {}) } });
+      if (data.status && data.status !== before.status) {
+        // Follow-ups that answer a low rating don't ask for feedback again.
+        const fromFeedback = await tx.feedbackRequest.findFirst({ where: { organisationId, followUpTaskId: id }, select: { id: true } });
+        const customerId = task.customerId ?? (task.leadId ? (await tx.lead.findFirst({ where: { organisationId, id: task.leadId }, select: { customerId: true } }))?.customerId : null);
+        if (data.status === "COMPLETED" && customerId && !fromFeedback) await scheduleFeedback(tx, organisationId, "FOLLOW_UP_DONE", customerId, { taskId: id });
+        if (before.status === "COMPLETED") await cancelFeedback(tx, organisationId, { taskId: id }, "The follow-up was reopened");
+      }
       await this.audit.record(ctx, { action: "task.updated", objectType: "FollowUpTask", objectId: id, metadata: { fields: changedFields(data) } }, tx);
       return task;
     });

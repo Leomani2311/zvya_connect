@@ -128,7 +128,7 @@ export async function readPublished(db: Db, organisationId: string): Promise<(Pu
  * Company knowledge: business_name, booking_link, website, phone and product_name (the template's
  * product). clinic_name is an older name for business_name, still accepted.
  */
-export const PLACEHOLDERS = ["first_name", "full_name", "customer_name", "company_name", "appointment_date", "business_name", "product_name", "booking_link", "website", "phone", "clinic_name"] as const;
+export const PLACEHOLDERS = ["first_name", "full_name", "customer_name", "company_name", "appointment_date", "business_name", "product_name", "booking_link", "website", "phone", "feedback_link", "clinic_name"] as const;
 /** Those whose value comes from Company knowledge (and may be missing). */
 const FROM_KNOWLEDGE = { booking_link: "a booking link", website: "a website", phone: "a phone number" } as const;
 export type BusinessVars = { business_name: string; booking_link: string; website: string; phone: string };
@@ -178,6 +178,10 @@ export const StarterTemplate = z.object({
 export type StarterTemplate = z.infer<typeof StarterTemplate>;
 
 /** Used when the business template has none of its own: neutral, for any kind of business. */
+/** The customer feedback request (Settings → Customer feedback). Offered with every starter list. */
+export const FEEDBACK_STARTER: StarterTemplate = { key: "feedback_request", name: "How did we do?", channel: "EMAIL", purpose: "SERVICE", language: "en",
+  subject: "How did we do, {{first_name}}?",
+  body: "Hi {{first_name}},\n\nThank you for choosing {{business_name}}. We'd love to know how it went: it takes less than a minute.\n\nRate your experience: {{feedback_link}}\n\nYour answer goes straight to our team and helps us do better.\n\n{{business_name}}" };
 export const DEFAULT_STARTERS: StarterTemplate[] = [
   { key: "welcome_enquiry", name: "Thanks for your enquiry", channel: "EMAIL", purpose: "SERVICE", language: "en",
     subject: "Thanks for getting in touch with {{business_name}}",
@@ -191,6 +195,7 @@ export const DEFAULT_STARTERS: StarterTemplate[] = [
   { key: "win_back", name: "We'd love to see you again", channel: "EMAIL", purpose: "MARKETING", language: "en",
     subject: "It's been a while, {{first_name}}",
     body: "Hi {{first_name}},\n\nIt's been a while since we last heard from you at {{business_name}}. If there's anything we can help with, we'd be glad to.\n\nBook a time here: {{booking_link}}\n\n{{business_name}}" },
+  FEEDBACK_STARTER,
 ];
 
 // ---------- AI drafts ----------

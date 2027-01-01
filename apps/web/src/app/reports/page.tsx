@@ -1,7 +1,9 @@
 "use client";
+import Link from "next/link";
 
 import { useCallback, useEffect, useState } from "react";
 import { AppShell } from "@/components/app-shell";
+import { Stars } from "@/components/stars";
 import { FunnelBars, TrendChart } from "@/components/trend-chart";
 import { api } from "@/lib/api";
 import { useOrganisationId } from "@/lib/use-organisation";
@@ -16,6 +18,7 @@ type Summary = {
   appointments: { booked: number; completed: number; noShow: number; showRate: number | null };
   followUps: { completed: number; completedOnTime: number | null; overdueNow: number };
   lostReasons?: Array<{ reason: string; leads: number }>;
+  feedback?: { sent: number; answered: number; responseRate: number | null; average: number | null; distribution: Array<{ stars: number; count: number }> };
 };
 const LOST_LABEL: Record<string, string> = {
   PRICE: "Price", TIMING: "Not the right time", COMPETITOR: "Chose someone else", NO_RESPONSE: "Stopped responding",
@@ -119,6 +122,14 @@ export default function ReportsPage() {
         </section>
         <AiInsights orgId={orgId} days={days} pipelineId={pipelineId} />
       </div>
+
+      <section className="panel report-section">
+        <div className="panel-heading"><div><div className="panel-title">Customer feedback</div><div className="panel-description">Ratings from customers after a close, in this period.</div></div><Link className="toolbar-link" href="/settings/feedback">Settings and answers</Link></div>
+        {data.feedback?.sent ? <div className="feedback-report">
+          <div><div className="metric-value">{data.feedback.average ?? "—"}</div>{data.feedback.average !== null && <Stars value={data.feedback.average} size={16} />}<div className="metric-note">{data.feedback.answered} of {data.feedback.sent} answered ({rate(data.feedback.responseRate)})</div></div>
+          <ul className="star-bars wide">{[...data.feedback.distribution].reverse().map((d) => <li key={d.stars}><span>{d.stars}</span><span className="star-bar"><span style={{ width: `${data.feedback!.answered ? (d.count / data.feedback!.answered) * 100 : 0}%` }} /></span><span>{d.count}</span></li>)}</ul>
+        </div> : <p className="muted">No feedback requests sent in this period. Turn them on in <Link className="customer-link" href="/settings/feedback">Customer feedback</Link>.</p>}
+      </section>
     </>}
   </AppShell>;
 }

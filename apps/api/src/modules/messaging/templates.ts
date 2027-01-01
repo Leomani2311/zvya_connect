@@ -70,11 +70,12 @@ export function render(text: string, vars: Record<string, string>, keepMissing =
 /** What a template needs from the customer: the placeholders that may have no value for one of them. */
 export function customerNeeds(...texts: Array<string | null | undefined>) {
   const used = placeholdersIn(...texts);
-  return { company: used.includes("company_name"), appointment: used.includes("appointment_date") };
+  return { company: used.includes("company_name"), appointment: used.includes("appointment_date"), feedback: used.includes("feedback_link") };
 }
 
 /** Why a customer cannot get this template, or null. */
-export function customerMissing(needs: ReturnType<typeof customerNeeds>, vars: { company_name?: string; appointment_date?: string }) {
+export function customerMissing(needs: ReturnType<typeof customerNeeds>, vars: { company_name?: string; appointment_date?: string; feedback_link?: string }) {
+  if (needs.feedback && !vars.feedback_link) return "A feedback template is sent automatically after a close, not by hand";
   if (needs.company && !vars.company_name) return "No company name for this customer";
   if (needs.appointment && !vars.appointment_date) return "No upcoming appointment for this customer";
   return null;

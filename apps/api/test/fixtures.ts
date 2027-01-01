@@ -120,6 +120,8 @@ export async function populateEveryTable(tenant: Tenant) {
     await tx.placesConnection.create({ data: { organisationId: o, keyEnc: "sealed-test-value", keyHint: "0000" } });
     const prospectList = await tx.prospectList.create({ data: { organisationId: o, name: `List ${tag}` } });
     await tx.prospect.create({ data: { organisationId: o, listId: prospectList.id, placeId: `ChIJfixture${tag}` } });
+    await tx.feedbackSettings.create({ data: { organisationId: o } });
+    await tx.feedbackRequest.create({ data: { organisationId: o, customerId: customer.id, trigger: "LEAD_WON", leadId: lead.id, sendAt: new Date(Date.now() + 86_400_000) } });
     await tx.organisationLogo.create({ data: { organisationId: o, contentType: "image/png", data: new Uint8Array(png), byteSize: png.length, sha256: createHash("sha256").update(png).digest("hex") } });
     await tx.knowledgePublication.create({ data: { organisationId: o, version: 1, revision: 3, content: { displayName: null, industry: "", companySize: null, linkedin: null, about: `${tenant.label} sells things`, details: "", customers: "", faqs: [], tone: "", avoid: "", website: null, bookingLink: null, phone: null,
       products: [{ id: product.id, name: product.name, description: "", price: "", valueProposition: "", painPoints: product.painPoints, features: [] }],

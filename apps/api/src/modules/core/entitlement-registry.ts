@@ -32,6 +32,7 @@ export const FEATURE_ENTRIES = {
   importExport: { type: "feature", label: "Import and export", description: "CSV import and export of customers", enforced: true, keepWhenLapsed: true },
   leadCapture: { type: "feature", label: "Website enquiry form", description: "Public lead-capture form and QR code", enforced: true },
   openApi: { type: "feature", label: "Open API", description: "API keys for other systems to create and read leads", enforced: true },
+  customerFeedback: { type: "feature", label: "Customer feedback", description: "Feedback emails after a close, a rating page for customers, and follow-ups for low ratings", enforced: true },
   prospecting: { type: "feature", label: "Prospecting", description: "Find businesses on Google Maps, save them to lists and turn them into leads", enforced: true },
 } as const satisfies Record<string, Feature>;
 

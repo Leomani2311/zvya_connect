@@ -1,6 +1,7 @@
 import { markFirstContact } from "../crm/first-contact.js";
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from "@nestjs/common";
 import { z } from "zod";
+import { cancelFeedback, scheduleFeedback } from "../feedback/feedback.js";
 import type { AppointmentStatus, Prisma } from "@zyva/database";
 import { AuditService, changedFields } from "../core/audit.service.js";
 import { DatabaseService } from "../core/database.service.js";
@@ -137,6 +138,8 @@ export class AppointmentsService {
       } });
       const reminderTaskId = await this.syncReminder(tx, updated, current.customer.fullName);
       if (reminderTaskId !== updated.reminderTaskId) updated = await tx.appointment.update({ where: { id }, data: { reminderTaskId } });
+      if (data.status === "COMPLETED" && current.status !== "COMPLETED") await scheduleFeedback(tx, organisationId, "APPOINTMENT_COMPLETED", current.customerId, { appointmentId: id });
+      if (current.status === "COMPLETED" && data.status && data.status !== "COMPLETED") await cancelFeedback(tx, organisationId, { appointmentId: id }, "The appointment is no longer completed");
       // A no-show gets a follow-up task so the team re-engages the customer.
       if (data.status === "NO_SHOW" && current.status !== "NO_SHOW") {
         await tx.followUpTask.create({ data: {
