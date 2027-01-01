@@ -2,9 +2,10 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Bell, Blocks, BookOpen, Building2, Plus, CalendarClock, ChartNoAxesCombined, Kanban, ListPlus, CheckSquare, ChevronDown, ChevronRight, ContactRound, HeartPulse, LayoutDashboard, LogOut, Menu, ScrollText, Search, Settings2, Share2, ShieldCheck, UsersRound, X, Zap, Megaphone, MessageSquare, Plug, Target, CreditCard, FileText } from "lucide-react";
+import { Bell, Blocks, BookOpen, Building2, Plus, CalendarClock, ChartNoAxesCombined, Kanban, ListPlus, CheckSquare, ChevronDown, ChevronRight, ContactRound, LayoutDashboard, LogOut, Menu, ScrollText, Search, Settings2, Share2, ShieldCheck, UsersRound, X, Zap, Megaphone, MessageSquare, Plug, Target, CreditCard, FileText } from "lucide-react";
 import { FormEvent, ReactNode, useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
+import { Logo, OrgMark } from "@/components/logo";
 import { moduleOn, selectOrganisation, useWorkspace } from "@/lib/workspace";
 
 type Me = { user: { id: string; fullName: string; email?: string }; organisations: Array<{ role: string; organisation: { id: string; name: string } }>; platformAccess?: unknown };
@@ -145,12 +146,12 @@ export function AppShell({ children, section = "Overview" }: { children: ReactNo
     <div className="sidebar-backdrop" onClick={() => setSidebarOpen(false)} aria-hidden="true" />
     <aside className="sidebar" aria-label="Main navigation">
       <div className="brand">
-        <span className="brand-mark"><HeartPulse size={17} /></span><span className="brand-name">zyva connect</span>
+        <Logo size={26} />
         <button className="icon-button sidebar-close" aria-label="Close menu" onClick={() => setSidebarOpen(false)}><X size={17} /></button>
       </div>
 
       <div className="sidebar-workspace">
-        <span className="workspace-badge">{(currentOrganisation?.name ?? "W").charAt(0).toUpperCase()}</span>
+        <OrgMark name={currentOrganisation?.name ?? ""} size={24} />
         <div className="workspace-text">
           <span className="workspace-label">Workspace</span>
           {me && (me.organisations.length > 1 || canCreateOrganisation)

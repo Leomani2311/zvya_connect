@@ -1,10 +1,10 @@
 import type { ReactNode } from "react";
-import { HeartPulse } from "lucide-react";
+import { Logo } from "@/components/logo";
 
-/** Brand panel for the sign-in screens: pastel gradient with the copy on a glass card. */
+/** Brand panel for the sign-in screens. */
 export function AuthAside({ title, text, points }: { title: ReactNode; text: string; points?: string[] }) {
   return <aside className="login-aside">
-    <div className="brand"><span className="brand-mark"><HeartPulse size={18} /></span><span className="brand-name">zyva connect</span></div>
+    <div className="brand"><Logo size={28} /></div>
     <div className="login-copy">
       <h1>{title}</h1>
       <p>{text}</p>

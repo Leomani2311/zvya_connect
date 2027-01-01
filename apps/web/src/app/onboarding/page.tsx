@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, Bot, Check, CheckCircle2, HeartPulse, Loader2, Lock, LogOut, RotateCcw, Sparkles, UsersRound, Zap } from "lucide-react";
+import { ArrowLeft, ArrowRight, Bot, Check, CheckCircle2, Loader2, Lock, LogOut, RotateCcw, Sparkles, UsersRound, Zap } from "lucide-react";
+import { Logo } from "@/components/logo";
 import { api } from "@/lib/api";
 import { selectOrganisation } from "@/lib/workspace";
 import { CatalogIcon } from "@/components/catalog-icon";
@@ -269,7 +270,7 @@ export default function OnboardingPage() {
 
   return <main className="onb">
     <header className="onb-top">
-      <div className="onb-brand"><span className="brand-mark"><HeartPulse size={16} /></span><span>zyva connect</span></div>
+      <div className="onb-brand"><Logo size={24} /></div>
       <div className="onb-save" aria-live="polite">{save === "saving" ? <><Loader2 className="spin" size={13} /> Saving</> : save === "saved" ? <><Check size={13} /> Saved</> : save === "error" ? <span className="onb-save-error">Not saved, retrying on your next change</span> : null}</div>
       {hasWorkspace ? <Link className="onb-exit" href="/dashboard"><ArrowLeft size={14} /> Back to workspace</Link> : <button className="onb-exit" onClick={() => void signOut()}><LogOut size={14} /> Sign out</button>}
     </header>

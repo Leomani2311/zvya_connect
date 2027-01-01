@@ -5,6 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { createContext, ReactNode, useContext, useEffect, useState } from "react";
 import { Activity, Building2, ChartNoAxesCombined, LayoutTemplate, ListChecks, LogOut, Menu, ScrollText, Settings2, ShieldCheck, Store, Tags, UsersRound, X } from "lucide-react";
 import { api } from "@/lib/api";
+import { Logo } from "@/components/logo";
 
 export type PlatformAdmin = {
   user: { id: string; fullName: string; email: string };
@@ -76,7 +77,7 @@ export function PlatformShell({ title, eyebrow, actions, permission, children }:
       <div className="sidebar-backdrop" onClick={() => setOpen(false)} aria-hidden="true" />
       <aside className="sidebar" aria-label="Admin console navigation">
         <div className="brand">
-          <span className="brand-mark platform-mark"><ShieldCheck size={17} /></span><span className="brand-name">zyva admin</span>
+          <Logo size={26} variant="admin" />
           <button className="icon-button sidebar-close" aria-label="Close menu" onClick={() => setOpen(false)}><X size={17} /></button>
         </div>
         <div className="sidebar-workspace"><span className="workspace-badge">Z</span><div className="workspace-text"><span className="workspace-label">Console</span><span className="workspace-name">Platform administration</span></div></div>

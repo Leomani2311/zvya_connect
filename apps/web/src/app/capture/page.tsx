@@ -1,6 +1,6 @@
 "use client";
 import { FormEvent, useEffect, useState } from "react";
-import { HeartPulse } from "lucide-react";
+import { OrgMark } from "@/components/logo";
 import { api } from "@/lib/api";
 
 type FormInfo = { name: string; privacyNoticeUrl: string | null; purpose: string; consentText: string };
@@ -45,7 +45,7 @@ export default function CapturePage() {
   }
 
   return <main className="public-capture"><section className="public-card">
-    <div className="public-brand"><HeartPulse size={17} /> {info?.name ?? "Zyva Connect"}</div>
+    <div className="public-brand"><OrgMark name={info?.name ?? "Zyva Connect"} size={28} /> {info?.name ?? "Zyva Connect"}</div>
     {done ? <>
       <h1>Thanks for reaching out</h1>
       <p className="muted">Your enquiry has been sent to {info?.name ?? "the organisation"}.</p>
