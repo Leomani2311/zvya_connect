@@ -3,7 +3,7 @@
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { LogOut, Monitor, ShieldCheck } from "lucide-react";
 import { AppShell } from "@/components/app-shell";
-import { AccountTabs } from "@/components/account-tabs";
+import { SettingsHeader } from "@/components/account-tabs";
 import { api } from "@/lib/api";
 
 type Me = { user: { email: string; mfaEnabled: boolean; recoveryCodesLeft: number } };
@@ -63,7 +63,7 @@ export default function SecurityPage() {
   });
 
   return <AppShell section="Security">
-    <AccountTabs description="Your password, two-step verification and where you are signed in." />
+    <SettingsHeader area="account" description="Your password, two-step verification and where you are signed in." />
     {error && <div className="error-box" role="alert" style={{ marginBottom: 14 }}>{error}</div>}
     {notice && <div className="success-text" role="status" style={{ marginBottom: 14 }}>{notice}</div>}
     {recoveryCodes && <section className="panel" style={{ marginBottom: 16 }}>

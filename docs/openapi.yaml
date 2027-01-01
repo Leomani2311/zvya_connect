@@ -229,6 +229,24 @@ paths:
       responses:
         "2XX": { description: OK }
         "4XX": { $ref: "#/components/responses/Error" }
+    patch:
+      summary: "Change the signed-in person's own name"
+      tags: ["auth"]
+      security: 
+        - session: []
+      description: "Body (JSON): fullName (2-180 characters). The email is not changed here. Refused (403) while a platform admin is supporting an organisation. Audited as user.profile_updated."
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
+  /auth/me/organisations:
+    get:
+      summary: "Every organisation the signed-in person belongs to (active or invited), with their role, permissions and admin access (full, partial or none)"
+      tags: ["auth"]
+      security: 
+        - session: []
+      responses:
+        "2XX": { description: OK }
+        "4XX": { $ref: "#/components/responses/Error" }
   /invitations/lookup:
     post:
       summary: "Describe an invitation from its token (organisation, email, whether a password must be set)"

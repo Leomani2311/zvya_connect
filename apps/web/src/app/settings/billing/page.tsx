@@ -3,7 +3,7 @@
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { Check, CreditCard, FileText, Mail, RotateCw } from "lucide-react";
 import { AppShell } from "@/components/app-shell";
-import { AccountTabs } from "@/components/account-tabs";
+import { SettingsHeader } from "@/components/account-tabs";
 import { api } from "@/lib/api";
 import { useOrganisationId } from "@/lib/use-organisation";
 
@@ -49,7 +49,7 @@ export default function BillingPage() {
   const renewal = data?.storefront?.paymentsAvailable ? renewable(data) : null;
 
   return <AppShell section="Plan & billing">
-    <AccountTabs description="Your subscription, what you are using, invoices and the plans available." />
+    <SettingsHeader area="workspace" description="Your subscription, what you are using, invoices and the plans available." />
     {error && <div className="error-box" role="alert" style={{ marginBottom: 14 }}>{/permission/i.test(error) ? "Only people who manage billing can see this page. Ask your workspace owner." : error}</div>}
     {!data && !error && <div className="panel" role="status">Loading…</div>}
     {data && <>

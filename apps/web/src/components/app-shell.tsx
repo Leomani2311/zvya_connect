@@ -2,8 +2,8 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Bell, Blocks, BookOpen, Building2, Plus, CalendarClock, ChartNoAxesCombined, Kanban, ListPlus, CheckSquare, Check, ChevronDown, ChevronRight, ChevronsUpDown, ContactRound, Inbox, LayoutDashboard, LogOut, Menu, ScrollText, Search, Settings2, Share2, ShieldCheck, UsersRound, X, Zap, Megaphone, MapPinned, MessageSquare, MessageSquareHeart, Plug, Target, CreditCard, FileText, Briefcase, TrendingUp, Library, Workflow, LayoutGrid, Settings as Cog, type LucideIcon } from "lucide-react";
-import { ACCOUNT_TABS } from "@/components/account-tabs";
+import { Bell, Blocks, BookOpen, Building2, Plus, CalendarClock, ChartNoAxesCombined, Kanban, ListPlus, CheckSquare, Check, ChevronDown, ChevronRight, ChevronsUpDown, ContactRound, Inbox, LayoutDashboard, LogOut, Menu, ScrollText, Search, Settings2, Share2, ShieldCheck, UsersRound, X, Zap, Megaphone, MapPinned, MessageSquare, MessageSquareHeart, Plug, Target, CreditCard, FileText, Briefcase, TrendingUp, Library, Workflow, LayoutGrid, Settings as Cog, UserRound, Building, type LucideIcon } from "lucide-react";
+import { settingsCrumbs } from "@/components/account-tabs";
 import { FormEvent, ReactNode, useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { Logo, OrgMark, useOrgLogo } from "@/components/logo";
@@ -66,8 +66,8 @@ const CRUMB_WORDS: Record<string, string> = { ai: "AI", maps: "Google Maps" };
 
 /** Breadcrumb trail from the URL, using the navigation labels. */
 function crumbsFor(pathname: string, section: string) {
-  const account = ACCOUNT_TABS.find((t) => t.href === pathname);
-  if (account) return ["Account settings", account.label];
+  const settings = settingsCrumbs(pathname);
+  if (settings) return settings;
   const all = [...nav, ...manage];
   const exact = all.find((item) => item.href === pathname);
   if (exact) return MANAGE_PATHS.some((p) => pathname.startsWith(p)) ? ["Manage", exact.label] : [exact.label];
@@ -271,10 +271,14 @@ export function AppShell({ children, section = "Overview" }: { children: ReactNo
             {menu === "profile" && <div className="dropdown" role="menu">
               <div className="dropdown-profile"><strong>{me?.user.fullName}</strong>{me?.user.email && <small>{me.user.email}</small>}</div>
               <div className="dropdown-label">Account settings</div>
-              <Link role="menuitem" className="dropdown-item" href="/settings"><Building2 size={15} /><span>Workspace</span></Link>
+              <Link role="menuitem" className="dropdown-item" href="/account"><UserRound size={15} /><span>Profile</span></Link>
+              <Link role="menuitem" className="dropdown-item" href="/account/organisations"><Building size={15} /><span>My organisations</span></Link>
+              <Link role="menuitem" className="dropdown-item" href="/settings/security"><ShieldCheck size={15} /><span>Security</span></Link>
+              <div className="dropdown-divider" />
+              <div className="dropdown-label">Workspace settings</div>
+              <Link role="menuitem" className="dropdown-item" href="/settings"><Building2 size={15} /><span>General</span></Link>
               <Link role="menuitem" className="dropdown-item" href="/team"><UsersRound size={15} /><span>Members</span></Link>
               <Link role="menuitem" className="dropdown-item" href="/settings/billing"><CreditCard size={15} /><span>Plan &amp; billing</span></Link>
-              <Link role="menuitem" className="dropdown-item" href="/settings/security"><ShieldCheck size={15} /><span>Security</span></Link>
               {canCreateOrganisation && <><div className="dropdown-divider" /><Link role="menuitem" className="dropdown-item" href="/onboarding"><Plus size={15} /><span>New organisation</span></Link></>}
               <div className="dropdown-divider" />
               <button role="menuitem" className="dropdown-item danger" onClick={() => void signOut()}><LogOut size={15} /><span>Sign out</span></button>

@@ -12,6 +12,11 @@ import { hashToken, newToken } from "../core/tokens.js";
 import { decryptSecret, encryptSecret } from "../core/crypto.js";
 import { newRecoveryCodes, newTotpSecret, otpauthUrl, verifyTotp } from "../core/totp.js";
 import { parse } from "../core/validation.js";
+import { BUILT_IN_ROLES, PERMISSIONS, PERMISSION_KEYS, permissionsFor, type BuiltInRole } from "../core/permissions.js";
+
+const ProfileInput = z.object({ fullName: z.string().trim().min(2).max(180) }).strict();
+/** The Administration permissions: all of them is full admin access, some is partial. */
+const ADMIN_PERMISSIONS = PERMISSION_KEYS.filter((p) => PERMISSIONS[p].group === "Administration");
 import { enqueue, sealToken } from "../jobs/jobs.js";
 import { EmailService } from "./email.service.js";
 
@@ -369,6 +374,44 @@ export class AuthService {
     }
     const organisations = await this.db.client.membership.findMany({ where: { userId, status: "ACTIVE", organisation: { status: "ACTIVE" } }, select: { role: true, organisation: { select: { id: true, name: true } } } });
     return { user: me, organisations, onboarding: await this.onboardingInProgress(userId) };
+  }
+
+  /** Changes the signed-in person's own name (their email is how they sign in and isn't changed here). */
+  async updateProfile(userId: string, input: unknown) {
+    const { fullName } = parse(ProfileInput, input);
+    await this.db.client.user.update({ where: { id: userId }, data: { fullName } });
+    await this.audit.recordForUser(userId, { action: "user.profile_updated", objectType: "User", objectId: userId, metadata: { fields: ["fullName"] } });
+    return this.current(userId);
+  }
+
+  /**
+   * Every organisation the signed-in person belongs to, with their role, what it allows and whether
+   * it includes admin access. Only their own memberships are read; custom-role names and permissions
+   * come with them (read as system, since they span organisations, strictly filtered by user).
+   */
+  async myOrganisations(userId: string) {
+    const rows = await runAsSystem(() => this.db.client.membership.findMany({
+      where: { userId, status: { in: ["ACTIVE", "INVITED"] }, organisation: { status: "ACTIVE" } },
+      orderBy: { createdAt: "asc" },
+      select: {
+        id: true, role: true, status: true, createdAt: true,
+        organisation: { select: { id: true, name: true } },
+        branch: { select: { name: true } },
+        customRole: { select: { name: true, permissions: true } },
+      },
+    }));
+    return {
+      organisations: rows.map((m) => {
+        const permissions = permissionsFor(m.role, m.customRole?.permissions);
+        const admin = ADMIN_PERMISSIONS.filter((p) => permissions.includes(p));
+        return {
+          membershipId: m.id, organisation: m.organisation, status: m.status, since: m.createdAt, branch: m.branch?.name ?? null,
+          role: m.role, roleName: m.role === "CUSTOM" ? m.customRole?.name ?? "Custom role" : BUILT_IN_ROLES[m.role as BuiltInRole].label,
+          adminAccess: admin.length === ADMIN_PERMISSIONS.length ? "full" : admin.length ? "partial" : "none",
+          permissions: permissions.map((key) => ({ key, group: PERMISSIONS[key].group, label: PERMISSIONS[key].label })),
+        };
+      }),
+    };
   }
 
   /**
